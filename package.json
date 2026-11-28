@@ -1,0 +1,15 @@
+{
+  "name": "ai-assist",
+  "private": true,
+  "packageManager": "pnpm@10.14.0",
+  "scripts": {
+    "up": "docker compose up --build",
+    "db": "docker compose up -d db",
+    "dev:server": "pnpm --filter @ai-assist/server dev",
+    "dev:web": "pnpm --filter @ai-assist/web dev",
+    "dev:mobile": "pnpm --filter @ai-assist/mobile start",
+    "db:generate": "pnpm --filter @ai-assist/server db:generate",
+    "typecheck": "pnpm -r typecheck",
+    "test": "pnpm -r test"
+  }
+}

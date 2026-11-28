@@ -1,0 +1,26 @@
+# One image definition, two targets: `server` and `web`. Build context is the repo root.
+FROM node:22-alpine AS base
+RUN corepack enable
+WORKDIR /repo
+COPY package.json pnpm-lock.yaml pnpm-workspace.yaml tsconfig.base.json ./
+COPY packages/core/package.json packages/core/
+COPY packages/router/package.json packages/router/
+COPY apps/server/package.json apps/server/
+COPY apps/web/package.json apps/web/
+COPY apps/mobile/package.json apps/mobile/
+RUN pnpm install --frozen-lockfile --filter "@ai-assist/server..." --filter "@ai-assist/web..."
+COPY packages packages
+
+FROM base AS server
+COPY apps/server apps/server
+ENV NODE_ENV=production
+EXPOSE 4000
+CMD ["pnpm", "--filter", "@ai-assist/server", "start"]
+
+FROM base AS web
+COPY apps/web apps/web
+ENV NEXT_TELEMETRY_DISABLED=1
+RUN pnpm --filter @ai-assist/web build
+ENV NODE_ENV=production
+EXPOSE 3000
+CMD ["pnpm", "--filter", "@ai-assist/web", "start"]

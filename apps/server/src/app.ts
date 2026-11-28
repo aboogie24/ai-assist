@@ -1,0 +1,159 @@
+import cookie from '@fastify/cookie';
+import { LoginInput, SESSION_COOKIE, SetupInput, type Health, type Session, type User } from '@ai-assist/core';
+import { createAnthropicProvider, createMockProvider, type Provider } from '@ai-assist/router';
+import { and, eq, gt } from 'drizzle-orm';
+import Fastify, { type FastifyReply, type FastifyRequest } from 'fastify';
+import { ZodError } from 'zod';
+import { createLimiter, hashPassword, hashToken, newSessionToken, verifyPassword } from './auth.ts';
+import type { Db, Sql } from './db/index.ts';
+import { sessions, users } from './db/schema.ts';
+import type { Env } from './env.ts';
+import { HttpError, type Ctx } from './http.ts';
+import { chatRoutes } from './routes-chat.ts';
+import { memoryRoutes } from './routes-memory.ts';
+
+function pickProvider(env: Env): Provider | null {
+  if (env.modelProvider === 'mock') return createMockProvider();
+  if (env.modelProvider === 'anthropic' && env.hasAnthropicKey) return createAnthropicProvider();
+  return null;
+}
+
+export async function buildApp({ db, sql, env }: { db: Db; sql: Sql; env: Env }) {
+  const app = Fastify({ logger: true, trustProxy: true });
+  await app.register(cookie);
+
+  app.setErrorHandler((err, _req, reply) => {
+    if (err instanceof HttpError) {
+      return reply.status(err.status).send({ error: { code: err.code, message: err.message } });
+    }
+    if (err instanceof ZodError) {
+      const first = err.issues[0];
+      const message = first ? `${first.path.join('.') || 'input'}: ${first.message}` : 'Invalid input.';
+      return reply.status(400).send({ error: { code: 'invalid_input', message } });
+    }
+    const status = (err as { statusCode?: number }).statusCode;
+    if (status && status < 500) {
+      return reply.status(status).send({ error: { code: 'bad_request', message: (err as Error).message } });
+    }
+    app.log.error(err);
+    return reply.status(500).send({ error: { code: 'internal', message: 'Something went wrong on the server.' } });
+  });
+
+  const toUser = (u: typeof users.$inferSelect): User => ({
+    id: u.id,
+    name: u.name,
+    createdAt: u.createdAt.toISOString(),
+  });
+
+  function readToken(req: FastifyRequest): string | null {
+    const auth = req.headers.authorization;
+    if (auth?.startsWith('Bearer ')) return auth.slice(7).trim() || null;
+    return req.cookies[SESSION_COOKIE] ?? null;
+  }
+
+  async function currentUser(req: FastifyRequest) {
+    const token = readToken(req);
+    if (!token) return null;
+    const rows = await db
+      .select({ user: users })
+      .from(sessions)
+      .innerJoin(users, eq(users.id, sessions.userId))
+      .where(and(eq(sessions.tokenHash, hashToken(token)), gt(sessions.expiresAt, new Date())))
+      .limit(1);
+    return rows[0]?.user ?? null;
+  }
+
+  async function startSession(req: FastifyRequest, reply: FastifyReply, user: typeof users.$inferSelect): Promise<Session> {
+    const token = newSessionToken();
+    const expiresAt = new Date(Date.now() + env.sessionDays * 86_400_000);
+    await db.insert(sessions).values({
+      userId: user.id,
+      tokenHash: hashToken(token),
+      userAgent: req.headers['user-agent']?.slice(0, 300) ?? null,
+      expiresAt,
+    });
+    reply.setCookie(SESSION_COOKIE, token, {
+      httpOnly: true,
+      sameSite: 'lax',
+      secure: env.cookieSecure,
+      path: '/',
+      expires: expiresAt,
+    });
+    // The token is also returned for clients that cannot use cookies (mobile).
+    return { user: toUser(user), token };
+  }
+
+  const loginLimiter = createLimiter(8, 5 * 60_000);
+
+  app.get('/health', async (_req, reply): Promise<Health> => {
+    let dbOk = false;
+    try {
+      await sql`select 1`;
+      dbOk = true;
+    } catch (err) {
+      app.log.error(err);
+    }
+    if (!dbOk) reply.status(503);
+    return { ok: dbOk, db: dbOk, version: env.version, time: new Date().toISOString() };
+  });
+
+  app.get('/auth/status', async () => {
+    const rows = await db.select({ id: users.id }).from(users).limit(1);
+    return { setupRequired: rows.length === 0 };
+  });
+
+  // First run only: whoever reaches the server first claims it as the owner.
+  app.post('/auth/setup', async (req, reply) => {
+    const input = SetupInput.parse(req.body);
+    const passwordHash = await hashPassword(input.password);
+    const user = await db.transaction(async (tx) => {
+      await tx.execute('select pg_advisory_xact_lock(4242)');
+      const existing = await tx.select({ id: users.id }).from(users).limit(1);
+      if (existing.length > 0) throw new HttpError(409, 'already_set_up', 'This server already has an owner. Sign in instead.');
+      const [created] = await tx.insert(users).values({ name: input.name, passwordHash }).returning();
+      return created!;
+    });
+    return startSession(req, reply, user);
+  });
+
+  app.post('/auth/login', async (req, reply) => {
+    if (!loginLimiter.allow(req.ip)) {
+      throw new HttpError(429, 'too_many_attempts', 'Too many sign-in attempts. Wait a few minutes and try again.');
+    }
+    const input = LoginInput.parse(req.body);
+    const [owner] = await db.select().from(users).limit(1);
+    if (!owner) throw new HttpError(409, 'setup_required', 'This server has no owner yet. Set it up first.');
+    if (!(await verifyPassword(input.password, owner.passwordHash))) {
+      throw new HttpError(401, 'wrong_password', 'That password is not right.');
+    }
+    loginLimiter.clear(req.ip);
+    return startSession(req, reply, owner);
+  });
+
+  app.post('/auth/logout', async (req, reply) => {
+    const token = readToken(req);
+    if (token) await db.delete(sessions).where(eq(sessions.tokenHash, hashToken(token)));
+    reply.clearCookie(SESSION_COOKIE, { path: '/' });
+    return { ok: true };
+  });
+
+  const ctx: Ctx = {
+    db,
+    sql,
+    env,
+    provider: pickProvider(env),
+    async requireUser(req) {
+      const user = await currentUser(req);
+      if (!user) throw new HttpError(401, 'not_signed_in', 'Sign in first.');
+      return user;
+    },
+  };
+  if (!ctx.provider) app.log.warn('No model provider configured: set ANTHROPIC_API_KEY (or MODEL_PROVIDER=mock for canned replies).');
+
+  app.get('/me', async (req) => toUser(await ctx.requireUser(req)));
+
+  chatRoutes(app, ctx);
+  memoryRoutes(app, ctx);
+
+  return app;
+}
