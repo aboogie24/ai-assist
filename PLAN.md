@@ -1,0 +1,173 @@
+# ai-assist — Plan
+
+Status: draft v0.1 (2026-11-28). Nothing is built yet; this is the agreed direction and the open questions.
+
+## 1. What we are building
+
+A personal AI assistant that runs on your own servers. All data (profile, memory, files, conversation history) is stored there. Reasoning is done by commercial model APIs, routed by task difficulty and by how sensitive the data is. You reach it from a web app and a mobile app.
+
+### Decisions so far
+
+| Area | Decision |
+|---|---|
+| Users | Single owner (you). Schema keeps a `user_id` so more accounts can be added later. |
+| Models | Commercial APIs: Claude (primary), OpenAI, Gemini. A local-model slot (Ollama) is kept in the provider interface for later. |
+| Privacy | Every memory has a sensitivity tag. `normal` may be sent to cloud models. `private` stays on the server unless you approve that specific use. |
+| Memory sources | What you tell it, calendar and email, tasks/notes tools, uploaded files. |
+| Mobile | React Native / Expo, with both iOS and Android builds from the start. |
+| Persona | A Black woman: smart, intelligent, warm and direct. Applies to her writing style and her spoken voice (section 3.6). Her name is **Nefertiti**. |
+| Work data | No actual work content. She may hold meeting notes and details, and coworkers' names and facts about them. Anything about a named person is tagged `private` by default. |
+| Voice | Cloud speech-to-text and text-to-speech, with a filter layer on transcripts (section 3.6). |
+| Email | All mail is ingested (read-only). |
+| Proactivity | A morning brief plus nudges through the day, at most 10 nudges per day. Quiet hours are 22:00-07:00 (configurable). |
+| Embeddings | Cloud embeddings API for `normal` items only. `private` items are indexed by keyword and entity links (section 3.4). |
+| Budget | The router enforces a monthly API spend cap of $250. |
+| Network | Same Wi-Fi only while testing. Later, the API is exposed through a proxy/ingress on Kubernetes. |
+| Tasks and notes | Trello and Apple Reminders are the main tools. Obsidian stays on the list. |
+| Stack | TypeScript end to end, one monorepo. Postgres + pgvector. |
+| Deploy | Docker Compose for local testing, Helm chart for the Kubernetes clusters. |
+| Design | Three lenses on one memory: Stream, Presence, Atlas (section 4). |
+
+## 2. Architecture
+
+```
+  Web (Next.js)        Mobile (Expo)
+        \                  /
+         \   HTTPS + SSE  /
+          v              v
+        +------------------+
+        |    API server    |  auth, chat, memory, profile, approvals
+        +------------------+
+          |      |       |
+          v      v       v
+     Model     Memory   Connectors
+     router    engine   (calendar, email, tasks, notes, files)
+       |         |          |
+       v         v          v
+  Claude /   Postgres    Job queue + worker
+  OpenAI /   + pgvector  (ingest, extract, summarize, nudges)
+  Gemini /   + object
+  (Ollama)   storage
+```
+
+### Monorepo layout
+
+```
+apps/
+  server/     API + worker (Fastify, Drizzle, pg-boss)
+  web/        Next.js
+  mobile/     Expo
+packages/
+  core/       shared types, zod schemas, API client
+  router/     model providers + routing policy
+  memory/     extraction, retrieval, sensitivity rules
+  ui/         design tokens shared by web and mobile
+deploy/
+  compose/    docker-compose for local
+  helm/       chart for k8s
+```
+
+Postgres also runs the job queue (pg-boss), so the only stateful services are Postgres and an object store (MinIO or a volume).
+
+## 3. Core systems
+
+### 3.1 Model router
+
+One interface, several providers. Each request carries a task class; the policy maps class to model. The mapping lives in config, not code.
+
+| Task class | Examples | Default |
+|---|---|---|
+| `deep` | multi-step planning, long document analysis, hard work problems | `claude-fable-5-2` (or `claude-opus-5-5`) |
+| `general` | everyday chat, drafting, summarizing a thread | `claude-sonnet-5-5` |
+| `quick` | tagging, memory extraction, classification, titles | `claude-haiku-5-5` |
+| `private` | anything touching `private` memory without approval | local slot (Ollama) when configured, otherwise blocked pending approval |
+
+- OpenAI and Gemini are alternates per class and fallbacks if a provider is down.
+- A cheap classifier (`quick`) picks the class; you can force one per message ("think hard about this").
+- Every call is logged locally: model, tokens, cost, which memories were sent.
+- A monthly spend cap is enforced. At 80% she warns you and moves `deep` work down to `general` unless you force it; at 100% only `quick` calls run until you raise the cap or the month rolls over.
+
+### 3.2 Memory
+
+Three layers, all in Postgres:
+
+1. **Episodes** — raw record: messages, voice transcripts, ingested events, file chunks. Immutable.
+2. **Facts** — extracted statements about you and your world ("prefers morning deep work", "Q1 launch owner is Dana"), each linked to the episodes it came from, with confidence, sensitivity, and last-confirmed date.
+3. **Entities** — people, projects, places, topics. Facts and episodes link to entities; this graph is what Atlas draws.
+
+Retrieval is hybrid: vector similarity + keyword + entity links + recency. A nightly job consolidates: merges duplicates, flags contradictions for you to resolve, writes a daily summary.
+
+### 3.3 "Me" — profile and transparency
+
+A page where you can see everything the assistant knows about you:
+
+- Profile: identity, roles, preferences, routines, goals.
+- Every fact, with its source, when it was learned, and its sensitivity. Edit, correct, re-tag, or delete.
+- Analysis: where your time goes, open commitments, recurring themes, week-over-week patterns.
+- Audit log: every model call and which memories left the server.
+- Export everything; delete everything.
+
+### 3.4 Privacy gate
+
+Before any cloud call, the context builder checks each memory it wants to include. `private` items are held back and an approval card is shown ("Use your note about X for this answer? Once / Always for this topic / No"). Auto-tagging rules mark health, finance, credentials, and named-person items as `private` by default; you can change any tag.
+
+**Embeddings rule (agreed).** A cloud embeddings API sees the full text of whatever it indexes, so: `normal` items are embedded in the cloud; `private` items are indexed by keyword and entity links only (no embedding) until you approve them or a local embedding model is added.
+
+### 3.6 Persona and voice
+
+- **Persona.** One system prompt defines who she is: a smart, intelligent Black woman, warm, direct, and good-humoured. It is used with every model so she sounds the same whichever one answers.
+- **Spoken voice.** Text-to-speech uses a provider's licensed stock voice that fits the persona. No cloning of a real person's voice. We shortlist 3-4 voices and you pick by ear.
+- **Speech-to-text.** Audio goes to a cloud transcription API. The audio itself is not stored unless you ask to keep it.
+- **Filter layer.** Each transcript passes through a filter before it is stored or used: it redacts credentials and card/ID numbers, and tags health, finance, and named-person content as `private`. The same filter runs on typed input, email, and files.
+
+### 3.5 Connectors
+
+Each connector is a worker job that pulls from a source into Episodes. Read-only first; write actions (send email, create event) come later and always require confirmation.
+
+| Connector | Phase |
+|---|---|
+| Manual capture (text, voice, share sheet) | 1 |
+| File upload (PDF, docs, images) | 2 |
+| Google Calendar | 3 |
+| Gmail | 3 |
+| Trello | 3 |
+| Apple Reminders | 3 |
+| Obsidian vault | 3 |
+
+Apple Reminders has no server-side API. The iOS app reads reminders on the phone (EventKit) and syncs them to the server, so this connector works only through the iPhone build, not from Android or the server alone. Apple Notes is not a source.
+
+## 4. Design: three lenses, one memory
+
+The same data is shown three ways. You move between them with one gesture; the context you were in follows you.
+
+- **Stream** — your day as a living timeline: events, tasks, notes, memories, and nudges in order. The assistant annotates it ("this meeting conflicts with your focus block"). You can talk or type into any moment of it; there is no separate chat screen.
+- **Presence** — a voice-first orb. Hold to talk, release to send. Replies are spoken and appear as glanceable cards. Minimal chrome.
+- **Atlas** — people, projects, and topics as a map you can explore. Zoom into a node and the conversation is scoped to it.
+
+| | Opens to | How the others are reached |
+|---|---|---|
+| Mobile | Presence | swipe up for Stream, pinch out for Atlas |
+| Web | Stream, with a command bar (`⌘K`) that doubles as Presence | Atlas as a side canvas that can go full screen |
+
+"Me" is reachable from all three.
+
+Next design step: build clickable prototypes of each lens (web and mobile) before writing production UI.
+
+## 5. Phases
+
+| Phase | Outcome | You can test |
+|---|---|---|
+| 0. Skeleton (**done**) | Monorepo, compose stack, owner password auth, health checks. Passkeys moved to Phase 6: they need HTTPS, which same-Wi-Fi testing does not have. | `docker compose up`, sign in on web |
+| 1. Talk + remember (**done**) | Chat with streaming, model router with budget rules, episode + fact memory, filter layer, privacy gate (allow once), Me page v1. Deferred to later phases: embeddings (recall is keyword + recency for now), entities as their own table, OpenAI/Gemini providers, "always allow for this topic". | Tell it things, see them appear in Me, ask about them later |
+| 2. Design lenses | Stream and Presence on web and mobile, voice in/out, file upload | Use it from your phone over Tailscale/VPN |
+| 3. Connectors | Calendar, Gmail, Trello, Obsidian (read-only), privacy gate + approvals | Morning brief built from real data |
+| 4. Atlas + analysis | Entity graph, Atlas view, weekly analysis, consolidation job | Explore your memory map |
+| 5. Proactive | Nudges, push notifications, scheduled briefs, confirmed write actions | It reminds you before you ask |
+| 6. Harden | Helm chart, HTTPS behind the k8s proxy, passkeys, backups, encryption at rest, local-model slot | Runs on the k8s cluster |
+
+## 6. Open questions
+
+1. **Voice.** Pick Nefertiti's spoken voice from a shortlist (Phase 2).
+2. **Lens design.** Review the clickable prototype in `prototypes/lenses/` and decide what carries into production UI.
+
+Closed: Apple Notes is not a source. Quiet hours are 22:00-07:00.

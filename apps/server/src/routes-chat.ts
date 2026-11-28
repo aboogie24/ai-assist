@@ -1,0 +1,226 @@
+import { ChatInput, type ChatEvent, type ChatMessage } from '@ai-assist/core';
+import { decide, describeProviderError, type TaskClass } from '@ai-assist/router';
+import { and, asc, desc, eq } from 'drizzle-orm';
+import type { FastifyInstance } from 'fastify';
+import { conversations, messages } from './db/schema.ts';
+import { HttpError, type Ctx } from './http.ts';
+import { CLASSIFY_SYSTEM, Classification, EXTRACT_SYSTEM, Extraction, extractionPrompt, redact, selectFacts } from './memory.ts';
+import { PERSONA, memoryBlock } from './persona.ts';
+import { activeFacts, applyExtraction, logCall, monthSpendUsd } from './store.ts';
+
+const HISTORY_LIMIT = 40;
+
+const toMessage = (m: typeof messages.$inferSelect): ChatMessage => ({
+  id: m.id,
+  role: m.role,
+  content: m.content,
+  model: m.model,
+  taskClass: m.taskClass,
+  withheldPrivate: m.withheldPrivate,
+  createdAt: m.createdAt.toISOString(),
+});
+
+export function chatRoutes(app: FastifyInstance, ctx: Ctx) {
+  const { db, env } = ctx;
+
+  app.get('/conversations', async (req) => {
+    const user = await ctx.requireUser(req);
+    const rows = await db.select().from(conversations).where(eq(conversations.userId, user.id)).orderBy(desc(conversations.updatedAt)).limit(50);
+    return rows.map((c) => ({ id: c.id, title: c.title, updatedAt: c.updatedAt.toISOString() }));
+  });
+
+  app.get<{ Params: { id: string } }>('/conversations/:id/messages', async (req) => {
+    const user = await ctx.requireUser(req);
+    const [conv] = await db
+      .select()
+      .from(conversations)
+      .where(and(eq(conversations.id, req.params.id), eq(conversations.userId, user.id)))
+      .limit(1);
+    if (!conv) throw new HttpError(404, 'not_found', 'No such conversation.');
+    const rows = await db.select().from(messages).where(eq(messages.conversationId, conv.id)).orderBy(asc(messages.createdAt));
+    return rows.map(toMessage);
+  });
+
+  app.post('/chat', async (req, reply) => {
+    const user = await ctx.requireUser(req);
+    const input = ChatInput.parse(req.body);
+    const provider = ctx.provider;
+    if (!provider) {
+      throw new HttpError(503, 'no_model', 'No model is connected yet. Add ANTHROPIC_API_KEY to .env and restart the server.');
+    }
+
+    // ----- work out the conversation and the message being answered -----
+    let conversationId = input.conversationId;
+    let userMessageId: string | null = null;
+    const isRetry = Boolean(input.retryOf);
+
+    if (input.retryOf) {
+      const [target] = await db
+        .select({ m: messages })
+        .from(messages)
+        .innerJoin(conversations, eq(conversations.id, messages.conversationId))
+        .where(and(eq(messages.id, input.retryOf), eq(conversations.userId, user.id), eq(messages.role, 'assistant')))
+        .limit(1);
+      if (!target) throw new HttpError(404, 'not_found', 'That reply no longer exists.');
+      conversationId = target.m.conversationId;
+      const [last] = await db.select().from(messages).where(eq(messages.conversationId, conversationId)).orderBy(desc(messages.createdAt)).limit(1);
+      if (last?.id !== target.m.id) throw new HttpError(409, 'not_latest', 'Only the latest reply can be regenerated.');
+      await db.delete(messages).where(eq(messages.id, target.m.id));
+    } else {
+      // The filter layer runs before anything is stored or sent to a model.
+      const text = redact(input.text!);
+      if (conversationId) {
+        const [conv] = await db
+          .select()
+          .from(conversations)
+          .where(and(eq(conversations.id, conversationId), eq(conversations.userId, user.id)))
+          .limit(1);
+        if (!conv) throw new HttpError(404, 'not_found', 'No such conversation.');
+      } else {
+        const title = text.replace(/\s+/g, ' ').slice(0, 60);
+        const [conv] = await db.insert(conversations).values({ userId: user.id, title }).returning();
+        conversationId = conv!.id;
+      }
+      const [saved] = await db.insert(messages).values({ conversationId, role: 'user', content: text }).returning();
+      userMessageId = saved!.id;
+    }
+
+    const recent = (await db.select().from(messages).where(eq(messages.conversationId, conversationId!)).orderBy(desc(messages.createdAt)).limit(HISTORY_LIMIT)).reverse();
+    while (recent[0]?.role === 'assistant') recent.shift();
+    const lastUser = recent[recent.length - 1];
+    if (!lastUser || lastUser.role !== 'user') throw new HttpError(409, 'nothing_to_answer', 'There is no message to answer.');
+
+    // ----- route: classify, then let the budget have its say -----
+    const forced = input.taskClass && input.taskClass !== 'auto' ? input.taskClass : null;
+    const spent = await monthSpendUsd(db, user.id);
+    let wanted: TaskClass = forced ?? 'general';
+    if (!forced && (env.monthlyBudgetUsd <= 0 || spent < env.monthlyBudgetUsd)) {
+      try {
+        const quick = env.models.quick;
+        const result = await provider.json({
+          purpose: 'classify',
+          model: quick.model,
+          effort: quick.effort,
+          system: CLASSIFY_SYSTEM,
+          // A routing decision only needs the opening of a long message.
+          prompt: lastUser.content.slice(0, 4000),
+          schema: Classification,
+        });
+        await logCall(db, { userId: user.id, purpose: 'classify', provider: provider.name, model: result.model, taskClass: 'quick', usage: result.usage });
+        if (result.value) wanted = result.value.taskClass;
+      } catch (err) {
+        req.log.warn({ err }, 'classification failed; using the general model');
+      }
+    }
+    const decision = decide({ wanted, forced: Boolean(forced), spentUsd: spent, monthlyBudgetUsd: env.monthlyBudgetUsd });
+    const choice = env.models[decision.taskClass];
+
+    // ----- memory: choose what she is told, holding back private facts unless approved -----
+    const all = await activeFacts(db, user.id);
+    const recentText = recent.slice(-3).map((m) => m.content).join('\n');
+    const { send: sentFacts, withheld } = selectFacts(all, recentText, Boolean(input.allowPrivate));
+    const privateSent = sentFacts.filter((f) => f.sensitivity === 'private').length;
+    const system = `${PERSONA}\n\n${memoryBlock({ facts: sentFacts, withheldPrivate: withheld.length, ownerName: user.name, now: new Date() })}`;
+
+    // ----- from here on the response is a stream -----
+    reply.hijack();
+    const raw = reply.raw;
+    raw.writeHead(200, {
+      'content-type': 'text/event-stream; charset=utf-8',
+      'cache-control': 'no-cache, no-transform',
+      'x-accel-buffering': 'no',
+      connection: 'keep-alive',
+    });
+    const send = (event: ChatEvent) => {
+      if (!raw.writableEnded) raw.write(`data: ${JSON.stringify(event)}\n\n`);
+    };
+    const abort = new AbortController();
+    raw.on('close', () => {
+      if (!raw.writableFinished) abort.abort();
+    });
+
+    send({
+      type: 'meta',
+      conversationId: conversationId!,
+      userMessageId,
+      taskClass: decision.taskClass,
+      model: choice.model,
+      withheldPrivate: withheld.length,
+      notice: decision.reason ?? null,
+    });
+
+    try {
+      const result = await provider.stream({
+        model: choice.model,
+        effort: choice.effort,
+        system,
+        messages: recent.map((m) => ({ role: m.role, content: m.content })),
+        signal: abort.signal,
+        onText: (text) => send({ type: 'delta', text }),
+      });
+
+      let content = result.text;
+      if (!content.trim()) {
+        content = result.refused ? "I can't help with that one." : 'I came up empty on that. Try asking again.';
+        send({ type: 'delta', text: content });
+      }
+
+      const [saved] = await db
+        .insert(messages)
+        .values({ conversationId: conversationId!, role: 'assistant', content, model: result.model, taskClass: decision.taskClass, withheldPrivate: withheld.length })
+        .returning();
+      await db.update(conversations).set({ updatedAt: new Date() }).where(eq(conversations.id, conversationId!));
+      const cost = await logCall(db, {
+        userId: user.id,
+        purpose: 'chat',
+        provider: provider.name,
+        model: result.model,
+        taskClass: decision.taskClass,
+        usage: result.usage,
+        factIds: sentFacts.map((f) => f.id),
+        privateSent,
+      });
+      send({ type: 'done', message: toMessage(saved!), costUsd: cost });
+
+      // ----- after the reply: see whether anything she was told should be remembered -----
+      const overBudget = env.monthlyBudgetUsd > 0 && spent >= env.monthlyBudgetUsd * 1.05;
+      if (!isRetry && !result.refused && !overBudget) {
+        try {
+          const quick = env.models.quick;
+          // The extractor is a cloud model too, so it only ever sees normal facts.
+          const visible = all.filter((f) => f.sensitivity === 'normal').slice(0, 300);
+          const extracted = await provider.json({
+            purpose: 'extract',
+            model: quick.model,
+            effort: quick.effort,
+            system: EXTRACT_SYSTEM,
+            prompt: extractionPrompt({ ownerMessage: lastUser.content, assistantReply: content, existing: visible, today: new Date().toDateString() }),
+            schema: Extraction,
+          });
+          await logCall(db, {
+            userId: user.id,
+            purpose: 'extract',
+            provider: provider.name,
+            model: extracted.model,
+            taskClass: 'quick',
+            usage: extracted.usage,
+            factIds: visible.map((f) => f.id),
+          });
+          if (extracted.value?.changes.length) {
+            const changes = await applyExtraction(db, { userId: user.id, sourceMessageId: lastUser.id, changes: extracted.value.changes, visible, all });
+            if (changes.length) send({ type: 'memory', changes });
+          }
+        } catch (err) {
+          req.log.warn({ err }, 'memory extraction failed');
+        }
+      }
+    } catch (err) {
+      if (!abort.signal.aborted) {
+        req.log.error({ err }, 'chat failed');
+        send({ type: 'error', message: describeProviderError(err) });
+      }
+    } finally {
+      raw.end();
+    }
+  });
+}

@@ -1,0 +1,69 @@
+import type { JsonRequest, JsonResult, Provider, StreamRequest, StreamResult } from './provider.ts';
+
+/**
+ * Offline stand-in for a real model, enabled with MODEL_PROVIDER=mock.
+ * It lets the whole chat and memory path be tested without an API key or any spend.
+ * Replies are canned; it is not a model.
+ */
+export function createMockProvider(): Provider {
+  const usage = (input: string, output: string) => ({
+    inputTokens: Math.ceil(input.length / 4),
+    outputTokens: Math.ceil(output.length / 4),
+  });
+
+  return {
+    name: 'mock',
+
+    async stream(req: StreamRequest): Promise<StreamResult> {
+      const last = req.messages[req.messages.length - 1]?.content ?? '';
+      const remembered = req.system
+        .split('\n')
+        .filter((l) => l.startsWith('- '))
+        .map((l) => l.slice(2));
+      const text =
+        `[mock ${req.model}] You said: "${last}". ` +
+        (remembered.length ? `I was given ${remembered.length} memories: ${remembered.join(' | ')}` : 'I was given no memories.');
+      for (const word of text.split(/(?<= )/)) {
+        if (req.signal?.aborted) break;
+        req.onText(word);
+      }
+      return { text, model: req.model, usage: usage(req.system + last, text), refused: false, truncated: false };
+    },
+
+    async json<T>(req: JsonRequest<T>): Promise<JsonResult<T>> {
+      let value: unknown;
+      if (req.purpose === 'classify') {
+        value = { taskClass: /think hard|step by step|plan/i.test(req.prompt) ? 'deep' : 'general' };
+      } else {
+        // The extraction prompt carries the owner's message between these markers.
+        const said = /<owner_message>\n([\s\S]*?)\n<\/owner_message>/.exec(req.prompt)?.[1] ?? '';
+        const changes: unknown[] = [];
+        const remember = /remember that (.+?)[.!]?$/im.exec(said);
+        if (remember?.[1]) {
+          const text = remember[1].trim();
+          const person = /^([A-Z][a-z]+) /.exec(text)?.[1];
+          changes.push({
+            action: 'add',
+            text: text.charAt(0).toUpperCase() + text.slice(1),
+            subject: person && person !== 'I' ? person : 'You',
+            sensitivity: person && person !== 'I' ? 'private' : 'normal',
+            targetId: null,
+          });
+        }
+        const forget = /forget (?:that )?(.+?)[.!]?$/im.exec(said);
+        if (forget?.[1]) {
+          const needle = forget[1].toLowerCase();
+          for (const line of req.prompt.split('\n')) {
+            const m = /^\[([0-9a-f-]{36})\] \((.*?)\) (.*)$/.exec(line);
+            if (m?.[1] && m[3] && m[3].toLowerCase().includes(needle)) {
+              changes.push({ action: 'forget', text: m[3], subject: m[2] ?? 'You', sensitivity: 'normal', targetId: m[1] });
+            }
+          }
+        }
+        value = { changes };
+      }
+      const parsed = req.schema.safeParse(value);
+      return { value: parsed.success ? parsed.data : null, model: req.model, usage: usage(req.prompt, JSON.stringify(value)) };
+    },
+  };
+}

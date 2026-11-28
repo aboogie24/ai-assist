@@ -1,0 +1,134 @@
+import type { Fact, MemoryChange } from '@ai-assist/core';
+import { costUsd, type TaskClass, type Usage } from '@ai-assist/router';
+import { and, desc, eq, gte, inArray, isNull, sql as dsql } from 'drizzle-orm';
+import type { Db } from './db/index.ts';
+import { factHistory, facts, modelCalls } from './db/schema.ts';
+import { finalSensitivity, normalize, redact, type Extraction } from './memory.ts';
+
+export type FactRow = typeof facts.$inferSelect;
+
+/** Attaches each fact's change history and converts to the API shape. */
+export async function toFacts(db: Db, rows: FactRow[]): Promise<Fact[]> {
+  if (rows.length === 0) return [];
+  const history = await db
+    .select()
+    .from(factHistory)
+    .where(inArray(factHistory.factId, rows.map((r) => r.id)))
+    .orderBy(desc(factHistory.createdAt));
+  return rows.map((r) => ({
+    id: r.id,
+    text: r.text,
+    subject: r.subject,
+    sensitivity: r.sensitivity,
+    source: r.source,
+    createdAt: r.createdAt.toISOString(),
+    updatedAt: r.updatedAt.toISOString(),
+    history: history
+      .filter((h) => h.factId === r.id)
+      .map((h) => ({ id: h.id, change: h.change, previousText: h.previousText, createdAt: h.createdAt.toISOString() })),
+  }));
+}
+
+export function activeFacts(db: Db, userId: string): Promise<FactRow[]> {
+  return db
+    .select()
+    .from(facts)
+    .where(and(eq(facts.userId, userId), isNull(facts.deletedAt)))
+    .orderBy(desc(facts.updatedAt));
+}
+
+export async function monthSpendUsd(db: Db, userId: string): Promise<number> {
+  const [row] = await db
+    .select({ total: dsql<number>`coalesce(sum(${modelCalls.costUsd}), 0)` })
+    .from(modelCalls)
+    .where(and(eq(modelCalls.userId, userId), gte(modelCalls.createdAt, dsql`date_trunc('month', now())`)));
+  return Number(row?.total ?? 0);
+}
+
+export async function logCall(
+  db: Db,
+  call: {
+    userId: string;
+    purpose: 'chat' | 'classify' | 'extract';
+    provider: string;
+    model: string;
+    taskClass: TaskClass | null;
+    usage: Usage;
+    factIds?: string[];
+    privateSent?: number;
+  },
+): Promise<number> {
+  const cost = costUsd(call.model, call.usage);
+  await db.insert(modelCalls).values({
+    userId: call.userId,
+    purpose: call.purpose,
+    provider: call.provider,
+    model: call.model,
+    taskClass: call.taskClass,
+    inputTokens: call.usage.inputTokens,
+    outputTokens: call.usage.outputTokens,
+    costUsd: cost,
+    factIds: call.factIds ?? [],
+    privateSent: call.privateSent ?? 0,
+  });
+  return cost;
+}
+
+/**
+ * Applies what the extractor proposed. The extractor only ever saw `visible` facts,
+ * so updates and forgets are accepted only for those ids.
+ */
+export async function applyExtraction(
+  db: Db,
+  input: { userId: string; sourceMessageId: string | null; changes: Extraction['changes']; visible: FactRow[]; all: FactRow[] },
+): Promise<MemoryChange[]> {
+  const known = new Set(input.all.map((f) => normalize(f.text)));
+  const visible = new Map(input.visible.map((f) => [f.id, f]));
+  const applied: { action: MemoryChange['action']; row: FactRow }[] = [];
+
+  for (const change of input.changes.slice(0, 10)) {
+    const text = redact(change.text).trim().slice(0, 1000);
+    const subject = change.subject.trim().slice(0, 80) || 'You';
+
+    if (change.action === 'add') {
+      if (!text || known.has(normalize(text))) continue;
+      known.add(normalize(text));
+      const [row] = await db
+        .insert(facts)
+        .values({
+          userId: input.userId,
+          text,
+          subject,
+          sensitivity: finalSensitivity(text, subject, change.sensitivity),
+          source: 'chat',
+          sourceMessageId: input.sourceMessageId,
+        })
+        .returning();
+      await db.insert(factHistory).values({ factId: row!.id, change: 'Learned in conversation' });
+      applied.push({ action: 'add', row: row! });
+      continue;
+    }
+
+    const target = change.targetId ? visible.get(change.targetId) : undefined;
+    if (!target) continue;
+
+    if (change.action === 'update') {
+      if (!text || normalize(text) === normalize(target.text)) continue;
+      const [row] = await db
+        .update(facts)
+        .set({ text, sensitivity: finalSensitivity(text, target.subject, target.sensitivity), updatedAt: new Date() })
+        .where(eq(facts.id, target.id))
+        .returning();
+      await db.insert(factHistory).values({ factId: target.id, change: 'Corrected in conversation', previousText: target.text });
+      applied.push({ action: 'update', row: row! });
+    } else {
+      const [row] = await db.update(facts).set({ deletedAt: new Date() }).where(eq(facts.id, target.id)).returning();
+      await db.insert(factHistory).values({ factId: target.id, change: 'Forgotten at your request' });
+      visible.delete(target.id);
+      applied.push({ action: 'forget', row: row! });
+    }
+  }
+
+  const dto = await toFacts(db, applied.map((a) => a.row));
+  return applied.map((a, i) => ({ action: a.action, fact: dto[i]! }));
+}

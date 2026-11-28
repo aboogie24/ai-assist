@@ -1,0 +1,253 @@
+import { z } from 'zod';
+
+// Shared contract between the server, the web app and the mobile app.
+
+export const PASSWORD_MIN = 10;
+export const SESSION_COOKIE = 'nef_session';
+
+export const SetupInput = z.object({
+  name: z.string().trim().min(1).max(80),
+  password: z.string().min(PASSWORD_MIN).max(200),
+});
+export type SetupInput = z.infer<typeof SetupInput>;
+
+export const LoginInput = z.object({ password: z.string().min(1).max(200) });
+export type LoginInput = z.infer<typeof LoginInput>;
+
+export const User = z.object({ id: z.string(), name: z.string(), createdAt: z.string() });
+export type User = z.infer<typeof User>;
+
+export const Session = z.object({ user: User, token: z.string() });
+export type Session = z.infer<typeof Session>;
+
+export const AuthStatus = z.object({ setupRequired: z.boolean() });
+export type AuthStatus = z.infer<typeof AuthStatus>;
+
+export const Health = z.object({
+  ok: z.boolean(),
+  db: z.boolean(),
+  version: z.string(),
+  time: z.string(),
+});
+export type Health = z.infer<typeof Health>;
+
+// ---------- Phase 1: conversation, memory, usage ----------
+
+export const TaskClass = z.enum(['deep', 'general', 'quick']);
+export type TaskClass = z.infer<typeof TaskClass>;
+
+export const Sensitivity = z.enum(['normal', 'private']);
+export type Sensitivity = z.infer<typeof Sensitivity>;
+
+export const FactHistory = z.object({
+  id: z.string(),
+  change: z.string(),
+  previousText: z.string().nullable(),
+  createdAt: z.string(),
+});
+export type FactHistory = z.infer<typeof FactHistory>;
+
+export const Fact = z.object({
+  id: z.string(),
+  text: z.string(),
+  /** Who or what the fact is about: "You", a person, a project. */
+  subject: z.string(),
+  sensitivity: Sensitivity,
+  /** Where it came from: "chat" (she picked it up) or "typed" (you added it by hand). */
+  source: z.string(),
+  createdAt: z.string(),
+  updatedAt: z.string(),
+  history: z.array(FactHistory),
+});
+export type Fact = z.infer<typeof Fact>;
+
+export const FactInput = z.object({
+  text: z.string().trim().min(1).max(1000),
+  subject: z.string().trim().min(1).max(80).optional(),
+  sensitivity: Sensitivity.optional(),
+});
+export type FactInput = z.infer<typeof FactInput>;
+
+export const FactPatch = z.object({
+  text: z.string().trim().min(1).max(1000).optional(),
+  subject: z.string().trim().min(1).max(80).optional(),
+  sensitivity: Sensitivity.optional(),
+});
+export type FactPatch = z.infer<typeof FactPatch>;
+
+export const ChatInput = z
+  .object({
+    conversationId: z.string().uuid().optional(),
+    text: z.string().trim().min(1).max(20000).optional(),
+    /** "auto" lets the quick model pick; anything else forces that class. */
+    taskClass: z.enum(['auto', 'deep', 'general', 'quick']).optional(),
+    /** Your approval, for this one answer, to send relevant private memories to the cloud model. */
+    allowPrivate: z.boolean().optional(),
+    /** Regenerate this assistant message instead of sending a new one. */
+    retryOf: z.string().uuid().optional(),
+  })
+  .refine((v) => Boolean(v.text) !== Boolean(v.retryOf), { message: 'Send either text or retryOf.' });
+export type ChatInput = z.infer<typeof ChatInput>;
+
+export const ChatMessage = z.object({
+  id: z.string(),
+  role: z.enum(['user', 'assistant']),
+  content: z.string(),
+  model: z.string().nullable(),
+  taskClass: TaskClass.nullable(),
+  /** How many relevant private memories were held back from this answer. */
+  withheldPrivate: z.number(),
+  createdAt: z.string(),
+});
+export type ChatMessage = z.infer<typeof ChatMessage>;
+
+export const Conversation = z.object({ id: z.string(), title: z.string(), updatedAt: z.string() });
+export type Conversation = z.infer<typeof Conversation>;
+
+export const MemoryChange = z.object({ action: z.enum(['add', 'update', 'forget']), fact: Fact });
+export type MemoryChange = z.infer<typeof MemoryChange>;
+
+/** Events on the POST /chat stream (server-sent events, one JSON object per `data:` line). */
+export const ChatEvent = z.discriminatedUnion('type', [
+  z.object({
+    type: z.literal('meta'),
+    conversationId: z.string(),
+    userMessageId: z.string().nullable(),
+    taskClass: TaskClass,
+    model: z.string(),
+    withheldPrivate: z.number(),
+    notice: z.string().nullable(),
+  }),
+  z.object({ type: z.literal('delta'), text: z.string() }),
+  z.object({ type: z.literal('done'), message: ChatMessage, costUsd: z.number() }),
+  z.object({ type: z.literal('memory'), changes: z.array(MemoryChange) }),
+  z.object({ type: z.literal('error'), message: z.string() }),
+]);
+export type ChatEvent = z.infer<typeof ChatEvent>;
+
+export const ModelCall = z.object({
+  id: z.string(),
+  purpose: z.string(),
+  provider: z.string(),
+  model: z.string(),
+  taskClass: TaskClass.nullable(),
+  inputTokens: z.number(),
+  outputTokens: z.number(),
+  costUsd: z.number(),
+  factsSent: z.number(),
+  privateSent: z.number(),
+  createdAt: z.string(),
+});
+export type ModelCall = z.infer<typeof ModelCall>;
+
+export const UsageSummary = z.object({
+  /** Which provider is active: "anthropic", "mock", or null when no API key is configured. */
+  provider: z.string().nullable(),
+  monthSpendUsd: z.number(),
+  budgetUsd: z.number(),
+  calls: z.array(ModelCall),
+});
+export type UsageSummary = z.infer<typeof UsageSummary>;
+
+export class ApiError extends Error {
+  constructor(
+    public status: number,
+    public code: string,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+export interface ClientOptions {
+  /** e.g. "/api" on the web (same-origin proxy) or "http://192.168.1.20:4000" on mobile. */
+  baseUrl: string;
+  /** Bearer token for clients that cannot use the session cookie (mobile). */
+  getToken?: () => string | null | undefined | Promise<string | null | undefined>;
+  fetch?: typeof fetch;
+}
+
+export function createClient(opts: ClientOptions) {
+  const doFetch = opts.fetch ?? fetch;
+  const base = opts.baseUrl.replace(/\/+$/, '');
+
+  async function call<T>(schema: z.ZodType<T>, method: string, path: string, body?: unknown): Promise<T> {
+    const headers: Record<string, string> = {};
+    if (body !== undefined) headers['content-type'] = 'application/json';
+    const token = await opts.getToken?.();
+    if (token) headers.authorization = `Bearer ${token}`;
+
+    let res: Response;
+    try {
+      res = await doFetch(base + path, {
+        method,
+        headers,
+        body: body === undefined ? undefined : JSON.stringify(body),
+        credentials: 'include',
+      });
+    } catch {
+      throw new ApiError(0, 'network', 'Could not reach the server.');
+    }
+    const json: any = await res.json().catch(() => null);
+    if (!res.ok) {
+      throw new ApiError(res.status, json?.error?.code ?? 'error', json?.error?.message ?? `Request failed (${res.status}).`);
+    }
+    return schema.parse(json);
+  }
+
+  return {
+    health: () => call(Health, 'GET', '/health'),
+    authStatus: () => call(AuthStatus, 'GET', '/auth/status'),
+    setup: (input: SetupInput) => call(Session, 'POST', '/auth/setup', input),
+    login: (input: LoginInput) => call(Session, 'POST', '/auth/login', input),
+    logout: () => call(z.object({ ok: z.boolean() }), 'POST', '/auth/logout'),
+    me: () => call(User, 'GET', '/me'),
+
+    conversations: () => call(z.array(Conversation), 'GET', '/conversations'),
+    messages: (conversationId: string) => call(z.array(ChatMessage), 'GET', `/conversations/${conversationId}/messages`),
+
+    facts: () => call(z.array(Fact), 'GET', '/facts'),
+    addFact: (input: FactInput) => call(Fact, 'POST', '/facts', input),
+    updateFact: (id: string, patch: FactPatch) => call(Fact, 'PATCH', `/facts/${id}`, patch),
+    deleteFact: (id: string) => call(z.object({ ok: z.boolean() }), 'DELETE', `/facts/${id}`),
+    restoreFact: (id: string) => call(Fact, 'POST', `/facts/${id}/restore`),
+    usage: () => call(UsageSummary, 'GET', '/usage'),
+    exportUrl: () => base + '/export',
+
+    /** Sends a message and calls `onEvent` for each event on the reply stream. Resolves when the stream ends. */
+    async chat(input: ChatInput, onEvent: (event: ChatEvent) => void, signal?: AbortSignal): Promise<void> {
+      const headers: Record<string, string> = { 'content-type': 'application/json' };
+      const token = await opts.getToken?.();
+      if (token) headers.authorization = `Bearer ${token}`;
+      let res: Response;
+      try {
+        res = await doFetch(base + '/chat', { method: 'POST', headers, body: JSON.stringify(input), credentials: 'include', signal });
+      } catch {
+        throw new ApiError(0, 'network', 'Could not reach the server.');
+      }
+      if (!res.ok || !res.body) {
+        const json: any = await res.json().catch(() => null);
+        throw new ApiError(res.status, json?.error?.code ?? 'error', json?.error?.message ?? `Request failed (${res.status}).`);
+      }
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = '';
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        let cut: number;
+        while ((cut = buffer.indexOf('\n\n')) >= 0) {
+          const frame = buffer.slice(0, cut);
+          buffer = buffer.slice(cut + 2);
+          for (const line of frame.split('\n')) {
+            if (!line.startsWith('data: ')) continue;
+            const parsed = ChatEvent.safeParse(JSON.parse(line.slice(6)));
+            if (parsed.success) onEvent(parsed.data);
+          }
+        }
+      }
+    },
+  };
+}
+export type Client = ReturnType<typeof createClient>;

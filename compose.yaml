@@ -1,0 +1,60 @@
+name: ai-assist
+
+services:
+  db:
+    image: pgvector/pgvector:pg17
+    environment:
+      POSTGRES_USER: nefertiti
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-nefertiti-dev}
+      POSTGRES_DB: nefertiti
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    ports:
+      # Reachable from this machine only, for running the server outside Docker. 5433 avoids a local Postgres on 5432.
+      - "127.0.0.1:5433:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U nefertiti -d nefertiti"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  server:
+    build:
+      context: .
+      target: server
+    environment:
+      DATABASE_URL: postgres://nefertiti:${POSTGRES_PASSWORD:-nefertiti-dev}@db:5432/nefertiti
+      PORT: "4000"
+      COOKIE_SECURE: ${COOKIE_SECURE:-false}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      MODEL_PROVIDER: ${MODEL_PROVIDER:-anthropic}
+      MONTHLY_BUDGET_USD: ${MONTHLY_BUDGET_USD:-250}
+      MODEL_DEEP: ${MODEL_DEEP:-}
+      MODEL_GENERAL: ${MODEL_GENERAL:-}
+      MODEL_QUICK: ${MODEL_QUICK:-}
+    depends_on:
+      db:
+        condition: service_healthy
+    ports:
+      # Open on the LAN so the mobile app can reach it over the same Wi-Fi.
+      - "4000:4000"
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:4000/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  web:
+    build:
+      context: .
+      target: web
+    environment:
+      API_INTERNAL_URL: http://server:4000
+    depends_on:
+      server:
+        condition: service_healthy
+    ports:
+      - "3000:3000"
+
+volumes:
+  pgdata:

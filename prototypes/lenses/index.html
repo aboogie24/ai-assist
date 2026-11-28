@@ -1,0 +1,436 @@
+<!doctype html>
+<!-- PROTOTYPE — throwaway. Answers: "what should Nefertiti's three lenses look and feel like on web and mobile?"
+     All data is fake and nothing is saved. Run: open prototypes/lenses/index.html -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Nefertiti — lens prototype</title>
+<style>
+:root{
+  --bg:#0c0913; --panel:#17111f; --panel2:#201829; --line:#32273f;
+  --text:#f1e9dd; --muted:#a093ad; --gold:#dba94a; --lapis:#6f8cff; --clay:#d2644a; --ok:#6fcf97;
+  --serif:"Iowan Old Style","Palatino Linotype",Palatino,Georgia,serif;
+  --sans:-apple-system,BlinkMacSystemFont,"Segoe UI",Inter,Roboto,sans-serif;
+}
+*{box-sizing:border-box}
+html,body{margin:0;background:var(--bg);color:var(--text);font:14px/1.45 var(--sans)}
+button{font:inherit;color:inherit;background:none;border:0;cursor:pointer;padding:0}
+h1,h2,h3{font-family:var(--serif);font-weight:500;margin:0}
+.stage{display:flex;gap:32px;justify-content:center;align-items:flex-start;flex-wrap:wrap;padding:28px 16px 120px}
+.label{font-size:11px;letter-spacing:.14em;text-transform:uppercase;color:var(--muted);margin:0 0 8px}
+
+/* device frames */
+.frame{position:relative;background:var(--panel);border:1px solid var(--line);overflow:hidden;display:flex;flex-direction:column}
+.web{width:min(900px,100%);height:620px;border-radius:12px}
+.phone{width:330px;height:660px;border-radius:38px;border:8px solid #2a2135}
+.top{display:flex;align-items:center;gap:12px;padding:12px 16px;border-bottom:1px solid var(--line);flex:none}
+.mark{font-family:var(--serif);font-size:18px;color:var(--gold);letter-spacing:.02em}
+.cmd{flex:1;background:var(--panel2);border:1px solid var(--line);border-radius:999px;padding:8px 14px;color:var(--muted);text-align:left}
+.cmd kbd{font:11px var(--sans);border:1px solid var(--line);border-radius:4px;padding:1px 5px;margin-right:8px;color:var(--text)}
+.tabs{display:flex;gap:4px;background:var(--panel2);border-radius:999px;padding:3px}
+.tabs button{padding:5px 12px;border-radius:999px;color:var(--muted);font-size:12px}
+.tabs button.on{background:var(--gold);color:#1b1206;font-weight:600}
+.mebtn{width:30px;height:30px;border-radius:50%;background:linear-gradient(135deg,var(--lapis),var(--clay));font-size:11px;font-weight:700;flex:none}
+.body{flex:1;overflow:auto;position:relative;min-height:0}
+.phone .top{padding:14px 16px 10px}
+.phone .cmd{display:none}
+.phone .tabs{margin-left:auto}
+.hint{font-size:11px;color:var(--muted);text-align:center;padding:6px 0 10px;flex:none}
+
+/* stream */
+.stream{display:grid;grid-template-columns:1fr 250px;min-height:100%}
+.phone .stream{grid-template-columns:1fr}
+.phone .rail{display:none}
+.tl{padding:18px 18px 30px;position:relative}
+.tl h2{font-size:22px;margin-bottom:2px}
+.sub{color:var(--muted);font-size:12px;margin-bottom:16px}
+.item{display:grid;grid-template-columns:48px 14px 1fr;gap:8px;position:relative}
+.item .time{color:var(--muted);font-size:12px;padding-top:11px;text-align:right;font-variant-numeric:tabular-nums}
+.item .dot{position:relative}
+.item .dot:before{content:"";position:absolute;left:6px;top:0;bottom:0;width:1px;background:var(--line)}
+.item .dot:after{content:"";position:absolute;left:2px;top:14px;width:9px;height:9px;border-radius:50%;background:var(--c,var(--muted))}
+.card{display:block;width:100%;text-align:left;background:var(--panel2);border:1px solid var(--line);border-radius:12px;padding:10px 12px;margin:4px 0 8px}
+.card:hover{border-color:var(--gold)}
+.card .k{font-size:10px;letter-spacing:.12em;text-transform:uppercase;color:var(--c,var(--muted))}
+.card .t{font-weight:600;margin-top:1px}
+.card .d{color:var(--muted);font-size:13px}
+.note{margin-top:8px;padding:8px 10px;border-left:2px solid var(--gold);background:rgba(219,169,74,.08);border-radius:0 8px 8px 0;font-family:var(--serif);font-size:14px}
+.note b{color:var(--gold);font-weight:500}
+.now{display:grid;grid-template-columns:48px 1fr;gap:8px;align-items:center;color:var(--clay);font-size:11px;letter-spacing:.12em;margin:6px 0}
+.now i{height:1px;background:var(--clay);display:block}
+.talk{margin-top:8px;display:flex;gap:6px}
+.talk span{flex:1;border:1px dashed var(--line);border-radius:999px;padding:6px 12px;color:var(--muted);font-size:13px}
+.chip{display:inline-block;border:1px solid var(--line);border-radius:999px;padding:5px 11px;font-size:12px;background:var(--panel)}
+.chip.gold{background:var(--gold);color:#1b1206;border-color:var(--gold);font-weight:600}
+.model{font-size:10px;letter-spacing:.08em;color:var(--muted);text-transform:uppercase;margin-top:6px}
+.rail{border-left:1px solid var(--line);padding:18px 16px;background:rgba(0,0,0,.15)}
+.rail h3{font-size:15px;color:var(--gold);margin-bottom:8px}
+.rail p{margin:0 0 14px;font-family:var(--serif);font-size:14px}
+.meter{height:6px;border-radius:3px;background:var(--line);overflow:hidden;margin:4px 0 12px}
+.meter i{display:block;height:100%;background:var(--gold)}
+.small{font-size:12px;color:var(--muted)}
+
+/* presence */
+.presence{min-height:100%;display:flex;flex-direction:column;align-items:center;padding:26px 20px 24px;text-align:center;
+  background:radial-gradient(circle at 50% 30%,rgba(219,169,74,.10),transparent 60%)}
+.orb{width:150px;height:150px;border-radius:50%;flex:none;touch-action:none;user-select:none;
+  background:radial-gradient(circle at 35% 30%,#ffe2a6,var(--gold) 30%,var(--clay) 62%,#3a1730 100%);
+  box-shadow:0 0 50px rgba(219,169,74,.35),inset 0 0 30px rgba(0,0,0,.35);animation:breathe 4s ease-in-out infinite}
+.web .orb{width:120px;height:120px}
+.orb.listening{animation:pulse .7s ease-in-out infinite;box-shadow:0 0 0 14px rgba(219,169,74,.14),0 0 80px rgba(219,169,74,.6)}
+.orb.thinking{animation:spin 1.1s linear infinite;filter:saturate(.7)}
+@keyframes breathe{50%{transform:scale(1.05)}}
+@keyframes pulse{50%{transform:scale(1.14)}}
+@keyframes spin{to{transform:rotate(360deg)}}
+.status{margin:14px 0 4px;color:var(--muted);font-size:12px;letter-spacing:.12em;text-transform:uppercase}
+.you{color:var(--muted);font-size:13px;margin:10px 0 6px}
+.she{font-family:var(--serif);font-size:18px;line-height:1.4;max-width:520px}
+.cards{display:flex;gap:8px;flex-wrap:wrap;justify-content:center;margin-top:14px;max-width:560px}
+.gc{background:var(--panel2);border:1px solid var(--line);border-radius:12px;padding:9px 12px;text-align:left;min-width:130px}
+.gc .k{font-size:10px;letter-spacing:.12em;text-transform:uppercase;color:var(--muted)}
+.approve{border-color:var(--clay);max-width:340px}
+.row{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}
+/* memory editing */
+.frow{display:block;width:100%;text-align:left}
+.frow:hover{color:var(--gold)}
+.in{width:100%;background:var(--panel2);border:1px solid var(--line);border-radius:8px;padding:7px 10px;color:var(--text);font:inherit}
+.in:focus{outline:none;border-color:var(--gold)}
+.editor{padding:8px 0 4px}
+.chip.danger{border-color:var(--clay);color:var(--clay)}
+.chip.on{background:var(--text);color:#111;border-color:var(--text)}
+.addrow{display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin:10px 0}
+.addrow .in{flex:1 1 160px;width:auto}
+.addrow select.in{flex:0 0 auto}
+.undo{margin:8px 0;padding:7px 10px;border:1px solid var(--clay);border-radius:8px;font-size:12px;display:flex;gap:8px;align-items:center;justify-content:space-between;text-align:left}
+
+/* atlas */
+.atlas{display:grid;grid-template-columns:1fr 270px;height:100%}
+.phone .atlas{grid-template-columns:1fr;grid-template-rows:1fr auto}
+.atlas svg{width:100%;height:100%;display:block}
+.atlas line{stroke:var(--line);stroke-width:1.2}
+.atlas line.hot{stroke:var(--gold);stroke-width:1.8}
+.node{cursor:pointer}
+.node circle{fill:var(--panel2);stroke:var(--c);stroke-width:2}
+.node.sel circle{fill:var(--c)}
+.node text{fill:var(--text);font:12px var(--sans);text-anchor:middle;pointer-events:none}
+.node.sel text{font-weight:700}
+.side{border-left:1px solid var(--line);padding:16px;overflow:auto;background:rgba(0,0,0,.15)}
+.phone .side{border-left:0;border-top:1px solid var(--line);max-height:250px}
+.side h3{font-size:20px}
+.fact{border-bottom:1px solid var(--line);padding:8px 0}
+.fact .src{font-size:11px;color:var(--muted)}
+.tag{font-size:10px;letter-spacing:.08em;text-transform:uppercase;border-radius:4px;padding:1px 6px;margin-left:6px;border:1px solid var(--line);color:var(--muted)}
+.tag.private{border-color:var(--clay);color:var(--clay)}
+
+/* me drawer */
+.me{position:absolute;inset:0;background:var(--panel);z-index:5;overflow:auto;padding:18px}
+.me h2{font-size:24px}
+.me .x{position:absolute;right:16px;top:16px;color:var(--muted);font-size:18px}
+.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin:14px 0}
+.phone .grid{grid-template-columns:1fr 1fr}
+.stat{background:var(--panel2);border:1px solid var(--line);border-radius:12px;padding:10px 12px}
+.stat b{display:block;font:500 22px var(--serif);color:var(--gold)}
+.me h3{font-size:15px;color:var(--gold);margin:16px 0 4px}
+
+/* prototype switcher */
+.bar{position:fixed;left:50%;bottom:16px;transform:translateX(-50%);background:#000c;backdrop-filter:blur(10px);border:1px solid var(--line);
+  border-radius:16px;padding:8px 12px;display:flex;gap:14px;align-items:center;flex-wrap:wrap;justify-content:center;z-index:20;max-width:calc(100vw - 24px)}
+.bar .grp{display:flex;gap:4px;align-items:center}
+.bar .grp span{font-size:10px;letter-spacing:.12em;text-transform:uppercase;color:var(--muted);margin-right:4px}
+.bar button{padding:5px 10px;border-radius:8px;border:1px solid var(--line);font-size:12px}
+.bar button.on{background:var(--text);color:#111;border-color:var(--text)}
+.bar code{font-size:11px;color:var(--muted)}
+</style>
+</head>
+<body>
+<div class="stage" id="stage"></div>
+<div class="bar" id="bar"></div>
+
+<script>
+// ---------- fake data ----------
+const STREAM = [
+  {id:'brief', time:'07:00', kind:'Morning brief', c:'var(--gold)', title:'Good morning. Three things matter today.',
+   d:'Standup at 9:30, the deck for Dana by noon, and your focus block at 3.',
+   note:'You slept on the pricing question. Want me to pull what you said about it last Tuesday?',
+   reply:'Last Tuesday you said: "anchor on the annual plan, monthly is the decoy." Still feel right?', model:'haiku · quick'},
+  {id:'standup', time:'09:30', kind:'Calendar', c:'var(--lapis)', title:'Team standup', d:'15 min · 6 people',
+   note:'Marcus mentioned he is blocked on staging access. You said you would chase it.',
+   reply:'Saved to this meeting: "Chase staging access for Marcus." I will nudge you at 2:00 if it is still open.', model:'haiku · quick'},
+  {id:'deck', time:'11:15', kind:'Nudge', c:'var(--clay)', title:'Deck for Dana is due at noon', d:'From Gmail · "Q1 launch deck — can I get it by 12?"',
+   note:'45 minutes left. Slides 4 and 7 are still placeholders.',
+   reply:'Here is a tight outline for slides 4 and 7, built from your launch notes. Want it as bullet text you can paste?', model:'sonnet · general'},
+  {now:true},
+  {id:'focus', time:'15:00', kind:'Calendar', c:'var(--lapis)', title:'Focus block: router design', d:'90 min',
+   note:'Conflict: a vendor call landed on top of this at 3:30. You protect this block on Thursdays.',
+   reply:'I would move the vendor call to Friday 10:00, where you are both free. Say the word and I will draft the reply for you to send.', model:'fable · deep'},
+  {id:'trello', time:'17:30', kind:'Trello', c:'var(--ok)', title:'Review Helm chart PR', d:'Home lab board · due today',
+   note:'This has slipped twice. Ten minutes would close it.',
+   reply:'I will hold 17:30 to 17:45 for it and keep nudges quiet until you are done.', model:'haiku · quick'},
+  {id:'mom', time:'19:00', kind:'Reminder', c:'var(--gold)', title:'Call Mom', d:'Apple Reminders',
+   note:'Her appointment was this morning. You wanted to ask how it went.', private:true,
+   reply:'Noted. I kept the appointment detail private; it stays on your server.', model:'local only'},
+];
+
+const TURNS = [
+  {you:'What does my day look like?',
+   she:'Three things matter today: standup at 9:30, the deck you promised Dana by noon, and your focus block at 3. That block has a conflict. Want me to sort it?',
+   model:'sonnet · general',
+   cards:[['Calendar','Standup · 9:30'],['Due 12:00','Deck → Dana'],['Conflict','Focus · 3:00']]},
+  {you:'Remember that Marcus is moving to the platform team in January.',
+   she:'Got it. I filed that under Marcus and marked it private, since it is about a person.',
+   model:'haiku · quick',
+   do(){ if(!byText('Moving to the platform team')) addFact('marcus','Moving to the platform team in January','Voice · today 10:42','private'); },
+   cards:[['Memory saved','Marcus → platform team, Jan'],['Tag','Private 🔒'],['Source','Voice · today 10:42']]},
+  {you:'Help me prep for my one-on-one with Marcus.',
+   she:'Here is your prep: open with the staging access you unblocked, ask how he feels about the January move, and bring up the on-call rotation he raised last month.',
+   model:'fable · deep', needsApproval:true,
+   cards:[['Used','4 facts · 2 private'],['Meeting','Fri 2:00 · 30 min']]},
+  {you:'Actually, the deck for Dana is due at 2, not noon.',
+   she:'Corrected. I changed the deadline and kept the old version in its history.',
+   model:'haiku · quick',
+   do(){ const a=byText('Deck due to Dana today at noon'), b=byText('Dana asked for the deck by 2:00');
+         if(a){ a.hist.push('Corrected by voice · was: '+a.text); a.text='Deck due to Dana today at 2:00'; a.src='You corrected me · today'; }
+         if(b) FACTS.splice(FACTS.indexOf(b),1); },
+   cards:[['Memory updated','Deck due to Dana at 2:00'],['Was','…at noon']]},
+  {you:'Forget that Marcus is moving teams.',
+   she:'Done. That is gone from my memory. Undo it below if that was a mistake.',
+   model:'haiku · quick',
+   do(){ const f=byText('Moving to the platform team'); if(f) delFact(f.id); },
+   cards:[['Memory deleted','Marcus → platform team']]},
+];
+
+const NODES = [
+  {id:'me', label:'You', x:300, y:205, r:30, c:'var(--gold)', facts:[
+    ['Does deep work best before noon','Told me · Nov 12','normal'],
+    ['Protects Thursday afternoons for design','Calendar pattern · 6 weeks','normal'],
+    ['Wants to be nudged, not nagged: 10 a day at most','Told me · Nov 28','normal']]},
+  {id:'dana', label:'Dana', x:130, y:95, r:22, c:'var(--lapis)', facts:[
+    ['Owns the Q1 launch','Standup notes · Nov 20','private'],
+    ['Prefers decks over docs','Told me · Nov 14','private']]},
+  {id:'marcus', label:'Marcus', x:105, y:250, r:22, c:'var(--lapis)', facts:[
+    ['Blocked on staging access','Standup · today','private'],
+    ['Raised on-call rotation concerns','1:1 notes · Oct 30','private'],
+    ['One-on-one every other Friday at 2:00','Calendar','normal']]},
+  {id:'mom', label:'Mom', x:215, y:355, r:20, c:'var(--lapis)', facts:[
+    ['Appointment this morning','Told me · Nov 26','private'],
+    ['Call on Thursdays around 7','Reminders','normal']]},
+  {id:'q1', label:'Q1 launch', x:300, y:55, r:24, c:'var(--gold)', facts:[
+    ['Deck due to Dana today at noon','Gmail · Nov 27','normal'],
+    ['Dana asked for the deck by 2:00','Gmail · today 10:05','normal'],
+    ['Pricing: anchor on the annual plan','Told me · Nov 21','normal']]},
+  {id:'lab', label:'Home lab', x:475, y:105, r:22, c:'var(--gold)', facts:[
+    ['Kubernetes on Proxmox','Told me · Nov 10','normal'],
+    ['Helm chart PR waiting for review','Trello · due today','normal']]},
+  {id:'nef', label:'ai-assist', x:500, y:255, r:22, c:'var(--gold)', facts:[
+    ['Monthly model budget is $250','Told me · Nov 28','normal'],
+    ['Testing on home Wi-Fi first','Told me · Nov 28','normal']]},
+  {id:'health', label:'Health 🔒', x:410, y:355, r:20, c:'var(--clay)', facts:[
+    ['Physio on Tuesdays at 6','Told me · Nov 5','private'],
+    ['Aiming for 7 hours of sleep','Told me · Oct 30','private']]},
+];
+const LINKS = [['me','dana'],['me','marcus'],['me','mom'],['me','q1'],['me','lab'],['me','nef'],['me','health'],
+               ['dana','q1'],['marcus','q1'],['lab','nef'],['mom','health']];
+
+// ---------- memory store (in memory only; reload resets it) ----------
+let FID = 0;
+const FACTS = NODES.flatMap(n=>n.facts.map(f=>({id:++FID,node:n.id,text:f[0],src:f[1],tag:f[2],hist:[]})));
+const nodeLabel = id => NODES.find(n=>n.id===id).label;
+const byText = s => FACTS.find(f=>f.text.includes(s));
+function addFact(node,text,src,tg){ FACTS.unshift({id:++FID,node,text,src,tag:tg,hist:[]}); }
+function delFact(id){
+  const i = FACTS.findIndex(f=>f.id==id); if(i<0) return;
+  S.undo = {f:FACTS[i],i}; FACTS.splice(i,1); if(S.edit==id) S.edit=null;
+}
+const conflict = () => { const a=byText('Deck due to Dana today at noon'), b=byText('Dana asked for the deck by 2:00'); return a&&b?[a,b]:null; };
+
+// ---------- state (in memory only; lens/device mirrored in the URL) ----------
+const q = new URLSearchParams(location.search);
+const S = {lens:q.get('lens')||'stream', device:q.get('device')||'both',
+           open:null, asked:{}, sel:'marcus', me:false, orb:'idle', turn:-1, approved:null,
+           q:'', filter:'all', edit:null, undo:null};
+
+const esc = s => String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const tag = t => `<span class="tag ${t}">${t}</span>`;
+
+// one fact row, used by both Me and Atlas: tap to open the editor
+function factRow(f,showNode){
+  const open = S.edit===f.id;
+  return `<div class="fact"><button class="frow" data-act="fact" data-v="${f.id}">
+      ${showNode?`<span class="small">${nodeLabel(f.node)} · </span>`:''}${esc(f.text)} ${tag(f.tag)}<div class="src">${esc(f.src)}</div></button>
+    ${open?`<div class="editor"><input class="in" data-edit value="${esc(f.text)}">
+      <div class="row"><button class="chip gold" data-act="save" data-v="${f.id}">Save</button>
+        <button class="chip" data-act="retag" data-v="${f.id}">Make ${f.tag==='private'?'normal':'private'}</button>
+        <button class="chip danger" data-act="del" data-v="${f.id}">Delete</button></div>
+      ${f.hist.map(h=>`<div class="src">↳ ${esc(h)}</div>`).join('')}</div>`:''}</div>`;
+}
+const undoBar = () => S.undo ? `<div class="undo">Deleted “${esc(S.undo.f.text)}” <button class="chip" data-act="undo">Undo</button></div>` : '';
+
+function chrome(kind){
+  const tabs = ['stream','presence','atlas'].map(l=>`<button data-act="lens" data-v="${l}" class="${S.lens===l?'on':''}">${l[0].toUpperCase()+l.slice(1)}</button>`).join('');
+  return `<div class="top"><span class="mark">Nefertiti</span>
+    <button class="cmd" data-act="lens" data-v="presence"><kbd>⌘K</kbd>Ask Nefertiti, or hold space to talk</button>
+    <div class="tabs">${tabs}</div><button class="mebtn" data-act="me" title="Me">ME</button></div>`;
+}
+
+function stream(){
+  const items = STREAM.map(it=>{
+    if(it.now) return `<div class="now"><span style="text-align:right">NOW</span><i></i></div>`;
+    const open = S.open===it.id, asked = S.asked[it.id];
+    return `<div class="item" style="--c:${it.c}"><div class="time">${it.time}</div><div class="dot"></div>
+      <button class="card" data-act="open" data-v="${it.id}">
+        <div class="k">${it.kind}${it.private?' · private 🔒':''}</div><div class="t">${it.title}</div><div class="d">${it.d}</div>
+        ${open?`<div class="note"><b>Nefertiti:</b> ${it.note}</div>
+          ${asked?`<div class="note"><b>Nefertiti:</b> ${it.reply}<div class="model">${it.model}</div></div>`
+                 :`<div class="talk"><span>Talk into this moment…</span><span class="chip gold" data-act="ask" data-v="${it.id}">Go on</span></div>`}`:''}
+      </button></div>`;
+  }).join('');
+  return `<div class="stream"><div class="tl"><h2>Thursday</h2><div class="sub">November 28 · tap any moment to talk into it</div>${items}</div>
+    <aside class="rail"><h3>Her read on today</h3>
+      <p>Heavy morning, lighter after three. Guard the focus block; it is the only one you get this week.</p>
+      <div class="small">Nudges today · 3 of 10</div><div class="meter"><i style="width:30%"></i></div>
+      <div class="small">Model spend · $87 of $250</div><div class="meter"><i style="width:35%"></i></div>
+      <div class="small">Quiet hours · 22:00 to 07:00</div></aside></div>`;
+}
+
+function presence(){
+  const t = TURNS[S.turn]; let out='';
+  const status = {idle:'Hold to talk',listening:'Listening…',thinking:'Thinking…',answer:'Hold to talk'}[S.orb];
+  if(S.orb==='listening' && t) out = `<div class="you">“${t.you}”</div>`;
+  if(S.orb==='thinking' && t) out = `<div class="you">“${t.you}”</div>`;
+  if(S.orb==='answer' && t){
+    out = `<div class="you">“${t.you}”</div>`;
+    if(t.needsApproval && !S.approved){
+      out += `<div class="gc approve"><div class="k">Privacy check</div>
+        <div>This needs 2 private notes about Marcus. Send them to Claude for this answer?</div>
+        <div class="row"><button class="chip gold" data-act="approve" data-v="once">Once</button>
+        <button class="chip" data-act="approve" data-v="always for Marcus">Always for Marcus</button>
+        <button class="chip" data-act="approve" data-v="kept local">Keep local</button></div></div>`;
+    } else {
+      const local = S.approved==='kept local';
+      out += `<div class="she">${local&&t.needsApproval?'Kept private. Without those notes: open with the staging access you unblocked, and confirm the Friday 2:00 slot.':t.she}</div>
+        <div class="model">${local&&t.needsApproval?'sonnet · general · private notes withheld':t.model}${t.needsApproval?' · approval: '+S.approved:''}</div>
+        <div class="cards">${t.cards.map(c=>`<div class="gc"><div class="k">${c[0]}</div>${c[1]}</div>`).join('')}</div>${undoBar()}`;
+    }
+  }
+  if(S.turn<0) out = `<div class="she" style="color:var(--muted)">I'm here.</div>`;
+  return `<div class="presence"><div class="orb ${S.orb}" data-hold="1"></div><div class="status">${status}</div>${out}</div>`;
+}
+
+function atlas(){
+  const N = Object.fromEntries(NODES.map(n=>[n.id,n])), sel = N[S.sel];
+  const lines = LINKS.map(([a,b])=>`<line class="${a===S.sel||b===S.sel?'hot':''}" x1="${N[a].x}" y1="${N[a].y}" x2="${N[b].x}" y2="${N[b].y}"/>`).join('');
+  const nodes = NODES.map(n=>`<g class="node ${n.id===S.sel?'sel':''}" style="--c:${n.c}" data-act="node" data-v="${n.id}">
+      <circle cx="${n.x}" cy="${n.y}" r="${n.r}"/><text x="${n.x}" y="${n.y+n.r+15}">${n.label}</text></g>`).join('');
+  const facts = FACTS.filter(f=>f.node===S.sel), priv = facts.filter(f=>f.tag==='private').length;
+  return `<div class="atlas"><svg viewBox="0 0 600 410" preserveAspectRatio="xMidYMid meet">${lines}${nodes}</svg>
+    <aside class="side"><div class="small">Talking in the context of</div><h3>${sel.label}</h3>
+      <div class="small" style="margin-bottom:6px">${facts.length} facts · ${priv} private · tap one to change it</div>
+      ${undoBar()}${facts.map(f=>factRow(f,false)).join('')}
+      <div class="addrow"><input class="in" data-new data-f="new-atlas" placeholder="Add a fact about ${sel.label}…">
+        <button class="chip gold" data-act="add" data-v="${sel.id}">Add</button></div>
+      <div class="talk"><span>Ask about ${sel.label}…</span></div></aside></div>`;
+}
+
+function me(){
+  const needle = S.q.toLowerCase();
+  const list = FACTS.filter(f=>(S.filter==='all'||f.tag===S.filter) && (f.text+' '+nodeLabel(f.node)+' '+f.src).toLowerCase().includes(needle));
+  const priv = FACTS.filter(f=>f.tag==='private').length, cf = conflict();
+  const fb = (v,l)=>`<button class="chip ${S.filter===v?'on':''}" data-act="filter" data-v="${v}">${l}</button>`;
+  return `<div class="me"><button class="x" data-act="me">✕</button><div class="small">Everything I know about you</div><h2>Me</h2>
+    <div class="grid"><div class="stat"><b>${FACTS.length}</b>facts remembered</div><div class="stat"><b>${priv}</b>marked private</div>
+      <div class="stat"><b>$87</b>of $250 this month</div></div>
+    ${cf?`<div class="gc approve" style="max-width:none"><div class="k">Needs your call</div>These two disagree. Which is right?
+      <div class="row">${cf.map(f=>`<button class="chip" data-act="keep" data-v="${f.id}">${esc(f.text)}</button>`).join('')}</div></div>`:''}
+    <h3>What I know</h3>
+    <input class="in" data-search data-f="q" placeholder="Search memory: a person, a project, a word…" value="${esc(S.q)}">
+    <div class="row">${fb('all','All')}${fb('normal','Normal')}${fb('private','Private')}<span class="small" style="align-self:center">${list.length} shown · tap a fact to change it</span></div>
+    <div class="addrow"><input class="in" data-new data-f="new-me" placeholder="Tell me something to remember…">
+      <select class="in" data-newnode>${NODES.map(n=>`<option value="${n.id}">${n.label}</option>`).join('')}</select>
+      <label class="small"><input type="checkbox" data-newpriv> private</label>
+      <button class="chip gold" data-act="add">Add</button></div>
+    ${undoBar()}
+    ${list.map(f=>factRow(f,true)).join('')||'<div class="small" style="padding:10px 0">Nothing matches.</div>'}
+    <h3>What left your server today</h3>
+    <div class="fact">Day summary → Claude Sonnet <div class="src">07:00 · 12 facts, 0 private</div></div>
+    <div class="fact">Deck outline → Claude Sonnet <div class="src">11:16 · 5 facts, 0 private</div></div>
+    <div class="fact">Vendor call options → Claude Fable <div class="src">11:40 · 8 facts, 0 private</div></div>
+    <h3>Yours to take</h3><span class="chip">Export everything</span> <span class="chip">Delete everything</span></div>`;
+}
+
+const HINTS = {stream:'Phone: swipe up from Presence to reach your day', presence:'Phone: opens here · press and hold the orb', atlas:'Phone: pinch out from anywhere to reach the map'};
+function frame(kind){
+  const lens = {stream,presence,atlas}[S.lens]();
+  return `<div><p class="label">${kind==='web'?'Web':'Mobile (iOS / Android)'}</p>
+    <div class="frame ${kind}">${chrome(kind)}<div class="body">${lens}${S.me?me():''}</div>
+    ${kind==='phone'?`<div class="hint">${HINTS[S.lens]}</div>`:''}</div></div>`;
+}
+
+function render(){
+  const kinds = S.device==='both'?['web','phone']:[S.device==='mobile'?'phone':'web'];
+  // remember which input had focus so typing in search survives the re-render
+  const ae = document.activeElement, fkey = ae&&ae.dataset&&ae.dataset.f, ffr = fkey&&ae.closest('.frame'),
+        fkind = ffr&&(ffr.classList.contains('phone')?'phone':'web'), fpos = fkey&&ae.selectionStart, fval = fkey&&ae.value;
+  document.getElementById('stage').innerHTML = kinds.map(frame).join('');
+  if(fkey){ const el = document.querySelector(`.frame.${fkind} [data-f="${fkey}"]`);
+    if(el){ if(fkey!=='q') el.value=fval; el.focus(); try{el.setSelectionRange(fpos,fpos)}catch(e){} } }
+  const b = (g,v,l)=>`<button data-act="${g}" data-v="${v}" class="${S[g]===v?'on':''}">${l}</button>`;
+  document.getElementById('bar').innerHTML =
+    `<div class="grp"><span>Lens</span>${b('lens','stream','Stream')}${b('lens','presence','Presence')}${b('lens','atlas','Atlas')}</div>
+     <div class="grp"><span>Device</span>${b('device','both','Both')}${b('device','web','Web')}${b('device','mobile','Mobile')}</div>
+     <code>state: ${JSON.stringify({lens:S.lens,node:S.sel,orb:S.orb,turn:S.turn,approved:S.approved,me:S.me,facts:FACTS.length,editing:S.edit,filter:S.filter,q:S.q,undo:!!S.undo})}</code>`;
+  try{history.replaceState(null,'',`?lens=${S.lens}&device=${S.device}`)}catch(e){}
+}
+
+// ---------- interactions ----------
+document.addEventListener('click',e=>{
+  const el = e.target.closest('[data-act]'); if(!el) return;
+  const {act,v} = el.dataset;
+  if(act==='lens'){S.lens=v;S.me=false}
+  if(act==='device') S.device=v;
+  if(act==='open') S.open = S.open===v?null:v;
+  if(act==='ask'){S.asked[v]=true;S.open=v;e.stopPropagation()}
+  if(act==='node') S.sel=v;
+  if(act==='me') S.me=!S.me;
+  if(act==='approve') S.approved=v;
+  // memory actions
+  const f = FACTS.find(x=>x.id==v);
+  if(act==='fact') S.edit = S.edit==v?null:+v;
+  if(act==='filter') S.filter=v;
+  if(act==='save' && f){
+    const val = el.closest('.fact').querySelector('[data-edit]').value.trim();
+    if(val && val!==f.text){ f.hist.push('Edited by you · was: '+f.text); f.text=val; }
+    S.edit=null;
+  }
+  if(act==='retag' && f){ const to=f.tag==='private'?'normal':'private'; f.hist.push(`Re-tagged ${f.tag} → ${to} · today`); f.tag=to; }
+  if(act==='del') delFact(v);
+  if(act==='undo' && S.undo){ FACTS.splice(S.undo.i,0,S.undo.f); S.undo=null; }
+  if(act==='keep' && f){ const other=conflict().find(x=>x!==f); f.hist.push('Confirmed by you · today'); delFact(other.id); }
+  if(act==='add'){
+    const box = el.closest('.addrow'), inp = box.querySelector('[data-new]'), val = inp.value.trim();
+    if(val){
+      const node = v || box.querySelector('[data-newnode]').value;
+      const pv = box.querySelector('[data-newpriv]'), isPerson = ['dana','marcus','mom','health'].includes(node);
+      addFact(node,val,'Typed by you · today',(pv&&pv.checked)||isPerson?'private':'normal');
+      inp.value=''; inp.blur();
+    }
+  }
+  render();
+});
+document.addEventListener('input',e=>{ if(e.target.matches('[data-search]')){ S.q=e.target.value; render(); } });
+function holdStart(e){
+  if(!e.target.closest('[data-hold]')) return;
+  e.preventDefault();
+  S.turn=(S.turn+1)%TURNS.length; S.approved=null; S.orb='listening'; render();
+}
+function holdEnd(){
+  if(S.orb!=='listening') return;
+  S.orb='thinking'; render();
+  setTimeout(()=>{S.orb='answer'; const t=TURNS[S.turn]; if(t.do) t.do(); render()},900);
+}
+document.addEventListener('mousedown',holdStart); document.addEventListener('touchstart',holdStart,{passive:false});
+document.addEventListener('mouseup',holdEnd); document.addEventListener('touchend',holdEnd);
+render();
+</script>
+</body>
+</html>
