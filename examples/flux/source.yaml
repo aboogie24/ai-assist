@@ -1,0 +1,22 @@
+# Where the chart comes from: the registry the Build workflow publishes to.
+apiVersion: source.toolkit.fluxcd.io/v1beta2
+kind: OCIRepository
+metadata:
+  name: nefertiti
+  namespace: nefertiti
+spec:
+  interval: 10m
+  url: oci://ghcr.io/aboogie24/charts/nefertiti
+  # The registry is private. This is the same pull secret the pods use for the images.
+  secretRef:
+    name: ghcr
+  ref:
+    # Follows every build from main: each is published as 0.1.0-main.<run number> and installs exactly the images
+    # built from the same commit, so a new build rolls out by itself a few minutes after it is merged.
+    # To follow releases only, use ">=0.1.0" (a v1.2.3 tag publishes chart 1.2.3).
+    # To stay on one build, replace `semver` with `tag: 0.1.0-main.57`.
+    semver: ">=0.1.0-0"
+  # Tells Flux this artifact is a Helm chart.
+  layerSelector:
+    mediaType: application/vnd.cncf.helm.chart.content.v1.tar+gzip
+    operation: copy

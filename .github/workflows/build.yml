@@ -33,9 +33,6 @@ jobs:
   chart:
     name: Helm chart
     runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      packages: write
     steps:
       - uses: actions/checkout@v4
       - uses: azure/setup-helm@v4
@@ -49,24 +46,6 @@ jobs:
             --set ingress.tls.enabled=true --set ingress.tls.secretName=tls \
             --set server.vault.existingClaim=vault --set web.service.type=NodePort --set web.service.nodePort=30080 \
             --set-json 'nodeSelector={"kubernetes.io/os":"linux"}' > /dev/null
-      # Published only from main or a version tag, to the same registry as the images:
-      #   helm install nefertiti oci://ghcr.io/<owner>/charts/nefertiti
-      - name: Package
-        if: github.event_name != 'pull_request'
-        run: |
-          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
-            # A release: the chart takes the tag's version and installs the images built from the same tag.
-            version="${GITHUB_REF_NAME#v}"
-            sed -i "s/^  tag: main$/  tag: \"${version}\"/" deploy/helm/nefertiti/values.yaml
-            helm package deploy/helm/nefertiti --version "$version" --app-version "$version" -d out
-          else
-            helm package deploy/helm/nefertiti -d out
-          fi
-      - name: Publish
-        if: github.event_name != 'pull_request'
-        run: |
-          echo "${{ secrets.GITHUB_TOKEN }}" | helm registry login ghcr.io -u "${{ github.actor }}" --password-stdin
-          helm push out/nefertiti-*.tgz "oci://ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/charts"
 
   images:
     name: Image (${{ matrix.target }})
@@ -107,3 +86,37 @@ jobs:
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha,scope=${{ matrix.target }}
           cache-to: type=gha,mode=max,scope=${{ matrix.target }}
+
+  publish-chart:
+    name: Publish chart
+    # After the images, so a chart never points at an image that does not exist yet.
+    needs: [chart, images]
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: azure/setup-helm@v4
+      # Every published chart installs exactly the images built from the same commit:
+      #   a v1.2.3 tag  -> chart 1.2.3, images 1.2.3
+      #   a main build  -> chart <Chart.yaml version>-main.<run number>, images sha-<commit>
+      # So a GitOps tool that follows the chart rolls out each build, and any version can be reinstalled as it was.
+      - name: Package
+        run: |
+          base="$(grep '^version:' deploy/helm/nefertiti/Chart.yaml | awk '{print $2}')"
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            version="${GITHUB_REF_NAME#v}"
+            tag="$version"
+          else
+            version="${base}-main.${GITHUB_RUN_NUMBER}"
+            tag="sha-${GITHUB_SHA::7}"
+          fi
+          sed -i "s/^  tag: main$/  tag: \"${tag}\"/" deploy/helm/nefertiti/values.yaml
+          grep -q "tag: \"${tag}\"" deploy/helm/nefertiti/values.yaml
+          helm package deploy/helm/nefertiti --version "$version" --app-version "$tag" -d out
+      - name: Publish
+        run: |
+          echo "${{ secrets.GITHUB_TOKEN }}" | helm registry login ghcr.io -u "${{ github.actor }}" --password-stdin
+          helm push out/nefertiti-*.tgz "oci://ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/charts"

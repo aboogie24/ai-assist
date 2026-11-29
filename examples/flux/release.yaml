@@ -1,0 +1,65 @@
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: nefertiti
+  namespace: nefertiti
+spec:
+  interval: 30m
+  releaseName: nefertiti
+  chartRef:
+    kind: OCIRepository
+    name: nefertiti
+  # The first start applies database migrations, so give it time before calling it failed.
+  timeout: 10m
+  install:
+    remediation:
+      retries: 3
+  upgrade:
+    # If a new build does not come up healthy, go back to the one that was running.
+    remediation:
+      retries: 2
+      remediateLastFailure: true
+    cleanupOnFail: true
+  # Volumes and the Secret are not Helm's to delete: uninstalling this release leaves the data where it is.
+  uninstall:
+    keepHistory: false
+  values:
+    # The public address, without https://. TLS ends at your own proxy.
+    host: justpurple.org
+
+    # Keys and passwords: a Secret you create by hand in this namespace (see the README). Never committed.
+    existingSecret: nefertiti
+    imagePullSecrets:
+      - name: ghcr
+
+    server:
+      monthlyBudgetUsd: 250
+      # Proxies in front that add the caller's address. 1 for a single proxy.
+      trustProxyHops: 1
+      files:
+        size: 5Gi
+        storageClass: truenas-iscsi
+      backup:
+        enabled: true
+        size: 20Gi
+        # Different storage from the live data, so one lost volume does not take the backups with it.
+        storageClass: k8s
+        at: "03:00"
+        keep: 14
+
+    postgres:
+      size: 10Gi
+      storageClass: truenas-iscsi
+
+    web:
+      # ClusterIP if your proxy runs in the cluster; LoadBalancer or NodePort if it sits outside.
+      service:
+        type: ClusterIP
+
+    # Or let the cluster's ingress controller route to it instead of your own proxy:
+    # ingress:
+    #   enabled: true
+    #   className: nginx
+    #   tls:
+    #     enabled: true
+    #     secretName: justpurple-org-tls
