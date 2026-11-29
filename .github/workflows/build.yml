@@ -1,6 +1,6 @@
 name: Build
 
-# Checks every change, and on main (or a version tag) builds the two images the Helm chart runs.
+# Checks every change, and on main (or a version tag) publishes the two images and the Helm chart that runs them.
 on:
   push:
     branches: [main]
@@ -29,6 +29,44 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm -r typecheck
       - run: pnpm -r test
+
+  chart:
+    name: Helm chart
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: azure/setup-helm@v4
+      - name: Lint
+        run: helm lint deploy/helm/nefertiti --strict
+      - name: Render with the defaults and with every option on
+        run: |
+          helm template nefertiti deploy/helm/nefertiti > /dev/null
+          helm template nefertiti deploy/helm/nefertiti \
+            --set ingress.enabled=true --set ingress.className=nginx \
+            --set ingress.tls.enabled=true --set ingress.tls.secretName=tls \
+            --set server.vault.existingClaim=vault --set web.service.type=NodePort --set web.service.nodePort=30080 \
+            --set-json 'nodeSelector={"kubernetes.io/os":"linux"}' > /dev/null
+      # Published only from main or a version tag, to the same registry as the images:
+      #   helm install nefertiti oci://ghcr.io/<owner>/charts/nefertiti
+      - name: Package
+        if: github.event_name != 'pull_request'
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            # A release: the chart takes the tag's version and installs the images built from the same tag.
+            version="${GITHUB_REF_NAME#v}"
+            sed -i "s/^  tag: main$/  tag: \"${version}\"/" deploy/helm/nefertiti/values.yaml
+            helm package deploy/helm/nefertiti --version "$version" --app-version "$version" -d out
+          else
+            helm package deploy/helm/nefertiti -d out
+          fi
+      - name: Publish
+        if: github.event_name != 'pull_request'
+        run: |
+          echo "${{ secrets.GITHUB_TOKEN }}" | helm registry login ghcr.io -u "${{ github.actor }}" --password-stdin
+          helm push out/nefertiti-*.tgz "oci://ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/charts"
 
   images:
     name: Image (${{ matrix.target }})
