@@ -327,3 +327,38 @@ a.chip { text-decoration: none; }
   .stats.two { grid-template-columns: 1fr 1fr; }
 }
 .bar .btn { white-space: nowrap; }
+
+/* Conversations down the side of the Stream */
+.app.wide { max-width: 1120px; }
+.pane.with-chats { flex-direction: row; }
+.pane.with-chats > .pane { min-width: 0; }
+.chats { width: 250px; flex: none; display: flex; flex-direction: column; gap: 6px; padding: 12px 10px; border-right: 1px solid var(--line); min-height: 0; }
+.chats.folded { width: 46px; align-items: center; padding: 12px 4px; }
+.chats-top { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+.chats-icon { border: 1px solid var(--line); background: none; color: var(--muted); border-radius: 8px; width: 32px; height: 32px; cursor: pointer; font-size: 15px; line-height: 1; }
+.chats-icon:hover { color: var(--text); border-color: var(--gold); }
+.chats-icon.gold { color: var(--gold); border-color: var(--gold); }
+.chats-list { flex: 1; overflow-y: auto; min-height: 0; display: flex; flex-direction: column; gap: 2px; }
+.chats-list h3 { margin: 12px 8px 4px; font: 500 11px var(--sans); letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); }
+.chats-row { display: block; width: 100%; text-align: left; background: none; border: 0; border-radius: 8px; padding: 7px 8px; color: var(--text); cursor: pointer; font: inherit; font-size: 13.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.chats-row:hover:not(:disabled) { background: var(--panel); }
+.chats-row.on { background: var(--panel2); }
+.chats-row:disabled { cursor: default; opacity: 0.55; }
+.chats-row.today { border: 1px solid var(--line); margin-top: 4px; }
+.chats-row b { display: block; font-weight: 600; }
+.chats-row span { color: var(--muted); font-size: 12px; }
+.chats-row:focus-visible, .chats-icon:focus-visible { outline: 2px solid var(--gold); outline-offset: 1px; }
+.chat-head { padding: 12px 16px 10px; border-bottom: 1px solid var(--line); display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; }
+.chat-head h1 { margin: 0; font-size: 20px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
+.chat-head .hint { margin: 0; }
+/* On a phone the list lies over the conversation instead of squeezing it. */
+@media (max-width: 760px) {
+  .pane.with-chats { position: relative; }
+  .chats:not(.folded) { position: absolute; z-index: 5; top: 0; bottom: 0; left: 0; width: min(280px, 86vw); background: var(--bg); box-shadow: 8px 0 24px rgba(0, 0, 0, 0.5); }
+  .chats.folded { width: 40px; padding: 10px 2px; }
+}
+@media (max-width: 560px) {
+  .bar { gap: 6px; padding: 10px 10px; }
+  .tabs button { padding: 5px 10px; }
+  .bar .btn.sm { padding: 5px 9px; font-size: 12px; }
+}
