@@ -9,3 +9,6 @@ dist/
 
 # Uploaded files when the server runs outside Docker
 apps/server/data/
+
+# Placeholder folder Docker creates when no Obsidian vault is set
+/data/

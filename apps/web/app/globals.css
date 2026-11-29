@@ -211,3 +211,23 @@ select { font: inherit; color: var(--text); background: var(--panel2); border: 1
   .composer-row { flex-wrap: wrap; }
 }
 @media (prefers-reduced-motion: reduce) { .orb.thinking { animation: none; } }
+
+/* Voice */
+.orb.listening { animation: breathe 0.7s ease-in-out infinite; box-shadow: 0 0 46px rgba(210, 100, 74, 0.7); }
+.btn.mic.on { background: var(--clay, #d2644a); color: #fff; }
+.presence-reply .meta .chip { margin-top: 4px; }
+.fact.voice { display: flex; gap: 12px; align-items: center; justify-content: space-between; flex-wrap: wrap; }
+.fact.voice .chips { margin: 0; flex-shrink: 0; }
+@media (prefers-reduced-motion: reduce) { .orb.listening { animation: none; } }
+
+/* Connections */
+.conn-head { display: flex; gap: 10px; align-items: center; justify-content: space-between; flex-wrap: wrap; }
+.conn-head .chips { margin: 0; }
+.conn-add { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; border: 1px dashed var(--line); border-radius: 12px; padding: 10px 12px; margin: 8px 0; }
+.conn-form { display: flex; flex-direction: column; gap: 8px; flex: 1 1 100%; }
+.conn-form ol { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 4px; }
+.conn-form code, .conn-add code { overflow-wrap: anywhere; }
+.boards { display: flex; flex-direction: column; gap: 6px; margin-top: 10px; }
+.banner.ok { border-color: var(--ok); }
+ol.steps { margin: 4px 0 10px; padding-left: 20px; display: flex; flex-direction: column; gap: 5px; }
+ol.steps code { overflow-wrap: anywhere; }

@@ -1,4 +1,4 @@
-import { doublePrecision, index, integer, jsonb, pgTable, text, timestamp, uuid } from 'drizzle-orm/pg-core';
+import { boolean, doublePrecision, index, integer, jsonb, pgTable, text, timestamp, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
 
 const createdAt = () => timestamp('created_at', { withTimezone: true }).notNull().defaultNow();
 
@@ -7,6 +7,8 @@ export const users = pgTable('users', {
   id: uuid('id').primaryKey().defaultRandom(),
   name: text('name').notNull(),
   passwordHash: text('password_hash').notNull(),
+  // The stock voice she speaks in. Null until one is chosen under Me.
+  voiceId: text('voice_id'),
   createdAt: createdAt(),
 });
 
@@ -83,7 +85,7 @@ export const factHistory = pgTable('fact_history', {
   createdAt: createdAt(),
 });
 
-// Ledger of every model call: what it cost and which memories left the server.
+// Ledger of every model and speech call: what it cost and which memories left the server.
 export const modelCalls = pgTable(
   'model_calls',
   {
@@ -91,7 +93,7 @@ export const modelCalls = pgTable(
     userId: uuid('user_id')
       .notNull()
       .references(() => users.id, { onDelete: 'cascade' }),
-    purpose: text('purpose', { enum: ['chat', 'classify', 'extract'] }).notNull(),
+    purpose: text('purpose', { enum: ['chat', 'classify', 'extract', 'transcribe', 'speak'] }).notNull(),
     provider: text('provider').notNull(),
     model: text('model').notNull(),
     taskClass: text('task_class', { enum: ['deep', 'general', 'quick'] }),
@@ -100,6 +102,8 @@ export const modelCalls = pgTable(
     costUsd: doublePrecision('cost_usd').notNull(),
     factIds: jsonb('fact_ids').$type<string[]>().notNull().default([]),
     privateSent: integer('private_sent').notNull().default(0),
+    // How many notes and cards from connected sources went with the call.
+    itemsSent: integer('items_sent').notNull().default(0),
     createdAt: createdAt(),
   },
   (t) => [index('model_calls_user_idx').on(t.userId, t.createdAt)],
@@ -121,4 +125,49 @@ export const files = pgTable(
     createdAt: createdAt(),
   },
   (t) => [index('files_user_idx').on(t.userId, t.createdAt)],
+);
+
+// Connected sources (an Obsidian vault, Trello). Read-only: she pulls from them and never writes back.
+export const connectors = pgTable('connectors', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  userId: uuid('user_id')
+    .notNull()
+    .references(() => users.id, { onDelete: 'cascade' }),
+  kind: text('kind', { enum: ['obsidian', 'trello', 'gcal', 'gmail'] }).notNull(),
+  name: text('name').notNull(),
+  config: jsonb('config').$type<{ boards?: { id: string; name: string }[] }>().notNull().default({}),
+  // Keys and tokens, encrypted with the server's secrets key. Never returned by the API.
+  secret: text('secret'),
+  // What everything from this source is tagged unless the filter layer finds a reason to mark it private.
+  defaultSensitivity: text('default_sensitivity', { enum: ['normal', 'private'] }).notNull().default('normal'),
+  lastSyncAt: timestamp('last_sync_at', { withTimezone: true }),
+  lastError: text('last_error'),
+  createdAt: createdAt(),
+});
+
+// What the connectors brought in: notes and cards, after the filter layer.
+export const items = pgTable(
+  'items',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    connectorId: uuid('connector_id')
+      .notNull()
+      .references(() => connectors.id, { onDelete: 'cascade' }),
+    // The source's own id: a note's path in the vault, a card's Trello id.
+    externalId: text('external_id').notNull(),
+    kind: text('kind', { enum: ['note', 'card', 'event', 'email'] }).notNull(),
+    title: text('title').notNull(),
+    text: text('text').notNull(),
+    url: text('url'),
+    place: text('place').notNull().default(''),
+    sensitivity: text('sensitivity', { enum: ['normal', 'private'] }).notNull().default('normal'),
+    dueAt: timestamp('due_at', { withTimezone: true }),
+    done: boolean('done').notNull().default(false),
+    sourceUpdatedAt: timestamp('source_updated_at', { withTimezone: true }).notNull(),
+    syncedAt: timestamp('synced_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [uniqueIndex('items_source_idx').on(t.connectorId, t.externalId), index('items_user_idx').on(t.userId, t.sourceUpdatedAt)],
 );

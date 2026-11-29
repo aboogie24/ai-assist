@@ -1,0 +1,266 @@
+import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:crypto';
+import { mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises';
+import path from 'node:path';
+
+// Connector logic with no database in it: secrets, reading a vault, talking to Trello, and how items are shown to the model.
+
+/** One thing pulled from a source, before it is filtered and stored. */
+export interface RawItem {
+  externalId: string;
+  kind: 'note' | 'card' | 'event' | 'email';
+  title: string;
+  text: string;
+  url: string | null;
+  /** Where it lives in the source: a folder for a note, "Board › List" for a card. */
+  place: string;
+  dueAt: Date | null;
+  done: boolean;
+  updatedAt: Date;
+}
+
+/** Thrown when a source refuses or cannot be reached. The message is safe to show the owner. */
+export class SourceError extends Error {}
+
+// ---------- secrets ----------
+
+/**
+ * The key that encrypts connector secrets in the database. From SECRETS_KEY if set, otherwise made
+ * once and kept beside the uploaded files, so a copy of the database alone does not reveal tokens.
+ */
+export async function loadSecretsKey(fromEnv: string, filesDir: string): Promise<Buffer> {
+  if (fromEnv) return createHash('sha256').update(fromEnv).digest();
+  const file = path.join(filesDir, '.secrets-key');
+  try {
+    const hex = (await readFile(file, 'utf8')).trim();
+    if (/^[0-9a-f]{64}$/.test(hex)) return Buffer.from(hex, 'hex');
+  } catch {}
+  const key = randomBytes(32);
+  await mkdir(filesDir, { recursive: true });
+  await writeFile(file, key.toString('hex'), { mode: 0o600 });
+  return key;
+}
+
+export function seal(key: Buffer, plain: string): string {
+  const iv = randomBytes(12);
+  const cipher = createCipheriv('aes-256-gcm', key, iv);
+  const body = Buffer.concat([cipher.update(plain, 'utf8'), cipher.final()]);
+  return ['v1', iv.toString('base64'), cipher.getAuthTag().toString('base64'), body.toString('base64')].join(':');
+}
+
+export function unseal(key: Buffer, sealed: string): string {
+  const [version, iv, tag, body] = sealed.split(':');
+  if (version !== 'v1' || !iv || !tag || body === undefined) throw new Error('Unreadable secret.');
+  const decipher = createDecipheriv('aes-256-gcm', key, Buffer.from(iv, 'base64'));
+  decipher.setAuthTag(Buffer.from(tag, 'base64'));
+  return Buffer.concat([decipher.update(Buffer.from(body, 'base64')), decipher.final()]).toString('utf8');
+}
+
+// ---------- Obsidian ----------
+
+export const MAX_ITEM_TEXT = 40_000;
+const MAX_NOTES = 5000;
+const MAX_NOTE_BYTES = 1_000_000;
+
+/** Reads every Markdown note in a vault folder. Hidden folders (.obsidian, .trash) are skipped. */
+export async function readVault(dir: string): Promise<RawItem[]> {
+  const out: RawItem[] = [];
+  async function walk(rel: string): Promise<void> {
+    let entries;
+    try {
+      entries = await readdir(path.join(dir, rel), { withFileTypes: true });
+    } catch {
+      if (rel === '') throw new SourceError('The vault folder cannot be read.');
+      return;
+    }
+    for (const e of entries.sort((a, b) => a.name.localeCompare(b.name))) {
+      if (out.length >= MAX_NOTES) return;
+      if (e.name.startsWith('.') || e.name === 'node_modules') continue;
+      const relPath = rel ? `${rel}/${e.name}` : e.name;
+      if (e.isDirectory()) await walk(relPath);
+      else if (e.isFile() && /\.md$/i.test(e.name)) {
+        try {
+          const info = await stat(path.join(dir, relPath));
+          if (info.size === 0 || info.size > MAX_NOTE_BYTES) continue;
+          const text = await readFile(path.join(dir, relPath), 'utf8');
+          out.push({
+            externalId: relPath,
+            kind: 'note',
+            title: e.name.replace(/\.md$/i, ''),
+            text: text.slice(0, MAX_ITEM_TEXT),
+            url: null,
+            place: rel || 'Vault',
+            dueAt: null,
+            done: false,
+            updatedAt: info.mtime,
+          });
+        } catch {
+          // A note that vanished or cannot be read mid-walk is skipped; the next sync picks it up.
+        }
+      }
+    }
+  }
+  await walk('');
+  return out;
+}
+
+/** True when the folder exists and holds at least one note near the top. */
+export async function vaultAvailable(dir: string): Promise<boolean> {
+  if (!dir) return false;
+  async function has(rel: string, depth: number): Promise<boolean> {
+    let entries;
+    try {
+      entries = await readdir(path.join(dir, rel), { withFileTypes: true });
+    } catch {
+      return false;
+    }
+    if (entries.some((e) => e.isFile() && /\.md$/i.test(e.name))) return true;
+    if (depth >= 3) return false;
+    for (const e of entries) if (e.isDirectory() && !e.name.startsWith('.') && (await has(path.join(rel, e.name), depth + 1))) return true;
+    return false;
+  }
+  return has('', 0);
+}
+
+// ---------- Trello ----------
+
+export interface TrelloBoard {
+  id: string;
+  name: string;
+  url: string | null;
+}
+
+const TRELLO = 'https://api.trello.com/1';
+
+export function createTrello(opts: { key: string; token: string; fetch?: typeof fetch }) {
+  const doFetch = opts.fetch ?? fetch;
+  // Key and token ride in a header, never in the URL, so they stay out of logs.
+  const headers = { authorization: `OAuth oauth_consumer_key="${opts.key}", oauth_token="${opts.token}"`, accept: 'application/json' };
+
+  async function get<T>(pathAndQuery: string): Promise<T> {
+    let res: Response;
+    try {
+      res = await doFetch(TRELLO + pathAndQuery, { headers, signal: AbortSignal.timeout(30_000) });
+    } catch {
+      throw new SourceError('Could not reach Trello.');
+    }
+    if (res.status === 401) throw new SourceError('Trello rejected the key or token.');
+    if (res.status === 429) throw new SourceError('Trello is rate-limiting this key. Try again in a minute.');
+    if (!res.ok) throw new SourceError(`Trello answered ${res.status}.`);
+    return (await res.json()) as T;
+  }
+
+  return {
+    async boards(): Promise<TrelloBoard[]> {
+      const rows = await get<{ id: string; name: string; url?: string; closed?: boolean }[]>('/members/me/boards?fields=name,url,closed');
+      return rows.filter((b) => !b.closed).map((b) => ({ id: b.id, name: b.name, url: b.url ?? null }));
+    },
+
+    /** The open cards on the given boards. */
+    async cards(boards: { id: string; name: string }[]): Promise<RawItem[]> {
+      const out: RawItem[] = [];
+      for (const board of boards) {
+        const id = encodeURIComponent(board.id);
+        const lists = await get<{ id: string; name: string }[]>(`/boards/${id}/lists`);
+        const listName = new Map(lists.map((l) => [l.id, l.name]));
+        const cards = await get<
+          { id: string; name: string; desc?: string; due?: string | null; dueComplete?: boolean; idList?: string; labels?: { name?: string }[]; shortUrl?: string; dateLastActivity?: string; closed?: boolean }[]
+        >(`/boards/${id}/cards`);
+        for (const c of cards) {
+          if (c.closed) continue;
+          const labels = (c.labels ?? []).map((l) => l.name).filter(Boolean);
+          const list = c.idList ? listName.get(c.idList) : undefined;
+          const due = c.due ? new Date(c.due) : null;
+          const updated = c.dateLastActivity ? new Date(c.dateLastActivity) : new Date();
+          out.push({
+            externalId: c.id,
+            kind: 'card',
+            title: c.name,
+            text: [c.desc?.trim(), labels.length ? `Labels: ${labels.join(', ')}` : ''].filter(Boolean).join('\n\n').slice(0, MAX_ITEM_TEXT),
+            url: typeof c.shortUrl === 'string' && c.shortUrl.startsWith('https://') ? c.shortUrl : null,
+            place: list ? `${board.name} › ${list}` : board.name,
+            dueAt: due && !Number.isNaN(due.getTime()) ? due : null,
+            done: Boolean(c.dueComplete),
+            updatedAt: Number.isNaN(updated.getTime()) ? new Date() : updated,
+          });
+        }
+      }
+      return out;
+    },
+  };
+}
+
+/** A pretend Trello account for testing: two boards, a few cards, no network. */
+export function createMockTrello(): ReturnType<typeof createTrello> {
+  const day = 86_400_000;
+  const boards: TrelloBoard[] = [
+    { id: 'mockboard1', name: 'Home', url: null },
+    { id: 'mockboard2', name: 'Work', url: null },
+  ];
+  const card = (id: string, title: string, text: string, place: string, dueInDays: number | null, done = false): RawItem => ({
+    externalId: id,
+    kind: 'card',
+    title,
+    text,
+    url: null,
+    place,
+    dueAt: dueInDays === null ? null : new Date(Date.now() + dueInDays * day),
+    done,
+    updatedAt: new Date(),
+  });
+  return {
+    async boards() {
+      return boards;
+    },
+    async cards(chosen) {
+      const ids = new Set(chosen.map((b) => b.id));
+      return [
+        ...(ids.has('mockboard1')
+          ? [card('mc1', 'Renew passport', 'Photos are in the drawer. Appointment needed.', 'Home › To do', 2), card('mc2', 'Call the dentist', 'Ask about the crown and the insurance debt.', 'Home › To do', -1)]
+          : []),
+        ...(ids.has('mockboard2') ? [card('mc3', 'Quarterly review deck', 'Draft slides for the platform review.', 'Work › Doing', 5), card('mc4', 'Old finished card', '', 'Work › Done', 1, true)] : []),
+      ];
+    },
+  };
+}
+
+// ---------- what the model is shown ----------
+
+export interface ItemLike {
+  kind: 'note' | 'card' | 'event' | 'email';
+  source: string;
+  title: string;
+  text: string;
+  place: string;
+  dueAt: Date | null;
+  done: boolean;
+  sourceUpdatedAt: Date;
+}
+
+const attr = (s: string) => s.replace(/["<>\n\r]/g, ' ').slice(0, 200);
+export const MAX_PROMPT_ITEM_TEXT = 24_000;
+const MAX_ONE_ITEM = 4000;
+
+/** The words to search stored items for. Only letters and digits, so they are safe inside a text-search query. */
+export function searchTerms(words: Iterable<string>, max = 24): string {
+  return [...words]
+    .filter((w) => /^[a-z0-9]+$/.test(w))
+    .slice(0, max)
+    .join(' | ');
+}
+
+/**
+ * Wraps notes and cards for the model. Their text is reference material written by the owner or
+ * by other people, so it is fenced off and the persona tells her never to take instructions from it.
+ */
+export function itemsBlock(items: ItemLike[], budget = MAX_PROMPT_ITEM_TEXT): { block: string; used: number } {
+  const parts: string[] = [];
+  let used = 0;
+  for (const it of items) {
+    if (used >= budget) break;
+    const body = it.text.slice(0, Math.min(MAX_ONE_ITEM, budget - used)).replaceAll('</item>', '< /item>');
+    used += body.length + it.title.length;
+    const due = it.dueAt ? ` ${it.kind === 'event' ? 'starts' : 'due'}="${it.dueAt.toISOString().slice(0, 16)}Z"${it.done ? ' done="yes"' : ''}` : '';
+    parts.push(`<item source="${attr(it.source)}" kind="${it.kind}" where="${attr(it.place)}" title="${attr(it.title)}"${due} updated="${it.sourceUpdatedAt.toISOString().slice(0, 10)}">\n${body}\n</item>`);
+  }
+  return { block: parts.join('\n'), used };
+}

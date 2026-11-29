@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { shortModel, type MessageRow } from './stream';
+import { useVoice } from './voice';
 
 /**
  * Presence on the web: the command bar. One question, one answer, from anywhere in the app.
@@ -30,6 +31,19 @@ export function Presence({
   const [draft, setDraft] = useState('');
   const [asked, setAsked] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+  const voice = useVoice(open);
+  /** The reply to read aloud when it finishes: set when the question was spoken. */
+  const speakNext = useRef(false);
+  const spokenId = useRef<string | null>(null);
+
+  // A spoken question gets a spoken answer, once the reply is complete.
+  useEffect(() => {
+    if (!open || !reply || reply.pending || reply.error || !reply.id || !reply.content) return;
+    if (!speakNext.current || spokenId.current === reply.id) return;
+    speakNext.current = false;
+    spokenId.current = reply.id;
+    if (voice.hasVoice) voice.play(reply.id);
+  }, [open, reply, voice]);
 
   useEffect(() => {
     if (!open) return;
@@ -55,11 +69,29 @@ export function Presence({
 
   const shown = asked ? reply : null;
 
+  function talk() {
+    if (voice.recording) return voice.stop();
+    void voice.start((text) => {
+      if (onAsk(text)) {
+        setAsked(text);
+        speakNext.current = true;
+      } else {
+        // She was still answering: leave the words in the box instead of losing them.
+        setDraft(text);
+      }
+    });
+  }
+  const speaking = Boolean(shown?.id && voice.playing === shown.id);
+
   return createPortal(
     <div className="presence" role="dialog" aria-modal="true" aria-label="Ask Nefertiti" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
       <div className="presence-box">
-        <div className={`orb${busy ? ' thinking' : ''}`} aria-hidden />
-        {!asked && <p className="presence-lede">Go ahead, {userName}.</p>}
+        <div className={`orb${busy || voice.transcribing ? ' thinking' : ''}${voice.recording ? ' listening' : ''}`} aria-hidden />
+        {voice.recording ? (
+          <p className="presence-lede" aria-live="polite">I’m listening…</p>
+        ) : (
+          !asked && <p className="presence-lede">Go ahead, {userName}.</p>
+        )}
         {asked && <p className="presence-asked">{asked}</p>}
         {shown && (
           <div className="presence-reply" aria-live="polite">
@@ -72,10 +104,21 @@ export function Presence({
                 {shown.notice ? ` · ${shown.notice}` : ''}
               </div>
             )}
+            {voice.available && shown.id && !shown.pending && !shown.error && shown.content && (
+              <div className="meta">
+                {voice.hasVoice ? (
+                  <button className="chip" onClick={() => (speaking ? voice.stopPlaying() : voice.play(shown.id!))}>
+                    {speaking ? 'Stop' : 'Hear it'}
+                  </button>
+                ) : (
+                  'Choose my voice under Me to hear replies.'
+                )}
+              </div>
+            )}
             {shown.withheldPrivate > 0 && !shown.pending && shown.id && (
               <div className="gate">
                 <span>
-                  I held back {shown.withheldPrivate} private {shown.withheldPrivate === 1 ? 'memory' : 'memories'}.
+                  I held back {shown.withheldPrivate} private {shown.withheldPrivate === 1 ? 'memory or note' : 'memories or notes'}.
                 </span>
                 <button className="chip gold" disabled={busy} onClick={() => onAllowPrivate(shown)}>
                   Use {shown.withheldPrivate === 1 ? 'it' : 'them'} this once
@@ -93,10 +136,16 @@ export function Presence({
         )}
         <form onSubmit={submit} className="presence-form">
           <input ref={inputRef} value={draft} onChange={(e) => setDraft(e.target.value)} placeholder={asked ? 'Ask something else…' : 'Ask, or tell me something to keep…'} aria-label="Ask Nefertiti" />
+          {voice.available && (
+            <button type="button" className={`btn mic${voice.recording ? ' on' : ''}`} disabled={voice.transcribing || (busy && !voice.recording)} onClick={talk} aria-pressed={voice.recording}>
+              {voice.recording ? 'Stop and send' : voice.transcribing ? 'Hearing…' : 'Talk'}
+            </button>
+          )}
           <button className="btn" disabled={busy || !draft.trim()}>
             {busy ? 'Thinking…' : 'Ask'}
           </button>
         </form>
+        {voice.error && <p className="error" role="alert">{voice.error}</p>}
         <p className="hint">
           Esc to close · everything said here is on your Stream
         </p>

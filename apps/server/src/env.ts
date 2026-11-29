@@ -15,7 +15,7 @@ export const env = {
   databaseUrl: process.env.DATABASE_URL ?? 'postgres://nefertiti:nefertiti-dev@localhost:5433/nefertiti',
   cookieSecure: process.env.COOKIE_SECURE === 'true',
   sessionDays: Number(process.env.SESSION_DAYS ?? 30),
-  version: process.env.APP_VERSION ?? '0.3.0',
+  version: process.env.APP_VERSION ?? '0.5.0',
   // Where uploaded files are kept. In Docker this is a named volume.
   filesDir: process.env.FILES_DIR ?? './data/files',
   maxUploadMb: Number(process.env.MAX_UPLOAD_MB ?? 25),
@@ -24,6 +24,24 @@ export const env = {
   modelProvider: process.env.MODEL_PROVIDER || 'anthropic',
   hasAnthropicKey: Boolean(process.env.ANTHROPIC_API_KEY),
   models: { deep: choice('deep'), general: choice('general'), quick: choice('quick') } satisfies Record<TaskClass, ModelChoice>,
+  // Voice: "elevenlabs" (needs ELEVENLABS_API_KEY) or "mock" (canned transcript and a tone, no key, no spend).
+  speechProvider: process.env.SPEECH_PROVIDER || 'elevenlabs',
+  elevenLabsKey: process.env.ELEVENLABS_API_KEY || '',
+  // Used until a voice is chosen under Me.
+  voiceId: process.env.ELEVENLABS_VOICE_ID || null,
+  sttModel: process.env.ELEVENLABS_STT_MODEL || 'scribe_v3',
+  ttsModel: process.env.ELEVENLABS_TTS_MODEL || 'eleven_flash_v2_5',
+  // Connectors. The vault is a folder mounted read-only into the server; empty means none.
+  vaultDir: process.env.OBSIDIAN_VAULT_DIR || '',
+  // Encrypts connector tokens in the database. If unset, a key is made once and kept in FILES_DIR.
+  // "mock" swaps Trello for a pretend account with two boards (testing only).
+  trelloMode: process.env.TRELLO_MODE || 'live',
+  // Google Calendar and Gmail use your own OAuth client. "mock" swaps in a pretend account (testing only).
+  googleClientId: process.env.GOOGLE_CLIENT_ID || '',
+  googleClientSecret: process.env.GOOGLE_CLIENT_SECRET || '',
+  googleRedirectUrl: process.env.GOOGLE_REDIRECT_URL || 'http://localhost:3000/api/connectors/google/callback',
+  googleMode: process.env.GOOGLE_MODE || 'live',
+  secretsKey: process.env.SECRETS_KEY || '',
   monthlyBudgetUsd: Number(process.env.MONTHLY_BUDGET_USD ?? 250),
 };
 export type Env = typeof env;

@@ -4,7 +4,7 @@ import { NextResponse, type NextRequest } from 'next/server';
 // so the session cookie is first-party and no CORS setup is needed, on localhost or on the LAN.
 export const dynamic = 'force-dynamic';
 
-const FORWARD = ['cookie', 'content-type', 'authorization', 'user-agent'];
+const FORWARD = ['cookie', 'content-type', 'authorization', 'user-agent', 'range'];
 
 async function handle(req: NextRequest, ctx: { params: Promise<{ path: string[] }> }) {
   const api = process.env.API_INTERNAL_URL ?? 'http://localhost:4000';
@@ -26,9 +26,11 @@ async function handle(req: NextRequest, ctx: { params: Promise<{ path: string[] 
       headers,
       body: hasBody ? await req.arrayBuffer() : undefined,
       cache: 'no-store',
+      // Redirects (Google sign-in coming back) are passed to the browser, not followed here.
+      redirect: 'manual',
     });
     const out = new Headers();
-    for (const name of ['content-type', 'content-disposition', 'cache-control']) {
+    for (const name of ['content-type', 'content-disposition', 'cache-control', 'content-range', 'accept-ranges', 'content-length', 'location']) {
       const value = upstream.headers.get(name);
       if (value) out.set(name, value);
     }

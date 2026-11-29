@@ -10,13 +10,24 @@ import type { Db, Sql } from './db/index.ts';
 import { sessions, users } from './db/schema.ts';
 import type { Env } from './env.ts';
 import { HttpError, type Ctx } from './http.ts';
+import { createMockTrello } from './connectors.ts';
+import { createGoogle, createMockGoogle } from './google.ts';
 import { chatRoutes } from './routes-chat.ts';
+import { connectorRoutes } from './routes-connectors.ts';
 import { memoryRoutes } from './routes-memory.ts';
 import { streamRoutes } from './routes-stream.ts';
+import { voiceRoutes } from './routes-voice.ts';
+import { createElevenLabs, createMockSpeech, type SpeechProvider } from './voice.ts';
 
 function pickProvider(env: Env): Provider | null {
   if (env.modelProvider === 'mock') return createMockProvider();
   if (env.modelProvider === 'anthropic' && env.hasAnthropicKey) return createAnthropicProvider();
+  return null;
+}
+
+function pickSpeech(env: Env): SpeechProvider | null {
+  if (env.speechProvider === 'mock') return createMockSpeech();
+  if (env.speechProvider === 'elevenlabs' && env.elevenLabsKey) return createElevenLabs({ apiKey: env.elevenLabsKey, sttModel: env.sttModel, ttsModel: env.ttsModel });
   return null;
 }
 
@@ -145,6 +156,9 @@ export async function buildApp({ db, sql, env }: { db: Db; sql: Sql; env: Env })
     sql,
     env,
     provider: pickProvider(env),
+    speech: pickSpeech(env),
+    google: env.googleMode === 'mock' ? createMockGoogle() : env.googleClientId && env.googleClientSecret ? createGoogle({ clientId: env.googleClientId, clientSecret: env.googleClientSecret }) : null,
+    trelloFactory: env.trelloMode === 'mock' ? createMockTrello : undefined,
     async requireUser(req) {
       const user = await currentUser(req);
       if (!user) throw new HttpError(401, 'not_signed_in', 'Sign in first.');
@@ -158,6 +172,8 @@ export async function buildApp({ db, sql, env }: { db: Db; sql: Sql; env: Env })
   chatRoutes(app, ctx);
   memoryRoutes(app, ctx);
   streamRoutes(app, ctx);
+  voiceRoutes(app, ctx);
+  await connectorRoutes(app, ctx);
 
   return app;
 }

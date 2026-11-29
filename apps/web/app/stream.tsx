@@ -229,7 +229,7 @@ export function Stream({
 
   /** Says something into now. Returns the key of the reply row, or null if nothing was sent. */
   const say = useCallback(
-    (raw: string, options: { files?: FileInfo[]; about?: About | null } = {}): string | null => {
+    (raw: string, options: { files?: FileInfo[]; about?: About | null; brief?: boolean } = {}): string | null => {
       const typed = raw.trim();
       if (!typed || busy) return null;
       const text = options.about ? `About this, from ${options.about.when}: "${options.about.excerpt}"\n\n${typed}` : typed;
@@ -237,7 +237,7 @@ export function Stream({
       const mine = blank('user', text, files.map((f) => ({ id: f.id, name: f.name })));
       const reply = blank('assistant');
       setRows((all) => [...all, mine, reply]);
-      void run({ conversationId: convRef.current ?? undefined, text, taskClass, fileIds: files.length ? files.map((f) => f.id) : undefined }, reply.key, mine.key);
+      void run({ conversationId: convRef.current ?? undefined, text, taskClass, fileIds: files.length ? files.map((f) => f.id) : undefined, brief: options.brief || undefined }, reply.key, mine.key);
       return reply.key;
     },
     [busy, run, taskClass],
@@ -441,7 +441,7 @@ export function Stream({
                       {row.role === 'assistant' && row.withheldPrivate > 0 && !row.pending && (
                         <div className="gate">
                           <span>
-                            I held back {row.withheldPrivate} private {row.withheldPrivate === 1 ? 'memory' : 'memories'} for this answer.
+                            I held back {row.withheldPrivate} private {row.withheldPrivate === 1 ? 'memory or note' : 'memories or notes'} for this answer.
                           </span>
                           {row.key === lastMessageKey && row.id && (
                             <button className="chip gold" disabled={busy} onClick={() => allowPrivate(row)}>
@@ -580,6 +580,9 @@ export function Stream({
               New thread
             </button>
           )}
+          <button type="button" className="btn ghost sm" onClick={() => say('Give me my brief.', { brief: true })} disabled={busy} title="What is due soon and what changed lately in your connected sources">
+            Brief me
+          </button>
           <button className="btn" disabled={busy || uploading > 0 || !draft.trim()}>
             {busy ? 'Thinking…' : 'Send'}
           </button>

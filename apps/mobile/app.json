@@ -30,7 +30,8 @@
       "favicon": "./assets/favicon.png"
     },
     "plugins": [
-      "expo-secure-store"
+      "expo-secure-store",
+      ["expo-audio", { "microphonePermission": "Nefertiti uses the microphone only while you hold the orb to talk." }]
     ]
   }
 }
