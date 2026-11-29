@@ -1,4 +1,4 @@
-import { boolean, doublePrecision, index, integer, jsonb, pgTable, text, timestamp, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
+import { boolean, doublePrecision, index, integer, jsonb, pgTable, primaryKey, text, timestamp, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
 
 const createdAt = () => timestamp('created_at', { withTimezone: true }).notNull().defaultNow();
 
@@ -93,7 +93,7 @@ export const modelCalls = pgTable(
     userId: uuid('user_id')
       .notNull()
       .references(() => users.id, { onDelete: 'cascade' }),
-    purpose: text('purpose', { enum: ['chat', 'classify', 'extract', 'transcribe', 'speak'] }).notNull(),
+    purpose: text('purpose', { enum: ['chat', 'classify', 'extract', 'transcribe', 'speak', 'entities'] }).notNull(),
     provider: text('provider').notNull(),
     model: text('model').notNull(),
     taskClass: text('task_class', { enum: ['deep', 'general', 'quick'] }),
@@ -170,4 +170,39 @@ export const items = pgTable(
     syncedAt: timestamp('synced_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [uniqueIndex('items_source_idx').on(t.connectorId, t.externalId), index('items_user_idx').on(t.userId, t.sourceUpdatedAt)],
+);
+
+// The Atlas: people, projects, topics, places and organisations, and what mentions them.
+export const entities = pgTable(
+  'entities',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    // The name with case and punctuation removed; one entity per key.
+    key: text('key').notNull(),
+    name: text('name').notNull(),
+    kind: text('kind', { enum: ['person', 'project', 'topic', 'place', 'org'] }).notNull(),
+    aliases: jsonb('aliases').$type<string[]>().notNull().default([]),
+    // Where it came from: a memory's subject, a connected source, the model, or the owner.
+    source: text('source', { enum: ['memory', 'source', 'model', 'owner'] }).notNull(),
+    // Taken off the map by the owner. Kept so a rebuild does not bring it back.
+    hidden: boolean('hidden').notNull().default(false),
+    createdAt: createdAt(),
+  },
+  (t) => [uniqueIndex('entities_key_idx').on(t.userId, t.key)],
+);
+
+// Which memories and connected items mention which entity. Rebuilt on the server; nothing here leaves it.
+export const entityLinks = pgTable(
+  'entity_links',
+  {
+    entityId: uuid('entity_id')
+      .notNull()
+      .references(() => entities.id, { onDelete: 'cascade' }),
+    targetKind: text('target_kind', { enum: ['fact', 'item'] }).notNull(),
+    targetId: uuid('target_id').notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.entityId, t.targetKind, t.targetId] }), index('entity_links_target_idx').on(t.targetId)],
 );

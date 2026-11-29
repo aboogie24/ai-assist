@@ -34,6 +34,12 @@ export function createMockProvider(): Provider {
       let value: unknown;
       if (req.purpose === 'classify') {
         value = { taskClass: /think hard|step by step|plan/i.test(req.prompt) ? 'deep' : 'general' };
+      } else if (req.purpose === 'entities') {
+        // Canned: any capitalised word that appears at least twice becomes a topic.
+        const counts = new Map<string, number>();
+        for (const m of req.prompt.matchAll(/\b[A-Z][a-z]{3,}\b/g)) counts.set(m[0], (counts.get(m[0]) ?? 0) + 1);
+        const skip = new Set(['Facts', 'Titles', 'Return', 'When', 'Where', 'With', 'From']);
+        value = { entities: [...counts].filter(([w, n]) => n >= 2 && !skip.has(w)).slice(0, 20).map(([name]) => ({ name, kind: 'topic', aliases: [] })) };
       } else {
         // The extraction prompt carries the owner's message between these markers.
         const said = /<owner_message>\n([\s\S]*?)\n<\/owner_message>/.exec(req.prompt)?.[1] ?? '';

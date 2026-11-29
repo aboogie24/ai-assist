@@ -1,0 +1,203 @@
+import { EntityPatch, type Atlas, type AtlasNode, type EntityDetail } from '@ai-assist/core';
+import { and, desc, eq, inArray, isNull, sql as dsql } from 'drizzle-orm';
+import type { FastifyInstance } from 'fastify';
+import { buildMatcher, coOccurrence, ENTITIES_SYSTEM, entitiesPrompt, entityKey, EntityList, guessKind, usableName, type EntityKind } from './atlas.ts';
+import type { Db } from './db/index.ts';
+import { connectors, entities, entityLinks, facts, items } from './db/schema.ts';
+import { HttpError, type Ctx } from './http.ts';
+import { logCall, monthSpendUsd } from './store.ts';
+
+const isUuid = (s: string) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(s);
+/** How long links are trusted before the next look at the Atlas rebuilds them. */
+const RELINK_AFTER_MS = 2 * 60_000;
+const MAX_ENTITIES = 300;
+
+/** The memories and items that mention an entity, for scoping a conversation to it. Null if it is not the owner's. */
+export async function entityScope(db: Db, userId: string, entityId: string): Promise<{ name: string; kind: EntityKind; factIds: Set<string>; itemIds: Set<string> } | null> {
+  const [row] = await db.select().from(entities).where(and(eq(entities.id, entityId), eq(entities.userId, userId))).limit(1);
+  if (!row) return null;
+  const links = await db.select().from(entityLinks).where(eq(entityLinks.entityId, row.id));
+  return {
+    name: row.name,
+    kind: row.kind,
+    factIds: new Set(links.filter((l) => l.targetKind === 'fact').map((l) => l.targetId)),
+    itemIds: new Set(links.filter((l) => l.targetKind === 'item').map((l) => l.targetId)),
+  };
+}
+
+export function atlasRoutes(app: FastifyInstance, ctx: Ctx) {
+  const { db, env } = ctx;
+  const linkedAt = new Map<string, number>();
+
+  async function add(userId: string, name: string, kind: EntityKind, source: 'memory' | 'source' | 'model', aliases: string[] = []) {
+    const clean = name.trim().replace(/\s+/g, ' ').slice(0, 60);
+    if (!usableName(clean)) return;
+    // Already on the map under this name or as another entity's alias (a renamed or hidden one included).
+    const existing = await db.select({ key: entities.key, aliases: entities.aliases }).from(entities).where(eq(entities.userId, userId));
+    const taken = new Set(existing.flatMap((e) => [e.key, ...e.aliases.map(entityKey)]));
+    if (taken.has(entityKey(clean))) return;
+    await db
+      .insert(entities)
+      .values({ userId, key: entityKey(clean), name: clean, kind, source, aliases: aliases.map((a) => a.trim()).filter((a) => usableName(a) && entityKey(a) !== entityKey(clean)).slice(0, 5) })
+      .onConflictDoNothing();
+  }
+
+  /** Entities that need no model: who and what memories are about, and the Trello boards being read. */
+  async function seed(userId: string) {
+    const subjects = await db.selectDistinct({ subject: facts.subject }).from(facts).where(and(eq(facts.userId, userId), isNull(facts.deletedAt)));
+    for (const { subject } of subjects) if (subject.trim().toLowerCase() !== 'you') await add(userId, subject, guessKind(subject), 'memory');
+    const sources = await db.select({ config: connectors.config }).from(connectors).where(and(eq(connectors.userId, userId), eq(connectors.kind, 'trello')));
+    for (const s of sources) for (const board of s.config.boards ?? []) await add(userId, board.name, 'project', 'source');
+  }
+
+  /** Finds every mention of every entity in memories and connected items. All on this server. */
+  async function relink(userId: string) {
+    await seed(userId);
+    const all = await db.select().from(entities).where(and(eq(entities.userId, userId), eq(entities.hidden, false)));
+    const match = buildMatcher(all);
+    const links: { entityId: string; targetKind: 'fact' | 'item'; targetId: string }[] = [];
+    for (const f of await db.select({ id: facts.id, subject: facts.subject, text: facts.text }).from(facts).where(and(eq(facts.userId, userId), isNull(facts.deletedAt)))) {
+      for (const entityId of match(`${f.subject}\n${f.text}`)) links.push({ entityId, targetKind: 'fact', targetId: f.id });
+    }
+    for (const i of await db.select({ id: items.id, title: items.title, text: items.text, place: items.place }).from(items).where(eq(items.userId, userId))) {
+      for (const entityId of match(`${i.title}\n${i.place}\n${i.text}`)) links.push({ entityId, targetKind: 'item', targetId: i.id });
+    }
+    await db.transaction(async (tx) => {
+      const ids = (await tx.select({ id: entities.id }).from(entities).where(eq(entities.userId, userId))).map((e) => e.id);
+      if (ids.length) await tx.delete(entityLinks).where(inArray(entityLinks.entityId, ids));
+      for (let i = 0; i < links.length; i += 1000) await tx.insert(entityLinks).values(links.slice(i, i + 1000)).onConflictDoNothing();
+    });
+    linkedAt.set(userId, Date.now());
+  }
+
+  async function nodes(userId: string): Promise<AtlasNode[]> {
+    const rows = await db
+      .select({
+        e: entities,
+        factCount: dsql<number>`count(*) filter (where ${entityLinks.targetKind} = 'fact')`,
+        itemCount: dsql<number>`count(*) filter (where ${entityLinks.targetKind} = 'item')`,
+      })
+      .from(entities)
+      .leftJoin(entityLinks, eq(entityLinks.entityId, entities.id))
+      .where(and(eq(entities.userId, userId), eq(entities.hidden, false)))
+      .groupBy(entities.id);
+    return rows
+      .map((r) => ({ id: r.e.id, name: r.e.name, kind: r.e.kind, factCount: Number(r.factCount), itemCount: Number(r.itemCount) }))
+      // Something nothing mentions has no place on the map.
+      .filter((n) => n.factCount + n.itemCount > 0)
+      .sort((a, b) => b.factCount * 3 + b.itemCount - (a.factCount * 3 + a.itemCount))
+      .slice(0, 150);
+  }
+
+  async function atlas(userId: string): Promise<Atlas> {
+    if (Date.now() - (linkedAt.get(userId) ?? 0) > RELINK_AFTER_MS) await relink(userId);
+    const shown = await nodes(userId);
+    const ids = new Set(shown.map((n) => n.id));
+    const links = shown.length ? await db.select({ entityId: entityLinks.entityId, targetId: entityLinks.targetId }).from(entityLinks).where(inArray(entityLinks.entityId, [...ids])) : [];
+    return { nodes: shown, edges: coOccurrence(links).slice(0, 400) };
+  }
+
+  app.get('/atlas', async (req): Promise<Atlas> => atlas((await ctx.requireUser(req)).id));
+
+  // The one step that uses a model: it reads normal memories and the titles of normal items, never private ones.
+  app.post('/atlas/rebuild', async (req): Promise<Atlas> => {
+    const user = await ctx.requireUser(req);
+    const provider = ctx.provider;
+    if (provider && !(env.monthlyBudgetUsd > 0 && (await monthSpendUsd(db, user.id)) >= env.monthlyBudgetUsd)) {
+      const normalFacts = await db
+        .select({ id: facts.id, subject: facts.subject, text: facts.text })
+        .from(facts)
+        .where(and(eq(facts.userId, user.id), isNull(facts.deletedAt), eq(facts.sensitivity, 'normal')))
+        .orderBy(desc(facts.updatedAt))
+        .limit(300);
+      const titles = await db
+        .select({ kind: items.kind, place: items.place, title: items.title })
+        .from(items)
+        .where(and(eq(items.userId, user.id), eq(items.sensitivity, 'normal')))
+        .orderBy(desc(items.sourceUpdatedAt))
+        .limit(250);
+      if (normalFacts.length + titles.length > 0) {
+        try {
+          const model = env.models.general;
+          const result = await provider.json({ purpose: 'entities', model: model.model, effort: model.effort, system: ENTITIES_SYSTEM, prompt: entitiesPrompt({ facts: normalFacts, titles }), schema: EntityList });
+          await logCall(db, { userId: user.id, purpose: 'entities', provider: provider.name, model: result.model, taskClass: 'general', usage: result.usage, factIds: normalFacts.map((f) => f.id), itemsSent: titles.length });
+          const [{ have } = { have: 0 }] = await db.select({ have: dsql<number>`count(*)` }).from(entities).where(eq(entities.userId, user.id));
+          for (const e of (result.value?.entities ?? []).slice(0, Math.max(0, MAX_ENTITIES - Number(have)))) await add(user.id, e.name, e.kind, 'model', e.aliases);
+        } catch (err) {
+          req.log.warn({ err }, 'entity extraction failed; the map is rebuilt from what is already known');
+        }
+      }
+    }
+    await relink(user.id);
+    return atlas(user.id);
+  });
+
+  async function find(userId: string, id: string) {
+    if (!isUuid(id)) throw new HttpError(404, 'not_found', 'No such place on the map.');
+    const [row] = await db.select().from(entities).where(and(eq(entities.id, id), eq(entities.userId, userId))).limit(1);
+    if (!row) throw new HttpError(404, 'not_found', 'No such place on the map.');
+    return row;
+  }
+
+  app.get<{ Params: { id: string } }>('/atlas/:id', async (req): Promise<EntityDetail> => {
+    const user = await ctx.requireUser(req);
+    const row = await find(user.id, req.params.id);
+    const links = await db.select().from(entityLinks).where(eq(entityLinks.entityId, row.id));
+    const factIds = links.filter((l) => l.targetKind === 'fact').map((l) => l.targetId);
+    const itemIds = links.filter((l) => l.targetKind === 'item').map((l) => l.targetId);
+    const factRows = factIds.length ? await db.select().from(facts).where(and(inArray(facts.id, factIds), isNull(facts.deletedAt))).orderBy(desc(facts.updatedAt)).limit(60) : [];
+    const itemRows = itemIds.length
+      ? await db.select({ i: items, source: connectors.name }).from(items).innerJoin(connectors, eq(connectors.id, items.connectorId)).where(inArray(items.id, itemIds)).orderBy(desc(items.sourceUpdatedAt)).limit(40)
+      : [];
+    const map = await atlas(user.id);
+    const names = new Map(map.nodes.map((n) => [n.id, n]));
+    return {
+      node: { id: row.id, name: row.name, kind: row.kind, factCount: factIds.length, itemCount: itemIds.length },
+      aliases: row.aliases,
+      facts: factRows.map((f) => ({ id: f.id, text: f.text, subject: f.subject, sensitivity: f.sensitivity })),
+      items: itemRows.map(({ i, source }) => ({
+        id: i.id,
+        kind: i.kind,
+        source,
+        title: i.title,
+        place: i.place,
+        excerpt: i.text.replace(/\s+/g, ' ').slice(0, 200),
+        url: i.url,
+        sensitivity: i.sensitivity,
+        dueAt: i.dueAt?.toISOString() ?? null,
+        done: i.done,
+        updatedAt: i.sourceUpdatedAt.toISOString(),
+      })),
+      related: map.edges
+        .filter((e) => e.a === row.id || e.b === row.id)
+        .map((e) => ({ other: names.get(e.a === row.id ? e.b : e.a), weight: e.weight }))
+        .filter((r) => r.other)
+        .slice(0, 12)
+        .map((r) => ({ id: r.other!.id, name: r.other!.name, kind: r.other!.kind, weight: r.weight })),
+    };
+  });
+
+  // Rename, re-file, or take something off the map. Hidden entities stay hidden through rebuilds.
+  app.patch<{ Params: { id: string } }>('/atlas/:id', async (req): Promise<AtlasNode> => {
+    const user = await ctx.requireUser(req);
+    const row = await find(user.id, req.params.id);
+    const patch = EntityPatch.parse(req.body);
+    const set: Partial<typeof entities.$inferInsert> = {};
+    if (patch.kind) set.kind = patch.kind;
+    if (patch.hidden !== undefined) set.hidden = patch.hidden;
+    if (patch.name && patch.name !== row.name) {
+      if (!usableName(patch.name)) throw new HttpError(400, 'invalid_input', 'That name is too short or too generic to match safely.');
+      const key = entityKey(patch.name);
+      const clash = await db.select({ id: entities.id }).from(entities).where(and(eq(entities.userId, user.id), eq(entities.key, key))).limit(1);
+      if (clash.length && clash[0]!.id !== row.id) throw new HttpError(409, 'already_exists', 'Something on the map already has that name.');
+      set.name = patch.name;
+      set.key = key;
+      // The old name keeps matching, so nothing drops off the entity.
+      set.aliases = [...new Set([...row.aliases, row.name])].slice(0, 6);
+    }
+    if (Object.keys(set).length) await db.update(entities).set({ ...set, source: 'owner' }).where(eq(entities.id, row.id));
+    await relink(user.id);
+    const [fresh] = (await nodes(user.id)).filter((n) => n.id === row.id);
+    return fresh ?? { id: row.id, name: set.name ?? row.name, kind: set.kind ?? row.kind, factCount: 0, itemCount: 0 };
+  });
+}

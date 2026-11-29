@@ -13,7 +13,7 @@ Connected sources: a section called "From their connected sources" lists which o
 
 You cannot send email, create or change events, set reminders, or take any action outside this conversation. If they ask for one of those, or for a source that is not listed as connected, say so rather than pretending.`;
 
-export function sourcesBlock(input: { connected: string[]; block: string; count: number; brief: boolean }): string {
+export function sourcesBlock(input: { connected: string[]; block: string; count: number; brief: boolean; review?: boolean }): string {
   const lines = ['From their connected sources:'];
   if (input.connected.length === 0) return `${lines[0]}\n(nothing is connected yet; they can connect an Obsidian vault, Trello, Google Calendar or Gmail under Me)`;
   lines.push(`Connected: ${input.connected.join(', ')}.`);
@@ -22,7 +22,8 @@ export function sourcesBlock(input: { connected: string[]; block: string; count:
       'They asked for a brief. Below is what is on their calendar and what is due or overdue in the coming week, and what changed or arrived in the last three days. Give a short spoken-style brief: what needs attention first and why, then what is coming up, then anything notable that changed. Be selective; do not read the list back.',
     );
   }
-  lines.push(input.count === 0 ? (input.brief ? '(nothing is due and nothing changed lately)' : '(nothing there matched this message)') : input.block);
+  if (input.review) lines.push('For the review: below is what is on their calendar or due in the week ahead, and what changed or arrived in the last seven days.');
+  lines.push(input.count === 0 ? (input.brief || input.review ? '(nothing is due and nothing changed lately)' : '(nothing there matched this message)') : input.block);
   return lines.join('\n');
 }
 

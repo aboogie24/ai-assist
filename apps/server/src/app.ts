@@ -12,6 +12,7 @@ import type { Env } from './env.ts';
 import { HttpError, type Ctx } from './http.ts';
 import { createMockTrello } from './connectors.ts';
 import { createGoogle, createMockGoogle } from './google.ts';
+import { atlasRoutes } from './routes-atlas.ts';
 import { chatRoutes } from './routes-chat.ts';
 import { connectorRoutes } from './routes-connectors.ts';
 import { memoryRoutes } from './routes-memory.ts';
@@ -174,6 +175,7 @@ export async function buildApp({ db, sql, env }: { db: Db; sql: Sql; env: Env })
   streamRoutes(app, ctx);
   voiceRoutes(app, ctx);
   await connectorRoutes(app, ctx);
+  atlasRoutes(app, ctx);
 
   return app;
 }
