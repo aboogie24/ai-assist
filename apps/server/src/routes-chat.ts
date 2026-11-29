@@ -26,7 +26,7 @@ export function chatRoutes(app: FastifyInstance, ctx: Ctx) {
 
   app.get('/conversations', async (req) => {
     const user = await ctx.requireUser(req);
-    const rows = await db.select().from(conversations).where(eq(conversations.userId, user.id)).orderBy(desc(conversations.updatedAt)).limit(50);
+    const rows = await db.select().from(conversations).where(eq(conversations.userId, user.id)).orderBy(desc(conversations.updatedAt)).limit(200);
     return rows.map((c) => ({ id: c.id, title: c.title, updatedAt: c.updatedAt.toISOString() }));
   });
 

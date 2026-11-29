@@ -125,6 +125,11 @@ export function Stream({
   onClearScope,
   reviewAsk,
   show,
+  chat,
+  refresh = 0,
+  onChatStarted,
+  onActivity,
+  onBusy,
 }: {
   user: User;
   active: boolean;
@@ -140,7 +145,23 @@ export function Stream({
   reviewAsk: number;
   /** A reply to bring into view, from a clicked notification. */
   show: { messageId: string | null; n: number } | null;
+  /**
+   * What this pane shows. Missing: the whole day, every conversation in time order. With an id: that one
+   * conversation and nothing else. With a null id: a new conversation that starts with the first message.
+   */
+  chat?: { id: string | null; title: string };
+  /** Goes up when something was said in another pane, so this one reloads the next time it is looked at. */
+  refresh?: number;
+  /** A new conversation got its id from the server. */
+  onChatStarted?: (id: string) => void;
+  /** A reply finished, so the list of conversations has changed. */
+  onActivity?: () => void;
+  /** A reply started or stopped being written. */
+  onBusy?: (busy: boolean) => void;
 }) {
+  const chatId = chat ? chat.id : undefined;
+  /** The conversation this pane was opened on. A new chat that has since been given an id is still the same pane. */
+  const openedOn = useRef(chatId);
   const [rows, setRows] = useState<Row[]>([]);
   const [hasMore, setHasMore] = useState(false);
   const [loaded, setLoaded] = useState(false);
@@ -162,6 +183,12 @@ export function Stream({
   const pickerRef = useRef<HTMLInputElement>(null);
   const convRef = useRef<string | null>(null);
   const freshRef = useRef(false);
+  /** Undefined on the whole-day view; otherwise the conversation this pane is for (null until it starts). */
+  const chatRef = useRef(openedOn.current);
+  const started = useRef(onChatStarted);
+  started.current = onChatStarted;
+  const activity = useRef(onActivity);
+  activity.current = onActivity;
   /** Follow the newest moment unless the owner has scrolled up to read. */
   const stickRef = useRef(true);
   // A reply being brought into view, and until when the Stream should leave the scroll position alone afterwards.
@@ -174,6 +201,21 @@ export function Stream({
 
   const load = useCallback(async () => {
     try {
+      // One conversation: only its messages, and everything typed here continues it, however old it is.
+      if (chatRef.current !== undefined) {
+        const id = convRef.current ?? chatRef.current;
+        if (id) {
+          const list = await api.messages(id);
+          setRows(list.map((message) => fromServer({ kind: 'message', id: message.id, at: message.createdAt, conversationId: id, message })));
+          convRef.current = id;
+        } else {
+          freshRef.current = true;
+        }
+        setHasMore(false);
+        if (!wanted.current && Date.now() > heldUntil.current) stickRef.current = true;
+        setTopError(null);
+        return;
+      }
       const page = await api.stream();
       const next = page.items.map(fromServer);
       setRows(next);
@@ -193,6 +235,14 @@ export function Stream({
   useEffect(() => {
     void load();
   }, [load]);
+
+  // Something was said in one conversation while this pane was hidden: catch up when it is shown again.
+  const refreshed = useRef(refresh);
+  useEffect(() => {
+    if (!active || busy || refresh === refreshed.current) return;
+    refreshed.current = refresh;
+    void load();
+  }, [active, busy, refresh, load]);
 
   // Memory changed under Me while the Stream was in the background: show it when the owner comes back.
   useEffect(() => {
@@ -232,6 +282,8 @@ export function Stream({
       try {
         await api.chat(input, (event) => {
           if (event.type === 'meta') {
+            // The first message of a new chat is where it gets its id.
+            if (chatRef.current === null && convRef.current === null) started.current?.(event.conversationId);
             convRef.current = event.conversationId;
             freshRef.current = false;
             if (userKey && event.userMessageId) patch(userKey, (r) => ({ ...r, id: event.userMessageId, conversationId: event.conversationId }));
@@ -240,6 +292,7 @@ export function Stream({
             patch(replyKey, (r) => ({ ...r, content: r.content + event.text }));
           } else if (event.type === 'done') {
             patch(replyKey, (r) => ({ ...r, id: event.message.id, at: event.message.createdAt, content: event.message.content, model: event.message.model, actions: event.message.actions, pending: false }));
+            activity.current?.();
           } else if (event.type === 'memory') {
             patch(replyKey, (r) => ({ ...r, changes: event.changes }));
             memoryChanged();
@@ -414,6 +467,11 @@ export function Stream({
   useEffect(() => {
     if (busy) setFreshNote(false);
   }, [busy]);
+  const busyOut = useRef(onBusy);
+  busyOut.current = onBusy;
+  useEffect(() => {
+    busyOut.current?.(busy);
+  }, [busy]);
 
   function onKey(e: KeyboardEvent<HTMLTextAreaElement>) {
     if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
@@ -445,7 +503,13 @@ export function Stream({
       }}
       onDrop={onDrop}
     >
-      <Nudges active={active} onFresh={() => void load()} onRead={(n) => n.messageId && void reveal(n.messageId)} onAsk={(n) => void say(n.kind === 'notice' ? `You noticed: “${n.title}”. Tell me more and what you would do.` : `What should I know about “${n.title.replace(/^(?:Overdue|Due soon): /, '').replace(/ starts at .*$/, '')}”?`)} busy={busy} />
+      {chat && (
+        <header className="chat-head">
+          <h1>{chat.title || 'New chat'}</h1>
+          <span className="hint">{chat.id ? 'Only this conversation. I still know everything in your memory.' : 'A fresh conversation. I still know everything in your memory.'}</span>
+        </header>
+      )}
+      {!chat && <Nudges active={active} onFresh={() => void load()} onRead={(n) => n.messageId && void reveal(n.messageId)} onAsk={(n) => void say(n.kind === 'notice' ? `You noticed: “${n.title}”. Tell me more and what you would do.` : `What should I know about “${n.title.replace(/^(?:Overdue|Due soon): /, '').replace(/ starts at .*$/, '')}”?`)} busy={busy} />}
       <div
         className="thread"
         ref={threadRef}
@@ -637,7 +701,7 @@ export function Stream({
           value={draft}
           onChange={(e) => setDraft(e.target.value)}
           onKeyDown={onKey}
-          placeholder={about ? 'Say something about that moment…' : scope ? `Ask about ${scope.name}…` : 'Talk into now…'}
+          placeholder={about ? 'Say something about that moment…' : scope ? `Ask about ${scope.name}…` : chat ? (chat.id ? 'Carry on this conversation…' : 'Start a new conversation…') : 'Talk into now…'}
           rows={2}
           aria-label="Message"
           autoFocus
@@ -657,14 +721,16 @@ export function Stream({
               ))}
             </select>
           </label>
-          {rows.some((r) => r.kind === 'message') && !freshNote && (
+          {!chat && rows.some((r) => r.kind === 'message') && !freshNote && (
             <button type="button" className="btn ghost sm" onClick={startFresh} disabled={busy}>
               New thread
             </button>
           )}
-          <button type="button" className="btn ghost sm" onClick={() => say('Give me my brief.', { brief: true })} disabled={busy} title="What is due soon and what changed lately in your connected sources">
-            Brief me
-          </button>
+          {!chat && (
+            <button type="button" className="btn ghost sm" onClick={() => say('Give me my brief.', { brief: true })} disabled={busy} title="What is due soon and what changed lately in your connected sources">
+              Brief me
+            </button>
+          )}
           <button className="btn" disabled={busy || uploading > 0 || !draft.trim()}>
             {busy ? 'Thinking…' : 'Send'}
           </button>
