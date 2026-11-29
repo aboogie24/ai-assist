@@ -92,7 +92,7 @@ export const ChatInput = z
     /** Ask for a review of the last week: what it was about, what is slipping, what to put first. */
     review: z.boolean().optional(),
     /** Scope this message to one entity on the Atlas: what mentions it comes first. */
-    entityId: z.string().uuid().optional(),
+    entityId: z.union([z.string().uuid(), z.literal('me')]).optional(),
   })
   .refine((v) => Boolean(v.text) !== Boolean(v.retryOf), { message: 'Send either text or retryOf.' });
 export type ChatInput = z.infer<typeof ChatInput>;
@@ -285,7 +285,18 @@ export type ItemInfo = z.infer<typeof ItemInfo>;
 export const EntityKind = z.enum(['person', 'project', 'topic', 'place', 'org']);
 export type EntityKind = z.infer<typeof EntityKind>;
 
-export const AtlasNode = z.object({ id: z.string(), name: z.string(), kind: EntityKind, factCount: z.number(), itemCount: z.number() });
+/** The id of the owner's own place on the map. It is not a stored entity, so it cannot be renamed or hidden. */
+export const ME_ID = 'me';
+
+export const AtlasNode = z.object({
+  id: z.string(),
+  name: z.string(),
+  kind: EntityKind,
+  factCount: z.number(),
+  itemCount: z.number(),
+  /** True for the owner: the middle of the map, joined to whoever and whatever their own memories mention. */
+  me: z.boolean().optional(),
+});
 export type AtlasNode = z.infer<typeof AtlasNode>;
 
 export const Atlas = z.object({
@@ -303,6 +314,74 @@ export const EntityDetail = z.object({
   related: z.array(z.object({ id: z.string(), name: z.string(), kind: EntityKind, weight: z.number() })),
 });
 export type EntityDetail = z.infer<typeof EntityDetail>;
+
+/**
+ * Where each entity sits on the map. A small force layout: connected things pull together,
+ * everything pushes apart, and it all leans toward the middle. Same input, same picture.
+ */
+export function layoutAtlas(data: Atlas, w: number, h: number): Map<string, { x: number; y: number }> {
+  const pos = new Map<string, { x: number; y: number }>();
+  const n = data.nodes.length;
+  const padX = Math.min(70, w * 0.12);
+  const padY = Math.min(40, h * 0.08);
+  const spread = Math.min(w, h) / 640;
+  data.nodes.forEach((node, i) => {
+    const angle = (i / Math.max(1, n)) * Math.PI * 2;
+    const r = (120 + (i % 5) * 45) * spread;
+    pos.set(node.id, { x: w / 2 + Math.cos(angle) * r * (w >= h ? 1.4 : 1), y: h / 2 + Math.sin(angle) * r * (h > w ? 1.3 : 1) });
+  });
+  const k = Math.sqrt((w * h) / Math.max(1, n)) * 0.75;
+  const edges = data.edges.filter((e) => pos.has(e.a) && pos.has(e.b));
+  // The owner stays in the middle; everything else arranges itself around them.
+  const pinned = data.nodes.find((node) => node.me)?.id;
+  if (pinned) pos.set(pinned, { x: w / 2, y: h / 2 });
+  // Lean harder along the short side so the map fills the long one.
+  const pullX = w >= h ? 0.06 : 0.09;
+  const pullY = w >= h ? 0.09 : 0.06;
+  for (let step = 0; step < 260; step++) {
+    const heat = 30 * (1 - step / 260) + 1;
+    const move = new Map<string, { x: number; y: number }>(data.nodes.map((node) => [node.id, { x: 0, y: 0 }]));
+    for (let i = 0; i < n; i++) {
+      for (let j = i + 1; j < n; j++) {
+        const a = pos.get(data.nodes[i]!.id)!;
+        const b = pos.get(data.nodes[j]!.id)!;
+        const dx = a.x - b.x || 0.01;
+        const dy = a.y - b.y || 0.01;
+        const f = (k * k) / (dx * dx + dy * dy);
+        move.get(data.nodes[i]!.id)!.x += dx * f;
+        move.get(data.nodes[i]!.id)!.y += dy * f;
+        move.get(data.nodes[j]!.id)!.x -= dx * f;
+        move.get(data.nodes[j]!.id)!.y -= dy * f;
+      }
+    }
+    for (const e of edges) {
+      const a = pos.get(e.a)!;
+      const b = pos.get(e.b)!;
+      const dx = a.x - b.x;
+      const dy = a.y - b.y;
+      const d = Math.sqrt(dx * dx + dy * dy) || 0.01;
+      const f = (d / k) * Math.min(2, 0.6 + e.weight * 0.2);
+      move.get(e.a)!.x -= dx * f;
+      move.get(e.a)!.y -= dy * f;
+      move.get(e.b)!.x += dx * f;
+      move.get(e.b)!.y += dy * f;
+    }
+    for (const node of data.nodes) {
+      if (node.id === pinned) continue;
+      const p = pos.get(node.id)!;
+      const m = move.get(node.id)!;
+      m.x += (w / 2 - p.x) * pullX;
+      m.y += (h / 2 - p.y) * pullY;
+      const len = Math.sqrt(m.x * m.x + m.y * m.y) || 1;
+      p.x = Math.min(w - padX, Math.max(padX, p.x + (m.x / len) * Math.min(len, heat)));
+      p.y = Math.min(h - padY, Math.max(padY, p.y + (m.y / len) * Math.min(len, heat)));
+    }
+  }
+  return pos;
+}
+
+/** How big an entity is drawn: more memories and items, bigger circle. */
+export const atlasNodeSize = (n: AtlasNode) => (n.me ? 26 : 9 + Math.min(22, Math.sqrt(n.factCount * 3 + n.itemCount) * 3.2));
 
 export const EntityPatch = z.object({ name: z.string().trim().min(2).max(60).optional(), kind: EntityKind.optional(), hidden: z.boolean().optional() });
 export type EntityPatch = z.infer<typeof EntityPatch>;

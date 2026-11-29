@@ -5,7 +5,7 @@ import type { VoiceControls } from './voice';
 
 export const c = { bg: '#0c0913', panel: '#17111f', panel2: '#201829', line: '#32273f', text: '#f1e9dd', muted: '#a093ad', gold: '#dba94a', lapis: '#6f8cff', clay: '#d2644a', ok: '#6fcf97' };
 export const serif = Platform.select({ ios: 'Palatino', default: 'serif' });
-const TOP = Platform.OS === 'ios' ? 56 : (RNStatusBar.currentHeight ?? 24) + 10;
+export const TOP = Platform.OS === 'ios' ? 56 : (RNStatusBar.currentHeight ?? 24) + 10;
 
 const shortModel = (model: string) => model.replace(/^claude-/, '').replace(/-\d.*$/, '');
 const timeOf = (at: string) => new Date(at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
@@ -18,7 +18,7 @@ function dayTitle(at: string): string {
 }
 const VERB = { add: 'Remembered', update: 'Updated', forget: 'Forgot' } as const;
 
-function Orb({ size, thinking, listening = false }: { size: number; thinking: boolean; listening?: boolean }) {
+export function Orb({ size, thinking, listening = false }: { size: number; thinking: boolean; listening?: boolean }) {
   const scale = useRef(new Animated.Value(1)).current;
   useEffect(() => {
     const loop = Animated.loop(
@@ -37,7 +37,7 @@ function Orb({ size, thinking, listening = false }: { size: number; thinking: bo
   );
 }
 
-function Composer({ placeholder, busy, onSend }: { placeholder: string; busy: boolean; onSend: (text: string) => boolean }) {
+export function Composer({ placeholder, busy, onSend }: { placeholder: string; busy: boolean; onSend: (text: string) => boolean }) {
   const [draft, setDraft] = useState('');
   const send = () => {
     if (onSend(draft)) setDraft('');
@@ -57,6 +57,16 @@ function Composer({ placeholder, busy, onSend }: { placeholder: string; busy: bo
         <Text style={s.sendText}>{busy ? '…' : 'Send'}</Text>
       </Pressable>
     </View>
+  );
+}
+
+/** Shown above the composer while the conversation is about one thing on the Atlas. */
+function ScopeChip({ talk }: { talk: Talk }) {
+  if (!talk.scope) return null;
+  return (
+    <Pressable style={s.scope} onPress={() => talk.setScope(null)} accessibilityRole="button" accessibilityLabel={`Stop talking about ${talk.scope.name}`}>
+      <Text style={s.scopeText}>About {talk.scope.name}  ✕</Text>
+    </Pressable>
   );
 }
 
@@ -97,7 +107,7 @@ function ReplyExtras({ row, busy, canRetry, onAllowPrivate }: { row: MessageRow;
 }
 
 /** Presence: where the phone opens. One question, one answer; swipe up for the day. */
-export function Presence({ talk, voice, userName, onOpenStream }: { talk: Talk; voice: VoiceControls; userName: string; onOpenStream: () => void }) {
+export function Presence({ talk, voice, userName, onOpenStream, onOpenAtlas }: { talk: Talk; voice: VoiceControls; userName: string; onOpenStream: () => void; onOpenAtlas: () => void }) {
   const [asked, setAsked] = useState<string | null>(null);
   const [replyKey, setReplyKey] = useState<string | null>(null);
   const reply = talk.rows.find((r): r is MessageRow => r.kind === 'message' && r.key === replyKey) ?? null;
@@ -123,16 +133,33 @@ export function Presence({ talk, voice, userName, onOpenStream }: { talk: Talk; 
   const speaking = Boolean(reply?.id && voice.playing === reply.id);
   const canHear = voice.available && voice.hasVoice && reply?.id && !reply.pending && !reply.error && reply.content;
 
-  const swipe = useMemo(
-    () =>
-      PanResponder.create({
-        onMoveShouldSetPanResponder: (_e, g) => g.dy < -24 && Math.abs(g.dy) > Math.abs(g.dx) * 1.5,
-        onPanResponderRelease: (_e, g) => {
-          if (g.dy < -60) onOpenStream();
-        },
-      }),
-    [onOpenStream],
-  );
+  // One finger up opens the day; two fingers spreading apart open the Atlas.
+  const pinchStart = useRef(0);
+  const cancelVoice = voice.cancel;
+  const swipe = useMemo(() => {
+    const spread = (touches: readonly { pageX: number; pageY: number }[]) => Math.hypot(touches[0]!.pageX - touches[1]!.pageX, touches[0]!.pageY - touches[1]!.pageY);
+    return PanResponder.create({
+      onMoveShouldSetPanResponder: (e, g) => e.nativeEvent.touches.length === 2 || (g.dy < -24 && Math.abs(g.dy) > Math.abs(g.dx) * 1.5),
+      onPanResponderGrant: () => {
+        pinchStart.current = 0;
+      },
+      onPanResponderMove: (e) => {
+        const touches = e.nativeEvent.touches;
+        if (touches.length !== 2 || pinchStart.current < 0) return;
+        if (pinchStart.current === 0) {
+          pinchStart.current = spread(touches);
+          // A finger may have landed on the orb; that was not a request to listen.
+          void cancelVoice();
+        } else if (spread(touches) > pinchStart.current * 1.3 + 30) {
+          pinchStart.current = -1;
+          onOpenAtlas();
+        }
+      },
+      onPanResponderRelease: (_e, g) => {
+        if (pinchStart.current === 0 && g.dy < -60) onOpenStream();
+      },
+    });
+  }, [onOpenStream, onOpenAtlas, cancelVoice]);
 
   return (
     <KeyboardAvoidingView style={s.screen} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
@@ -179,11 +206,17 @@ export function Presence({ talk, voice, userName, onOpenStream }: { talk: Talk; 
       )}
       {talk.error ? <Text style={[s.error, s.center]}>{talk.error}</Text> : null}
       {voice.error ? <Text style={[s.error, s.center]}>{voice.error}</Text> : null}
-      <Pressable style={s.dayLink} onPress={onOpenStream} accessibilityRole="button">
-        <Text style={s.dayLinkText}>⌃ Your day</Text>
-      </Pressable>
+      <View style={s.links}>
+        <Pressable style={s.dayLink} onPress={onOpenStream} accessibilityRole="button">
+          <Text style={s.dayLinkText}>⌃ Your day</Text>
+        </Pressable>
+        <Pressable style={s.dayLink} onPress={onOpenAtlas} accessibilityRole="button">
+          <Text style={s.dayLinkText}>◎ Atlas</Text>
+        </Pressable>
+      </View>
+      <ScopeChip talk={talk} />
       <Composer
-        placeholder={asked ? 'Ask something else…' : 'Ask, or tell me something to keep…'}
+        placeholder={talk.scope ? `Ask about ${talk.scope.name}…` : asked ? 'Ask something else…' : 'Ask, or tell me something to keep…'}
         busy={talk.busy}
         onSend={(text) => {
           const key = talk.say(text);
@@ -275,7 +308,8 @@ export function Stream({ talk, onOpenPresence, onSignOut }: { talk: Talk; onOpen
         }}
       />
       {talk.error ? <Text style={[s.error, s.center]}>{talk.error}</Text> : null}
-      <Composer placeholder="Talk into now…" busy={talk.busy} onSend={(text) => Boolean(talk.say(text))} />
+      <ScopeChip talk={talk} />
+      <Composer placeholder={talk.scope ? `Ask about ${talk.scope.name}…` : 'Talk into now…'} busy={talk.busy} onSend={(text) => Boolean(talk.say(text))} />
     </KeyboardAvoidingView>
   );
 }
@@ -308,6 +342,9 @@ const s = StyleSheet.create({
   memchip: { borderColor: c.line, borderWidth: 1, borderLeftWidth: 2, borderLeftColor: c.gold, borderRadius: 10, padding: 8, backgroundColor: c.panel, alignSelf: 'stretch' },
   memText: { color: c.text, fontSize: 13 },
   memVerb: { color: c.gold },
+  links: { flexDirection: 'row', justifyContent: 'center', gap: 8 },
+  scope: { alignSelf: 'flex-start', marginLeft: 14, marginBottom: 6, backgroundColor: c.panel2, borderColor: c.gold, borderWidth: 1, borderRadius: 999, paddingVertical: 5, paddingHorizontal: 12 },
+  scopeText: { color: c.gold, fontSize: 12.5 },
   dayLink: { alignSelf: 'center', paddingVertical: 8, paddingHorizontal: 16 },
   dayLinkText: { color: c.muted, fontSize: 13 },
   composer: { flexDirection: 'row', alignItems: 'flex-end', gap: 8, paddingHorizontal: 14, paddingTop: 10, paddingBottom: Platform.OS === 'ios' ? 28 : 14, borderTopColor: c.line, borderTopWidth: 1 },

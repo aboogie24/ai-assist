@@ -4,6 +4,7 @@ import * as SecureStore from 'expo-secure-store';
 import { StatusBar } from 'expo-status-bar';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, KeyboardAvoidingView, Platform, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Atlas } from './src/atlas';
 import { Presence, Stream } from './src/screens';
 import { useTalk } from './src/talk';
 import { useVoice } from './src/voice';
@@ -139,14 +140,27 @@ function Home({ api, getToken, user, onSignOut }: { api: Client; getToken: () =>
   const getTokenRef = useRef(getToken);
   getTokenRef.current = getToken;
   const voice = useVoice(api, useCallback(() => getTokenRef.current(), []));
-  const [lens, setLens] = useState<'presence' | 'stream'>('presence');
+  const [lens, setLens] = useState<'presence' | 'stream' | 'atlas'>('presence');
   return (
     <>
       <StatusBar style="light" />
       {lens === 'presence' ? (
-        <Presence talk={talk} voice={voice} userName={user.name} onOpenStream={() => setLens('stream')} />
-      ) : (
+        <Presence talk={talk} voice={voice} userName={user.name} onOpenStream={() => setLens('stream')} onOpenAtlas={() => setLens('atlas')} />
+      ) : lens === 'stream' ? (
         <Stream talk={talk} onOpenPresence={() => setLens('presence')} onSignOut={onSignOut} />
+      ) : (
+        <Atlas
+          api={api}
+          busy={talk.busy}
+          onOpenPresence={() => setLens('presence')}
+          onTalk={(entity) => {
+            talk.setScope(entity);
+            setLens('presence');
+          }}
+          onReview={() => {
+            if (talk.say('Review my week.', { review: true })) setLens('stream');
+          }}
+        />
       )}
     </>
   );

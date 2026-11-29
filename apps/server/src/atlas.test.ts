@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { buildMatcher, coOccurrence, entitiesPrompt, entityKey, guessKind, usableName } from './atlas.ts';
+import { buildMatcher, coOccurrence, entitiesPrompt, entityKey, guessKind, isAboutOwner, ownerEdges, usableName } from './atlas.ts';
 
 test('entityKey ignores case and punctuation; usableName rejects short and generic names', () => {
   assert.equal(entityKey('  Dana  Reyes! '), 'dana reyes');
@@ -50,6 +50,21 @@ test('coOccurrence counts shared mentions and ignores crowds', () => {
   assert.deepEqual(edges[0], { a: 'a', b: 'b', weight: 2 });
   assert.equal(edges.length, 3);
   assert.ok(!edges.some((e) => e.a.startsWith('crowd')));
+});
+
+test('ownerEdges joins the owner to what their own memories mention', () => {
+  const links = [
+    { entityId: 'dana', targetId: 'mine1' },
+    { entityId: 'dana', targetId: 'mine2' },
+    { entityId: 'falcon', targetId: 'mine2' },
+    { entityId: 'marcus', targetId: 'aboutMarcus' },
+  ];
+  assert.deepEqual(ownerEdges(links, new Set(['mine1', 'mine2'])), [
+    { a: 'me', b: 'dana', weight: 2 },
+    { a: 'me', b: 'falcon', weight: 1 },
+  ]);
+  assert.deepEqual(ownerEdges(links, new Set()), []);
+  assert.ok(isAboutOwner(' you ') && isAboutOwner('You') && !isAboutOwner('Your sister'));
 });
 
 test('entitiesPrompt lists facts and titles', () => {

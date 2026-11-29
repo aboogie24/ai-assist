@@ -251,6 +251,9 @@ ol.steps code { overflow-wrap: anywhere; }
 .atlas-map .node circle { stroke: var(--bg); stroke-width: 2; }
 .atlas-map .node text { fill: var(--text); font-size: 13px; font-family: var(--sans); paint-order: stroke; stroke: var(--bg); stroke-width: 3px; }
 .atlas-map .node.picked circle, .atlas-map .node:focus-visible circle { stroke: var(--text); stroke-width: 3; }
+.atlas-map .node.me circle { fill: var(--text); stroke: var(--gold); stroke-width: 4; }
+.atlas-map .node.me text { font-size: 15px; font-weight: 600; }
+.atlas-side h2.atlas-me { font-family: var(--serif); font-size: 1.5rem; margin: 0; text-transform: none; letter-spacing: 0; color: var(--text); }
 .atlas-map .kind-person circle { fill: var(--gold); }
 .atlas-map .kind-project circle { fill: var(--lapis); }
 .atlas-map .kind-topic circle { fill: var(--muted); }

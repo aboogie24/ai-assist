@@ -70,6 +70,8 @@ export function useTalk(api: Client) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const conv = useRef<string | null>(null);
+  /** The Atlas entity the conversation is about, if any. What mentions it comes first in what she is given. */
+  const [scope, setScope] = useState<{ id: string; name: string } | null>(null);
 
   const load = useCallback(async () => {
     try {
@@ -127,16 +129,16 @@ export function useTalk(api: Client) {
 
   /** Says something into now. Returns the key of the reply row, or null if nothing was sent. */
   const say = useCallback(
-    (raw: string): string | null => {
+    (raw: string, options: { review?: boolean } = {}): string | null => {
       const text = raw.trim();
       if (!text || busy) return null;
       const mine = blank('user', text);
       const reply = blank('assistant');
       setRows((all) => [...all, mine, reply]);
-      void run({ conversationId: conv.current ?? undefined, text }, reply.key, mine.key);
+      void run({ conversationId: conv.current ?? undefined, text, review: options.review || undefined, entityId: options.review ? undefined : scope?.id }, reply.key, mine.key);
       return reply.key;
     },
-    [busy, run],
+    [busy, run, scope],
   );
 
   /** Regenerates a reply with the private memories it held back. Returns the new reply's key. */
@@ -164,6 +166,6 @@ export function useTalk(api: Client) {
     }
   }, [api, rows]);
 
-  return { rows, hasMore, loaded, busy, error, say, allowPrivate, loadEarlier, reload: load };
+  return { rows, hasMore, loaded, busy, error, scope, setScope, say, allowPrivate, loadEarlier, reload: load };
 }
 export type Talk = ReturnType<typeof useTalk>;

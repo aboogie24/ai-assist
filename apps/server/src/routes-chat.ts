@@ -227,7 +227,9 @@ export function chatRoutes(app: FastifyInstance, ctx: Ctx) {
     const system = [
       PERSONA,
       memoryBlock({ facts: sentFacts, withheldPrivate: withheldAll, ownerName: user.name, now: new Date() }),
-      scope ? `This conversation is about ${scope.name} (a ${scope.kind} on their map). What they have told you about it comes first in your memory, and their notes, cards, events and mail that mention it are below.` : '',
+      scope?.me
+        ? 'This conversation is about them: what they have told you about themselves comes first in your memory.'
+        : scope ? `This conversation is about ${scope.name} (a ${scope.kind} on their map). What they have told you about it comes first in your memory, and their notes, cards, events and mail that mention it are below.` : '',
       weekBlock,
       sourcesBlock({ connected, block: sourceBlock, count: allowed.length, brief: Boolean(input.brief), review: Boolean(input.review) }),
     ]
