@@ -3,7 +3,7 @@ import { and, desc, eq, notInArray, sql as dsql } from 'drizzle-orm';
 import { randomBytes } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import { calendarEvent, pickList, rawEmail, zonedInstant, type ActionKind, type CardPayload, type EmailPayload, type EventPayload } from './actions.ts';
+import { calendarEvent, newListTarget, pickList, rawEmail, readNewListTarget, zonedInstant, type ActionKind, type CardPayload, type EmailPayload, type EventPayload } from './actions.ts';
 import { createTrello, loadSecretsKey, readVault, seal, SourceError, trelloFromEnv, unseal, vaultAvailable, type RawItem } from './connectors.ts';
 import type { Db } from './db/index.ts';
 import { connectors, items, users } from './db/schema.ts';
@@ -368,7 +368,9 @@ export async function connectorRoutes(app: FastifyInstance, ctx: Ctx) {
         const row = need(rows, 'trello', 'Adding cards');
         const card = payload as CardPayload;
         const where = pickList(await trelloFor(row).lists(row.config.boards ?? []), { board: card.board, list: card.list });
-        if (!where) throw new SourceError(card.board || card.list ? `I could not find ${[card.board, card.list].filter(Boolean).join(' › ')} among the boards I read.` : 'None of the boards I read has a list to put a card on.');
+        if (!where.ok) throw new SourceError(where.problem);
+        // A board with no lists: the card shows that a list will be made, and it is made only on confirmation.
+        if (!where.listId) return { target: `${where.boardName} › ${where.listName} (a new list; the board has none yet)`, targetId: newListTarget(where.boardId, where.listName) };
         return { target: `${where.boardName} › ${where.listName}`, targetId: where.listId };
       }
       need(rows, 'gmail', kind === 'send_email' ? 'Sending mail' : 'Drafting mail');
@@ -383,6 +385,15 @@ export async function connectorRoutes(app: FastifyInstance, ctx: Ctx) {
         if (!targetId) throw new SourceError('The list for this card is no longer known. Ask me again.');
         // A date alone is due at the end of that day; Trello wants an instant.
         const due = card.due ? (card.due.length === 10 ? `${card.due}T23:59:00` : `${card.due}:00`) : null;
+        const fresh = readNewListTarget(targetId);
+        if (fresh) {
+          // Still only on a board she reads. If a list of that name appeared since the proposal, use it rather than make a twin.
+          const board = (row.config.boards ?? []).find((b) => b.id === fresh.boardId);
+          if (!board) throw new SourceError('That board is no longer one I read. Ask me again.');
+          const [now] = await trelloFor(row).lists([board]);
+          const there = now?.lists.find((l) => l.name.trim().toLowerCase() === fresh.listName.trim().toLowerCase());
+          targetId = there?.id ?? (await trelloFor(row).createList(board.id, fresh.listName)).id;
+        }
         return trelloFor(row).createCard({ listId: targetId, title: card.title, notes: card.notes, due: due ? zonedInstant(due, timezone) : null });
       }
       if (!ctx.google) throw new SourceError('Google is not set up on this server.');

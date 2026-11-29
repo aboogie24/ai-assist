@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { actionsPrompt, addMinutes, calendarEvent, extractProposal, pickList, proposalNote, rawEmail, withoutProposal, zonedInstant, type ActionKind } from './actions.ts';
+import { actionsPrompt, addMinutes, calendarEvent, extractProposal, newListTarget, pickList, proposalNote, readNewListTarget, rawEmail, withoutProposal, zonedInstant, type ActionKind } from './actions.ts';
 
 const all = new Set<ActionKind>(['create_event', 'create_card', 'draft_email', 'send_email']);
 const block = (json: string) => `Sure, I can add that.\n\n<propose_action>\n${json}\n</propose_action>`;
@@ -59,12 +59,20 @@ test('calendar events, card placement, email and time zones', () => {
   assert.equal(addMinutes('2026-12-31T23:30', 60), '2027-01-01T00:30');
 
   const boards = [{ id: 'b1', name: 'Home', lists: [{ id: 'l1', name: 'To do' }, { id: 'l2', name: 'Done' }] }, { id: 'b2', name: 'Work', lists: [{ id: 'l3', name: 'Doing' }] }];
-  assert.deepEqual(pickList(boards, {}), { boardName: 'Home', listId: 'l1', listName: 'To do' });
-  assert.deepEqual(pickList(boards, { board: 'work' }), { boardName: 'Work', listId: 'l3', listName: 'Doing' });
-  assert.deepEqual(pickList(boards, { list: 'doing' }), { boardName: 'Work', listId: 'l3', listName: 'Doing' });
-  assert.equal(pickList(boards, { board: 'Nope' }), null);
-  assert.equal(pickList(boards, { board: 'Home', list: 'Doing' }), null);
-  assert.equal(pickList([], {}), null);
+  assert.deepEqual(pickList(boards, {}), { ok: true, boardId: 'b1', boardName: 'Home', listId: 'l1', listName: 'To do' });
+  assert.deepEqual(pickList(boards, { board: 'work' }), { ok: true, boardId: 'b2', boardName: 'Work', listId: 'l3', listName: 'Doing' });
+  assert.deepEqual(pickList(boards, { list: 'doing' }), { ok: true, boardId: 'b2', boardName: 'Work', listId: 'l3', listName: 'Doing' });
+  // What is missing is named, along with what is there.
+  assert.deepEqual(pickList(boards, { board: 'Nope' }), { ok: false, problem: 'I could not find a board called Nope among the boards I read (Home, Work).' });
+  assert.deepEqual(pickList(boards, { board: 'Home', list: 'Doing' }), { ok: false, problem: 'The Home board has no list called Doing. Its lists are: To do, Done.' });
+  assert.match((pickList([], {}) as { problem: string }).problem, /not reading any Trello boards/);
+  // A board with no lists yet: a list is to be made, named as asked or "To do".
+  const empty = [{ id: 'b9', name: 'Fresh', lists: [] }];
+  assert.deepEqual(pickList(empty, { board: 'fresh' }), { ok: true, boardId: 'b9', boardName: 'Fresh', listId: null, listName: 'To do' });
+  assert.deepEqual(pickList(empty, { list: 'Inbox' }), { ok: true, boardId: 'b9', boardName: 'Fresh', listId: null, listName: 'Inbox' });
+  assert.deepEqual(readNewListTarget(newListTarget('b9', 'To do: now')), { boardId: 'b9', listName: 'To do: now' });
+  assert.equal(readNewListTarget('5f1a2b3c4d5e6f7a8b9c0d1e'), null);
+  assert.equal(readNewListTarget('new:bad id:x'), null);
 
   const mail = Buffer.from(rawEmail({ to: ['a@b.co', 'c@d.org'], subject: 'Café\r\nBcc: evil@x.co', body: 'Hello\nthere' }), 'base64url').toString('utf8');
   assert.match(mail, /^To: a@b\.co, c@d\.org\r\nSubject: =\?UTF-8\?B\?/);

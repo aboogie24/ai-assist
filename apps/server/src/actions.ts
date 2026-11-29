@@ -180,13 +180,35 @@ export function rawEmail(e: EmailPayload): string {
   return Buffer.from(message, 'utf8').toString('base64url');
 }
 
-/** The board and list a card will go to: by name if named, otherwise the first of each. Null when nothing matches. */
-export function pickList(boards: { id: string; name: string; lists: { id: string; name: string }[] }[], want: { board?: string; list?: string }): { boardName: string; listId: string; listName: string } | null {
+/** The list a card goes on when its board has none yet and the owner did not name one. */
+export const FIRST_LIST = 'To do';
+
+export type ListChoice =
+  | { ok: true; boardId: string; boardName: string; listName: string; /** Null: the board has no lists, so this one is made when the owner confirms. */ listId: string | null }
+  | { ok: false; problem: string };
+
+/**
+ * The board and list a card will go to: by name if named, otherwise the first of each. A board with no lists at
+ * all gets one made on confirmation, since a new Trello board can start empty. Anything else that does not match
+ * is refused, saying what is there instead.
+ */
+export function pickList(boards: { id: string; name: string; lists: { id: string; name: string }[] }[], want: { board?: string; list?: string }): ListChoice {
   const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
-  const board = want.board ? boards.find((b) => same(b.name, want.board!)) : want.list ? (boards.find((b) => b.lists.some((l) => same(l.name, want.list!))) ?? boards[0]) : boards[0];
-  if (!board) return null;
+  const names = (all: { name: string }[]) => all.map((x) => x.name).join(', ');
+  if (boards.length === 0) return { ok: false, problem: 'I am not reading any Trello boards. Choose some under Me → Connections.' };
+  const board = want.board ? boards.find((b) => same(b.name, want.board!)) : want.list ? (boards.find((b) => b.lists.some((l) => same(l.name, want.list!))) ?? boards[0]!) : boards[0]!;
+  if (!board) return { ok: false, problem: `I could not find a board called ${want.board} among the boards I read (${names(boards)}).` };
   const list = want.list ? board.lists.find((l) => same(l.name, want.list!)) : board.lists[0];
-  return list ? { boardName: board.name, listId: list.id, listName: list.name } : null;
+  if (list) return { ok: true, boardId: board.id, boardName: board.name, listId: list.id, listName: list.name };
+  if (board.lists.length === 0) return { ok: true, boardId: board.id, boardName: board.name, listId: null, listName: (want.list ?? FIRST_LIST).trim().slice(0, 100) || FIRST_LIST };
+  return { ok: false, problem: `The ${board.name} board has no list called ${want.list}. Its lists are: ${names(board.lists)}.` };
+}
+
+/** How "a list to be made on this board" is kept on a proposed action until it is confirmed. */
+export const newListTarget = (boardId: string, listName: string) => `new:${boardId}:${listName}`;
+export function readNewListTarget(targetId: string): { boardId: string; listName: string } | null {
+  const m = /^new:([A-Za-z0-9]{1,64}):([\s\S]{1,100})$/.exec(targetId);
+  return m ? { boardId: m[1]!, listName: m[2]! } : null;
 }
 
 /**
