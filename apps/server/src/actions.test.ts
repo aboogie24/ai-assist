@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { actionsPrompt, addMinutes, calendarEvent, eventPatch, extractProposal, newListTarget, pickEvent, pickList, proposalNote, readNewListTarget, rawEmail, withoutProposal, zonedInstant, type ActionKind } from './actions.ts';
+import { actionsPrompt, addMinutes, calendarEvent, cardPatch, eventPatch, extractProposal, mailLabels, newListTarget, pickCard, pickEvent, pickList, pickMail, proposalNote, readNewListTarget, rawEmail, withoutProposal, zonedInstant, type ActionKind } from './actions.ts';
 
 const all = new Set<ActionKind>(['create_event', 'create_card', 'draft_email', 'send_email']);
 const block = (json: string) => `Sure, I can add that.\n\n<propose_action>\n${json}\n</propose_action>`;
@@ -140,4 +140,65 @@ test('a change sends Google only what was asked for, and a moved event keeps its
   assert.deepEqual(eventPatch({ event: 'x', start: '2026-12-10', end: '2026-12-10' }, days, 'UTC').end, { date: '2026-12-11', dateTime: null });
   // A timed event made whole-day lasts one day.
   assert.deepEqual(eventPatch({ event: 'x', start: '2026-12-10' }, timed, 'UTC').end, { date: '2026-12-11', dateTime: null });
+});
+
+test('a change to a card is found by title and board, and sends Trello only what was asked for', () => {
+  const kinds = new Set<ActionKind>(['update_card', 'update_email']);
+  const read = (json: string) => extractProposal(`Ok.\n<propose_action>\n${json}\n</propose_action>`, kinds);
+  assert.equal(read('{"kind":"update_card","card":"Renew passport","done":true}').problem, null);
+  assert.match(read('{"kind":"update_card","card":"Renew passport"}').problem ?? '', /Say what to change/);
+  // There is no way to ask for a card to be deleted or un-archived.
+  assert.match(read('{"kind":"update_card","card":"Renew passport","delete":true}').problem ?? '', /incomplete/);
+  assert.match(read('{"kind":"update_card","card":"Renew passport","archive":false}').problem ?? '', /incomplete/);
+
+  const cards = [
+    { externalId: 'c1', title: 'Renew passport', place: 'Home › To do' },
+    { externalId: 'c2', title: 'Renew passport photos', place: 'Home › To do' },
+    { externalId: 'c3', title: 'Quarterly review', place: 'Work › Doing' },
+    { externalId: 'c4', title: 'Quarterly review', place: 'Home › Done' },
+  ];
+  const one = pickCard(cards, { card: 'renew passport' });
+  assert.deepEqual(one, { ok: true, externalId: 'c1', place: 'Home › To do', label: '“Renew passport” on Home › To do' });
+  assert.match((pickCard(cards, { card: 'Quarterly review' }) as { problem: string }).problem, /More than one card matches/);
+  const narrowed = pickCard(cards, { card: 'Quarterly review', board: 'work' });
+  assert.ok(narrowed.ok && narrowed.externalId === 'c3');
+  assert.match((pickCard(cards, { card: 'Nope' }) as { problem: string }).problem, /could not find an open card/);
+
+  assert.deepEqual(cardPatch({ card: 'x', done: true }, null, 'UTC'), { dueComplete: true });
+  assert.deepEqual(cardPatch({ card: 'x', title: 'T', notes: '', archive: true }, 'l9', 'UTC'), { name: 'T', desc: '', idList: 'l9', closed: true });
+  assert.deepEqual(cardPatch({ card: 'x', due: '' }, null, 'UTC'), { due: null });
+  // A date alone is due at the end of that day on the owner's clock.
+  assert.deepEqual(cardPatch({ card: 'x', due: '2026-12-06' }, null, 'America/New_York'), { due: '2026-12-07T04:59:00.000Z' });
+  // A comment is not a field of the card.
+  assert.deepEqual(cardPatch({ card: 'x', comment: 'Hi' }, null, 'UTC'), {});
+});
+
+test('filing mail: found by subject and sender, a conversation counts as one, nothing is deleted for good', () => {
+  const kinds = new Set<ActionKind>(['update_email']);
+  const read = (json: string) => extractProposal(`Ok.\n<propose_action>\n${json}\n</propose_action>`, kinds);
+  assert.equal(read('{"kind":"update_email","email":"Budget numbers","archive":true}').problem, null);
+  assert.match(read('{"kind":"update_email","email":"Budget numbers"}').problem ?? '', /Say what to do/);
+  assert.match(read('{"kind":"update_email","email":"Budget numbers","archive":true,"trash":true}').problem ?? '', /not both/);
+  assert.match(read('{"kind":"update_email","email":"Budget numbers","delete":true}').problem ?? '', /incomplete/);
+  assert.match(read('{"kind":"update_email","email":"Budget numbers","body":"edited"}').problem ?? '', /incomplete/);
+
+  const at = (d: number) => new Date(Date.UTC(2026, 10, d));
+  const mail = [
+    { externalId: 'm1', title: 'Budget numbers', place: 'Dana', text: 'From: Dana <dana@work.test>\n', url: 'https://mail.google.com/mail/u/0/#all/19abcdef01', at: at(20) },
+    { externalId: 'm2', title: 'Re: budget numbers', place: 'You', text: 'From: You <me@home.test>\n', url: 'https://mail.google.com/mail/u/0/#all/19abcdef01', at: at(21) },
+    { externalId: 'm3', title: 'Coffee next week?', place: 'Sam Okafor', text: 'From: Sam Okafor <sam@friends.test>\n', url: null, at: at(22) },
+    { externalId: 'm4', title: 'Coffee order', place: 'Roastery', text: 'From: Roastery <shop@beans.test>\n', url: null, at: at(23) },
+  ];
+  assert.deepEqual(pickMail(mail, { email: 'budget numbers' }), { ok: true, target: 'thread:19abcdef01', label: '“Re: budget numbers” from You (the whole conversation, 2 messages)' });
+  assert.match((pickMail(mail, { email: 'coffee' }) as { problem: string }).problem, /More than one message matches/);
+  assert.deepEqual(pickMail(mail, { email: 'coffee', from: 'sam' }), { ok: true, target: 'message:m3', label: '“Coffee next week?” from Sam Okafor' });
+  assert.deepEqual(pickMail(mail, { email: 'coffee', from: 'beans.test' }), { ok: true, target: 'message:m4', label: '“Coffee order” from Roastery' });
+  assert.match((pickMail(mail, { email: 'Invoice' }) as { problem: string }).problem, /could not find a message/);
+
+  assert.deepEqual(mailLabels({ email: 'x', read: true, archive: true }), { add: [], remove: ['UNREAD', 'INBOX'], trash: false });
+  assert.deepEqual(mailLabels({ email: 'x', read: false, star: true }), { add: ['UNREAD', 'STARRED'], remove: [], trash: false });
+  assert.deepEqual(mailLabels({ email: 'x', star: false, trash: true }), { add: [], remove: ['STARRED'], trash: true });
+  // Without the permission she is told how to get it rather than offered the action.
+  const prompt = actionsPrompt({ allowed: ['draft_email'], now: 'now', timezone: 'UTC', boards: [], more: ['You cannot mark, star, archive or trash their mail yet.'] });
+  assert.ok(prompt.includes('cannot mark, star, archive or trash') && !prompt.includes('"kind":"update_email"'));
 });

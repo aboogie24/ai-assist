@@ -148,11 +148,11 @@ export function createTrello(opts: { key: string; token: string; fetch?: typeof 
   // Key and token ride in a header, never in the URL, so they stay out of logs.
   const headers = { authorization: `OAuth oauth_consumer_key="${opts.key}", oauth_token="${opts.token}"`, accept: 'application/json' };
 
-  async function get<T>(pathAndQuery: string, body?: unknown): Promise<T> {
+  async function get<T>(pathAndQuery: string, body?: unknown, method?: 'PUT'): Promise<T> {
     let res: Response;
     try {
       res = await doFetch(TRELLO + pathAndQuery, {
-        method: body === undefined ? 'GET' : 'POST',
+        method: method ?? (body === undefined ? 'GET' : 'POST'),
         headers: body === undefined ? headers : { ...headers, 'content-type': 'application/json' },
         body: body === undefined ? undefined : JSON.stringify(body),
         signal: AbortSignal.timeout(30_000),
@@ -161,7 +161,8 @@ export function createTrello(opts: { key: string; token: string; fetch?: typeof 
       throw new SourceError('Could not reach Trello.');
     }
     // A read-only token can list boards but is refused here.
-    if (res.status === 401 && body !== undefined) throw new SourceError('This Trello token cannot add cards. Make a token that allows writing and reconnect Trello.');
+    if (res.status === 401 && body !== undefined) throw new SourceError('This Trello token can only read. Make a token with scope=read,write and reconnect Trello.');
+    if (res.status === 404) throw new SourceError('Trello no longer has that. It may have been deleted or moved to a board I cannot see.');
     if (res.status === 401) throw new SourceError('Trello rejected the key or token.');
     if (res.status === 429) throw new SourceError('Trello is rate-limiting this key. Try again in a minute.');
     if (!res.ok) throw new SourceError(`Trello answered ${res.status}.`);
@@ -189,6 +190,18 @@ export function createTrello(opts: { key: string; token: string; fetch?: typeof 
       const made = await get<{ id?: string }>('/lists', { idBoard: boardId, name, pos: 'bottom' });
       if (typeof made.id !== 'string') throw new SourceError('Trello did not say which list it made.');
       return { id: made.id };
+    },
+
+    /** Changes fields of a card, then adds a comment if one was given. */
+    async updateCard(cardId: string, fields: Record<string, unknown>, comment?: string): Promise<{ url: string | null }> {
+      const id = encodeURIComponent(cardId);
+      let url: string | null = null;
+      if (Object.keys(fields).length) {
+        const made = await get<{ shortUrl?: string }>(`/cards/${id}`, fields, 'PUT');
+        if (typeof made.shortUrl === 'string' && made.shortUrl.startsWith('https://')) url = made.shortUrl;
+      }
+      if (comment) await get(`/cards/${id}/actions/comments`, { text: comment });
+      return { url };
     },
 
     /** Adds a card to the top of a list. */
@@ -232,7 +245,7 @@ export function createTrello(opts: { key: string; token: string; fetch?: typeof 
 }
 
 /** What the pretend Trello account was asked to add, newest last. Tests read it. */
-export const mockTrelloWrites: { listId: string; title: string; notes?: string; due?: string | null }[] = [];
+export const mockTrelloWrites: unknown[] = [];
 
 /** A pretend Trello account for testing: two boards, a few cards, no network. */
 export function createMockTrello(): ReturnType<typeof createTrello> {
@@ -263,6 +276,11 @@ export function createMockTrello(): ReturnType<typeof createTrello> {
     },
     async createList(boardId, name) {
       return { id: `mocklist-${boardId}-${name}` };
+    },
+    async updateCard(cardId, fields, comment) {
+      if (cardId === 'mc2' && fields.closed) throw new SourceError('Trello no longer has that. It may have been deleted or moved to a board I cannot see.');
+      mockTrelloWrites.push({ cardId, fields, comment });
+      return { url: 'https://trello.com/c/mock' };
     },
     async createCard(card) {
       mockTrelloWrites.push(card);

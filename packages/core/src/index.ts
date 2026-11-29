@@ -118,7 +118,7 @@ export const FileInfo = z.object({
 export type FileInfo = z.infer<typeof FileInfo>;
 
 /** Something she proposed to do outside the app. Nothing happens until the owner confirms it. */
-export const ActionKind = z.enum(['create_event', 'update_event', 'create_card', 'draft_email', 'send_email']);
+export const ActionKind = z.enum(['create_event', 'update_event', 'create_card', 'update_card', 'draft_email', 'send_email', 'update_email']);
 export type ActionKind = z.infer<typeof ActionKind>;
 
 export const Action = z.object({
@@ -296,6 +296,8 @@ export const ConnectorInfo = z.object({
   boards: z.array(z.object({ id: z.string(), name: z.string() })),
   /** True once the owner has let her change things here (add events, add cards, draft and send mail), each time with confirmation. */
   canWrite: z.boolean().default(false),
+  /** Gmail: she may also mark, star, archive and trash mail. Granted separately from drafting and sending on older connections. */
+  canFile: z.boolean().default(false),
 });
 export type ConnectorInfo = z.infer<typeof ConnectorInfo>;
 

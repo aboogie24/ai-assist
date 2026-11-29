@@ -24,7 +24,7 @@ export type UserRow = typeof users.$inferSelect;
 /** The only way anything is changed outside this server. Set up by the connections module, which holds the keys. */
 export interface Writer {
   /** The actions the owner has given permission for, and the Trello boards a card can go to. */
-  allowed(userId: string): Promise<{ kinds: ActionKind[]; boards: string[] }>;
+  allowed(userId: string): Promise<{ kinds: ActionKind[]; boards: string[]; /** Things to tell her about permissions she lacks. */ more?: string[] }>;
   /** Where an action would go, worked out before the owner is asked. Throws a SourceError when it cannot be placed. */
   place(userId: string, kind: ActionKind, payload: ActionPayload): Promise<{ target: string; targetId: string | null }>;
   /** Does it. Called only from the confirm route. */

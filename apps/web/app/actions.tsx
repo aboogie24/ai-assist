@@ -4,9 +4,9 @@ import type { Action } from '@ai-assist/core';
 import { useState } from 'react';
 import { api, errorText } from './api';
 
-const TITLE: Record<Action['kind'], string> = { create_event: 'Add to your calendar', update_event: 'Change a calendar event', create_card: 'Add a Trello card', draft_email: 'Save an email draft', send_email: 'Send an email' };
-const CONFIRM: Record<Action['kind'], string> = { create_event: 'Add event', update_event: 'Change event', create_card: 'Add card', draft_email: 'Save draft', send_email: 'Send it' };
-const DONE: Record<Action['kind'], string> = { create_event: 'Added to your calendar.', update_event: 'Event changed.', create_card: 'Card added.', draft_email: 'Draft saved. Nothing was sent.', send_email: 'Sent.' };
+const TITLE: Record<Action['kind'], string> = { create_event: 'Add to your calendar', update_event: 'Change a calendar event', create_card: 'Add a Trello card', update_card: 'Change a Trello card', update_email: 'File an email', draft_email: 'Save an email draft', send_email: 'Send an email' };
+const CONFIRM: Record<Action['kind'], string> = { create_event: 'Add event', update_event: 'Change event', create_card: 'Add card', update_card: 'Change card', update_email: 'Do it', draft_email: 'Save draft', send_email: 'Send it' };
+const DONE: Record<Action['kind'], string> = { create_event: 'Added to your calendar.', update_event: 'Event changed.', create_card: 'Card added.', update_card: 'Card changed.', update_email: 'Done.', draft_email: 'Draft saved. Nothing was sent.', send_email: 'Sent.' };
 
 const str = (v: unknown) => (typeof v === 'string' ? v : '');
 /** "2026-12-02T15:00" as the owner would say it. The string is already on their clock, so no zone is applied. */
@@ -37,6 +37,23 @@ function rows(a: Action): [string, string][] {
       ['Mind', typeof p.notes === 'string' ? 'These notes replace everything in the event’s description now.' : ''],
     ];
   }
+  if (a.kind === 'update_card') {
+    return [
+      ['Card', a.target],
+      ['New title', str(p.title)],
+      ['New notes', typeof p.notes === 'string' ? p.notes || '(cleared)' : ''],
+      ['New due date', typeof p.due === 'string' ? (p.due ? when(p.due) : '(removed)') : ''],
+      ['Move to list', str(p.list)],
+      ['Mark', typeof p.done === 'boolean' ? (p.done ? 'Complete' : 'Not complete') : ''],
+      ['Archive', p.archive === true ? 'Yes. It leaves the board and can be sent back from Trello’s archive.' : ''],
+      ['Add comment', str(p.comment)],
+      ['Mind', typeof p.notes === 'string' ? 'These notes replace everything in the card’s description now.' : ''],
+    ];
+  }
+  if (a.kind === 'update_email') {
+    const does = [p.read === true ? 'Mark as read' : p.read === false ? 'Mark as unread' : '', p.star === true ? 'Star' : p.star === false ? 'Remove the star' : '', p.archive === true ? 'Archive (out of the inbox, kept in All Mail)' : '', p.trash === true ? 'Move to Trash (Gmail empties Trash after 30 days)' : ''];
+    return [['Message', a.target], ['Do', does.filter(Boolean).join('; ')]];
+  }
   if (a.kind === 'create_card') return [['Card', str(p.title)], ['Due', when(str(p.due))], ['Notes', str(p.notes)], ['Goes to', a.target]];
   return [['To', Array.isArray(p.to) ? p.to.join(', ') : ''], ['Subject', str(p.subject)], ['Message', str(p.body)], ['Goes to', a.target]];
 }
@@ -58,7 +75,8 @@ export function ActionCard({ action, onChange }: { action: Action; onChange: (ne
     }
   }
 
-  const sending = action.kind === 'send_email';
+  const sending = action.kind === 'send_email' || (action.kind === 'update_email' && action.payload.trash === true) || (action.kind === 'update_card' && action.payload.archive === true);
+  const sends = action.kind === 'send_email';
   return (
     <div className={`action ${action.status}${sending ? ' sending' : ''}`} role="group" aria-label={TITLE[action.kind]}>
       <div className="action-head">
@@ -81,7 +99,7 @@ export function ActionCard({ action, onChange }: { action: Action; onChange: (ne
       </dl>
       {action.status === 'proposed' && (
         <>
-          {sending && <p className="hint">This sends from your address as soon as you confirm, and cannot be taken back.</p>}
+          {sends && <p className="hint">This sends from your address as soon as you confirm, and cannot be taken back.</p>}
           <div className="chips">
             <button type="button" className={`chip ${sending ? 'danger' : 'gold'}`} disabled={working} onClick={() => void decide(true)}>
               {working ? 'Working…' : CONFIRM[action.kind]}

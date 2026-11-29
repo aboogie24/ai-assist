@@ -3,7 +3,7 @@ import { and, desc, eq, notInArray, sql as dsql } from 'drizzle-orm';
 import { randomBytes } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import { calendarEvent, eventPatch, newListTarget, pickEvent, pickList, rawEmail, readNewListTarget, zonedInstant, type ActionKind, type CardPayload, type EmailPayload, type EventChangePayload, type EventPayload } from './actions.ts';
+import { calendarEvent, cardPatch, eventPatch, mailLabels, newListTarget, pickCard, pickEvent, pickList, pickMail, rawEmail, readNewListTarget, zonedInstant, type ActionKind, type CardChangePayload, type CardPayload, type EmailChangePayload, type EmailPayload, type EventChangePayload, type EventPayload } from './actions.ts';
 import { createTrello, loadSecretsKey, readVault, seal, SourceError, trelloFromEnv, unseal, vaultAvailable, type RawItem } from './connectors.ts';
 import type { Db } from './db/index.ts';
 import { connectors, items, users } from './db/schema.ts';
@@ -32,6 +32,7 @@ async function toInfo(db: Db, row: ConnectorRow): Promise<ConnectorInfo> {
     privateCount: Number(count?.priv ?? 0),
     boards: row.config.boards ?? [],
     canWrite: Boolean(row.config.write),
+    canFile: Boolean(row.config.write && row.config.modify),
   };
 }
 
@@ -233,13 +234,13 @@ export async function connectorRoutes(app: FastifyInstance, ctx: Ctx) {
       const [had] = await db.select().from(connectors).where(and(eq(connectors.userId, user.id), eq(connectors.kind, wait.kind))).limit(1);
       if (had) {
         // The same connection, now with the wider permission the owner just granted.
-        await db.update(connectors).set({ secret: seal(key, JSON.stringify({ refreshToken })), config: { ...had.config, write: wait.write }, lastError: null }).where(eq(connectors.id, had.id));
+        await db.update(connectors).set({ secret: seal(key, JSON.stringify({ refreshToken })), config: { ...had.config, write: wait.write, modify: wait.write && wait.kind === 'gmail' }, lastError: null }).where(eq(connectors.id, had.id));
         return back(`connected=${wait.kind}`);
       }
       const [row] = await db
         .insert(connectors)
         // Mail starts private: it is the most personal source, and much of it is written by other people.
-        .values({ userId: user.id, kind: wait.kind, name: NAMES[wait.kind], secret: seal(key, JSON.stringify({ refreshToken })), config: { write: wait.write }, defaultSensitivity: wait.kind === 'gmail' ? 'private' : 'normal' })
+        .values({ userId: user.id, kind: wait.kind, name: NAMES[wait.kind], secret: seal(key, JSON.stringify({ refreshToken })), config: { write: wait.write, modify: wait.write && wait.kind === 'gmail' }, defaultSensitivity: wait.kind === 'gmail' ? 'private' : 'normal' })
         .returning();
       await sync(row!);
       return back(`connected=${wait.kind}`);
@@ -283,7 +284,7 @@ export async function connectorRoutes(app: FastifyInstance, ctx: Ctx) {
       if (row.kind === 'obsidian') throw new HttpError(400, 'invalid_input', 'She only reads the vault.');
       // Google's permission is granted on Google's own screen, so it can be withdrawn here but not given.
       if (patch.write && row.kind !== 'trello') throw new HttpError(400, 'invalid_input', 'Turn this on with the button that takes you to Google.');
-      set.config = { ...(set.config ?? row.config), write: patch.write };
+      set.config = { ...(set.config ?? row.config), write: patch.write, ...(patch.write ? {} : { modify: false }) };
     }
     if (Object.keys(set).length) await db.update(connectors).set(set).where(eq(connectors.id, row.id));
     // The other settings change what is stored, so read the source again; a change of permission alone does not.
@@ -345,17 +346,22 @@ export async function connectorRoutes(app: FastifyInstance, ctx: Ctx) {
     async allowed(userId) {
       const rows = await mine(userId);
       const kinds: ActionKind[] = [];
+      const more: string[] = [];
       let boards: string[] = [];
       for (const r of rows) {
         if (!r.config.write) continue;
         if (r.kind === 'gcal' && ctx.google) kinds.push('create_event', 'update_event');
-        if (r.kind === 'gmail' && ctx.google) kinds.push('draft_email', 'send_email');
+        if (r.kind === 'gmail' && ctx.google) {
+          kinds.push('draft_email', 'send_email');
+          if (r.config.modify) kinds.push('update_email');
+          else more.push('You cannot mark, star, archive or trash their mail yet. If they ask, say it needs one more permission: Me → Connections → Gmail → “Let her file mail”.');
+        }
         if (r.kind === 'trello' && (r.config.boards ?? []).length) {
-          kinds.push('create_card');
+          kinds.push('create_card', 'update_card');
           boards = (r.config.boards ?? []).map((b) => b.name);
         }
       }
-      return { kinds, boards };
+      return { kinds, boards, more };
     },
 
     async place(userId, kind, payload) {
@@ -373,6 +379,30 @@ export async function connectorRoutes(app: FastifyInstance, ctx: Ctx) {
         const which = pickEvent(known, change, owner?.timezone ?? 'UTC');
         if (!which.ok) throw new SourceError(which.problem);
         return { target: which.label, targetId: which.externalId };
+      }
+      if (kind === 'update_card') {
+        const row = need(rows, 'trello', 'Changing cards');
+        const change = payload as CardChangePayload;
+        const known = await db.select({ externalId: items.externalId, title: items.title, place: items.place }).from(items).where(and(eq(items.userId, userId), eq(items.connectorId, row.id), eq(items.kind, 'card'))).limit(5000);
+        const which = pickCard(known, change);
+        if (!which.ok) throw new SourceError(which.problem);
+        if (!change.list) return { target: which.label, targetId: `card:${which.externalId}` };
+        // A move stays on the card's own board. The list is looked up now, so the card shows a real list.
+        const board = (row.config.boards ?? []).filter((b) => which.place === b.name || which.place.startsWith(`${b.name} › `)).sort((a, b) => b.name.length - a.name.length)[0];
+        if (!board) throw new SourceError('That card’s board is no longer one I read.');
+        const [now] = await trelloFor(row).lists([board]);
+        const list = now?.lists.find((l) => l.name.trim().toLowerCase() === change.list!.trim().toLowerCase());
+        if (!list) throw new SourceError(`The ${board.name} board has no list called ${change.list}. Its lists are: ${(now?.lists ?? []).map((l) => l.name).join(', ') || 'none'}.`);
+        return { target: `${which.label} → ${list.name}`, targetId: `card:${which.externalId}:${list.id}` };
+      }
+      if (kind === 'update_email') {
+        const row = need(rows, 'gmail', 'Filing mail');
+        if (!row.config.modify) throw new SourceError('Filing mail needs one more permission. Turn on “Let her file mail” under Me → Connections → Gmail.');
+        const change = payload as EmailChangePayload;
+        const known = await db.select({ externalId: items.externalId, title: items.title, place: items.place, text: items.text, url: items.url, at: items.sourceUpdatedAt }).from(items).where(and(eq(items.userId, userId), eq(items.connectorId, row.id), eq(items.kind, 'email'))).limit(5000);
+        const which = pickMail(known, change);
+        if (!which.ok) throw new SourceError(which.problem);
+        return { target: which.label, targetId: which.target };
       }
       if (kind === 'create_card') {
         const row = need(rows, 'trello', 'Adding cards');
@@ -406,7 +436,24 @@ export async function connectorRoutes(app: FastifyInstance, ctx: Ctx) {
         }
         return trelloFor(row).createCard({ listId: targetId, title: card.title, notes: card.notes, due: due ? zonedInstant(due, timezone) : null });
       }
+      if (kind === 'update_card') {
+        const row = need(rows, 'trello', 'Changing cards');
+        const m = /^card:([A-Za-z0-9]{1,64})(?::([A-Za-z0-9]{1,64}))?$/.exec(targetId ?? '');
+        if (!m) throw new SourceError('Which card this was for is no longer known. Ask me again.');
+        const change = payload as CardChangePayload;
+        const done = await trelloFor(row).updateCard(m[1]!, cardPatch(change, m[2] ?? null, timezone), change.comment);
+        void sync(row).catch(() => {});
+        return done;
+      }
       if (!ctx.google) throw new SourceError('Google is not set up on this server.');
+      if (kind === 'update_email') {
+        const row = need(rows, 'gmail', 'Filing mail');
+        if (!row.config.modify) throw new SourceError('Filing mail needs one more permission. Turn on “Let her file mail” under Me → Connections → Gmail.');
+        const change = mailLabels(payload as EmailChangePayload);
+        const done = await ctx.google.fileMail(googleToken(row), targetId ?? '', change);
+        void sync(row).catch(() => {});
+        return done;
+      }
       if (kind === 'update_event') {
         const row = need(rows, 'gcal', 'Changing events');
         // Stored as "calendar:event". A calendar's id can hold a colon; an event's cannot.
