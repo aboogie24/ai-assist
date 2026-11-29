@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { buildMatcher, coOccurrence, entitiesPrompt, entityKey, guessKind, isAboutOwner, ownerEdges, peopleFromSources, personName, sameNameish, usableName } from './atlas.ts';
+import { buildMatcher, coOccurrence, entitiesPrompt, entityKey, guessKind, isAboutOwner, namesInMemories, ownerEdges, peopleFromSources, personName, sameNameish, usableName } from './atlas.ts';
 
 test('entityKey ignores case and punctuation; usableName rejects short and generic names', () => {
   assert.equal(entityKey('  Dana  Reyes! '), 'dana reyes');
@@ -67,6 +67,26 @@ test('ownerEdges joins the owner to everything a memory names, and marks what is
   ]);
   assert.deepEqual(ownerEdges([]), []);
   assert.ok(isAboutOwner(' you ') && isAboutOwner('You') && !isAboutOwner('Your sister'));
+});
+
+test('namesInMemories finds people inside a memory filed under the owner', () => {
+  const found = namesInMemories([
+    'The owner has three children: Maya (also called Mimi), age 9, Theo, age 5, and Ines, age 3, as of November 2, 2026.',
+    'Prefers deep work in the morning. Reports to Dana Reyes at Northwind.',
+    'Going to Lisbon in March for the offsite. After Lisbon, a week off.',
+    'Likes early runs on Saturday. Uses NASA data at work.',
+    'Marcus is on the Falcon project with Dana.',
+  ]);
+  const by = new Map(found.map((f) => [f.name, f]));
+  assert.deepEqual(by.get('Maya'), { name: 'Maya', kind: 'person', aliases: ['Mimi'] });
+  assert.equal(by.get('Theo')?.kind, 'person');
+  assert.equal(by.get('Ines')?.kind, 'person');
+  assert.equal(by.get('Dana Reyes')?.kind, 'person');
+  assert.equal(by.get('Northwind')?.kind, 'org');
+  assert.equal(by.get('Lisbon')?.kind, 'place');
+  assert.equal(by.get('Falcon')?.kind, 'project');
+  for (const no of ['Mimi', 'The', 'November', 'March', 'Prefers', 'Reports', 'Going', 'Likes', 'Uses', 'Saturday', 'After', 'NASA', 'After Lisbon']) assert.ok(!by.has(no), no);
+  assert.deepEqual(namesInMemories([]), []);
 });
 
 test('personName accepts people and rejects shops, systems and single words', () => {

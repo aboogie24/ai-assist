@@ -1,7 +1,7 @@
 import { EntityPatch, type Atlas, type AtlasNode, type EntityDetail } from '@ai-assist/core';
 import { and, desc, eq, inArray, isNull, sql as dsql } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
-import { buildMatcher, coOccurrence, ENTITIES_SYSTEM, entitiesPrompt, entityKey, EntityList, guessKind, isAboutOwner, ME_ID, ownerEdges, peopleFromSources, sameNameish, usableName, type EntityKind } from './atlas.ts';
+import { buildMatcher, coOccurrence, ENTITIES_SYSTEM, entitiesPrompt, entityKey, EntityList, guessKind, isAboutOwner, ME_ID, namesInMemories, ownerEdges, peopleFromSources, sameNameish, usableName, type EntityKind } from './atlas.ts';
 import type { Db } from './db/index.ts';
 import { connectors, entities, entityLinks, facts, items, users } from './db/schema.ts';
 import { HttpError, type Ctx } from './http.ts';
@@ -57,9 +57,29 @@ export function atlasRoutes(app: FastifyInstance, ctx: Ctx) {
   async function seed(userId: string) {
     const subjects = await db.selectDistinct({ subject: facts.subject }).from(facts).where(and(eq(facts.userId, userId), isNull(facts.deletedAt)));
     for (const { subject } of subjects) if (!isAboutOwner(subject)) await add(userId, subject, guessKind(subject), 'memory');
+    await seedNames(userId);
     const sources = await db.select({ config: connectors.config }).from(connectors).where(and(eq(connectors.userId, userId), eq(connectors.kind, 'trello')));
     for (const s of sources) for (const board of s.config.boards ?? []) await add(userId, board.name, 'project', 'source');
     await seedPeople(userId);
+  }
+
+  /**
+   * People and places named inside memories, whoever the memory is filed under. Read on this server, so a
+   * private memory ("my children are ...") puts its people on the map without being shown to any model.
+   */
+  async function seedNames(userId: string) {
+    const rows = await db.select({ text: facts.text }).from(facts).where(and(eq(facts.userId, userId), isNull(facts.deletedAt))).orderBy(desc(facts.updatedAt)).limit(2000);
+    const [owner] = await db.select({ name: users.name }).from(users).where(eq(users.id, userId)).limit(1);
+    const known = await db.select({ name: entities.name, aliases: entities.aliases }).from(entities).where(eq(entities.userId, userId));
+    const taken = known.flatMap((e) => [e.name, ...e.aliases]);
+    let room = MAX_ENTITIES - known.length;
+    for (const found of namesInMemories(rows.map((r) => r.text))) {
+      if (room <= 0) break;
+      if ((owner?.name && sameNameish(found.name, owner.name)) || taken.some((t) => sameNameish(found.name, t))) continue;
+      await add(userId, found.name, found.kind, 'memory', found.aliases);
+      taken.push(found.name, ...found.aliases);
+      room -= 1;
+    }
   }
 
   /**

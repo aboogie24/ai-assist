@@ -93,6 +93,64 @@ export function ownerEdges(links: { entityId: string; targetKind: 'fact' | 'item
   ];
 }
 
+// ---------- names inside memories ----------
+
+/** Capitalised words that are not names: sentence openers, pronouns, months, days and the like. */
+const NOT_A_NAME = new Set(
+  `the this that these those there here my your his her their our its i he she they we you it a an and but or so if when while since after before until because although as at in on of for to from with by also both each every some any no not all most many one two three four five six seven eight nine ten
+   owner user monday tuesday wednesday thursday friday saturday sunday january february march april may june july august september october november december
+   today tomorrow yesterday christmas easter thanksgiving mr mrs ms dr prof english spanish french german american british`.split(/\s+/),
+);
+const CAP_WORD = /\p{Lu}\p{Ll}[\p{L}'’-]*/u;
+const NAME_RUN = new RegExp(`${CAP_WORD.source}(?: ${CAP_WORD.source}){0,2}`, 'gu');
+const ALSO_CALLED = new RegExp(`^\\s*[,(]?\\s*(?:also called|also known as|known as|nicknamed|called|aka|a\\.k\\.a\\.)\\s+["“']?(${CAP_WORD.source})`, 'u');
+
+export interface FoundName {
+  name: string;
+  kind: EntityKind;
+  aliases: string[];
+}
+
+/**
+ * The people and places named inside memories, found by their capital letters. A memory filed under the owner
+ * ("has three children: Maya, Theo and Ines") names people who are nobody's subject, and a private memory
+ * is never shown to the model that looks for entities, so without this they would never reach the map.
+ * Runs on the server. "Maya (also called Mimi)" gives Maya the alias Mimi.
+ */
+export function namesInMemories(texts: string[]): FoundName[] {
+  const found = new Map<string, FoundName & { opener: boolean }>();
+  const aliasKeys = new Set<string>();
+  for (const text of texts) {
+    for (const m of text.matchAll(NAME_RUN)) {
+      const at = m.index ?? 0;
+      // Drop openers from the front of a run: "The Falcon" is Falcon, "After Lisbon" is Lisbon.
+      const words = m[0].split(' ');
+      let skipped = 0;
+      while (words.length && NOT_A_NAME.has(words[0]!.toLowerCase())) skipped += words.shift()!.length + 1;
+      while (words.length && NOT_A_NAME.has(words[words.length - 1]!.toLowerCase())) words.pop();
+      const name = words.join(' ');
+      if (!name || !usableName(name)) continue;
+      const before = text.slice(0, at + skipped);
+      // The first word of a sentence is capitalised whatever it is ("Prefers mornings"), so alone it proves nothing.
+      const opener = words.length === 1 && /(?:^|[.!?]\s+)$/.test(before);
+      const after = text.slice(at + m[0].length);
+      const alias = ALSO_CALLED.exec(after)?.[1];
+      const kind: EntityKind = /^\s+(?:project|launch|release|rollout|migration|initiative|programme|program)\b/i.test(after) ? 'project' : /\b(?:in|near|visit(?:ed|ing)?|(?:going|moved|moving|trip|flight|fly(?:ing)?|travell?ing|drive|driving) to)\s+$/i.test(before) ? 'place' : /\b(?:at|works? for|joined)\s+$/i.test(before) ? 'org' : 'person';
+      const key = entityKey(name);
+      const entry = found.get(key) ?? { name, kind, aliases: [], opener: true };
+      entry.opener = entry.opener && opener;
+      // A later mention can say more about what it is than the first did.
+      if (entry.kind === 'person' && kind !== 'person') entry.kind = kind;
+      if (alias && usableName(alias) && entityKey(alias) !== key && !entry.aliases.includes(alias)) {
+        entry.aliases.push(alias);
+        aliasKeys.add(entityKey(alias));
+      }
+      found.set(key, entry);
+    }
+  }
+  return [...found.entries()].filter(([key, e]) => !e.opener && !aliasKeys.has(key)).map(([, { name, kind, aliases }]) => ({ name, kind, aliases }));
+}
+
 // ---------- people found in mail and on the calendar ----------
 
 /** Mailbox names that belong to a system, not a person. */
