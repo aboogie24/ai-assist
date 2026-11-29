@@ -10,8 +10,9 @@ internet ── your HTTPS proxy (justpurple.org) ── web ── server ─�
 
 ## Before you start
 
-- **Images.** The `Build` workflow publishes `ghcr.io/aboogie24/ai-assist-server` and `ai-assist-web` on every
-  merge to `main`. Check under your GitHub profile → Packages that both exist and are **private**.
+- **Images and chart.** The `Build` workflow publishes `ghcr.io/aboogie24/ai-assist-server`, `ai-assist-web` and
+  `charts/nefertiti` on every merge to `main`. Check under your GitHub profile → Packages that all three exist
+  and are **private**.
 - **A pull token.** GitHub → Settings → Developer settings → Personal access tokens → a classic token with only
   the `read:packages` scope. The cluster uses it to pull the images.
 
@@ -49,6 +50,17 @@ pick fresh; the restored database takes the new one. Skip `SETUP_TOKEN`: the res
 helm upgrade --install nefertiti deploy/helm/nefertiti -n nefertiti
 kubectl -n nefertiti get pods -w
 ```
+
+That installs from a checkout of this repo. The `Build` workflow also publishes the chart beside the images, so
+a machine without the repo can install it straight from the registry (sign in first, because it is private):
+
+```bash
+helm registry login ghcr.io -u aboogie24        # password: the read:packages token
+helm upgrade --install nefertiti oci://ghcr.io/aboogie24/charts/nefertiti -n nefertiti
+```
+
+A build from `main` publishes the version in `Chart.yaml` and replaces it each time. A `v1.2.3` tag publishes
+chart version `1.2.3`, which installs the images built from that same tag; add `--version 1.2.3` to get it.
 
 `values.yaml` already has `host: justpurple.org` and the `truenas-iscsi` storage class. To change anything, pass
 `--set key=value` or keep your own values file outside the repo.
