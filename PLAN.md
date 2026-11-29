@@ -97,6 +97,8 @@ Three layers, all in Postgres:
 
 Retrieval is hybrid: vector similarity + keyword + entity links + recency. A nightly job consolidates: merges duplicates, flags contradictions for you to resolve, writes a daily summary.
 
+**Inference (built).** Relationships and ages stated in facts are read by pattern on the server, and a small set of rules (`RULES` in `apps/server/src/infer.ts`) is applied until nothing new follows: grandparents, great-grandparents, siblings, aunts and uncles, cousins, in-laws, a manager's manager, colleagues, and current age from a stated age. Conclusions are computed fresh on each use and never stored; only refusals are. They inherit the sensitivity of the facts they rest on. Adding a rule is one line. Not built: conclusions proposed by the model from normal facts (open-ended, so they would need review before use), and typed edges drawn on the Atlas map.
+
 ### 3.3 "Me" — profile and transparency
 
 A page where you can see everything the assistant knows about you:

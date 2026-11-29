@@ -2,7 +2,8 @@ import type { Action, ChatMessage, Fact, MemoryChange } from '@ai-assist/core';
 import { costUsd, type TaskClass, type Usage } from '@ai-assist/router';
 import { and, asc, desc, eq, gte, inArray, isNull, sql as dsql } from 'drizzle-orm';
 import type { Db } from './db/index.ts';
-import { actions, factHistory, facts, files, messages, modelCalls } from './db/schema.ts';
+import { actions, factHistory, facts, files, inferenceRejections, messages, modelCalls } from './db/schema.ts';
+import { workOut } from './infer.ts';
 import { finalSensitivity, normalize, redact, type Extraction } from './memory.ts';
 
 export type FactRow = typeof facts.$inferSelect;
@@ -168,4 +169,14 @@ export async function applyExtraction(
 
   const dto = await toFacts(db, applied.map((a) => a.row));
   return applied.map((a, i) => ({ action: a.action, fact: dto[i]! }));
+}
+
+/**
+ * Everything that follows from the owner's memories, minus what they have said is wrong. Worked out fresh each
+ * time, on this server, from every memory including private ones; nothing is sent anywhere to do it.
+ */
+export async function inferencesFor(db: Db, userId: string, ownerName: string, known?: FactRow[]) {
+  const all = known ?? (await activeFacts(db, userId));
+  const refused = await db.select({ key: inferenceRejections.key, text: inferenceRejections.text }).from(inferenceRejections).where(eq(inferenceRejections.userId, userId));
+  return { ...workOut(all, ownerName, new Set(refused.map((r) => r.key))), refused };
 }

@@ -362,3 +362,10 @@ a.chip { text-decoration: none; }
   .tabs button { padding: 5px 10px; }
   .bar .btn.sm { padding: 5px 9px; font-size: 12px; }
 }
+
+/* Inference: conclusions and their reasons */
+.worked { margin-top: 28px; border-top: 1px solid var(--line); padding-top: 4px; }
+.worked .panel-head h2 { margin: 12px 0 0; }
+.fact.inference { display: flex; gap: 12px; align-items: flex-start; justify-content: space-between; }
+.fact.inference .chip { flex: none; }
+.struck { text-decoration: line-through; color: var(--muted); }

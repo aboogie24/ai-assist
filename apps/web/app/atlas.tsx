@@ -3,6 +3,7 @@
 import { atlasNodeSize, layoutAtlas, ME_ID, type Atlas as AtlasData, type EntityDetail, type EntityKind } from '@ai-assist/core';
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
 import { api, errorText } from './api';
+import { InferenceLine } from './inferences';
 
 const W = 1000;
 const H = 640;
@@ -231,6 +232,17 @@ export function Atlas({ active, onTalk, onReview }: { active: boolean; onTalk: (
                     </li>
                   ))}
                 </ul>
+
+                {detail.inferred.length > 0 && (
+                  <>
+                    <h2>Worked out ({detail.inferred.length})</h2>
+                    <ul className="facts">
+                      {detail.inferred.map((i) => (
+                        <InferenceLine key={i.key} item={i} />
+                      ))}
+                    </ul>
+                  </>
+                )}
 
                 {!detail.node.me && <h2>From your sources ({detail.node.itemCount})</h2>}
                 {!detail.node.me && detail.items.length === 0 && <p className="hint">No connected note, card, event or email mentions this.</p>}
