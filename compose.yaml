@@ -33,11 +33,20 @@ services:
       MODEL_GENERAL: ${MODEL_GENERAL:-}
       MODEL_QUICK: ${MODEL_QUICK:-}
       FILES_DIR: /data/files
+      OBSIDIAN_VAULT_DIR: /vault
+      SECRETS_KEY: ${SECRETS_KEY:-}
+      TRELLO_MODE: ${TRELLO_MODE:-live}
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+      GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
+      GOOGLE_REDIRECT_URL: ${GOOGLE_REDIRECT_URL:-http://localhost:3000/api/connectors/google/callback}
+      GOOGLE_MODE: ${GOOGLE_MODE:-live}
       ELEVENLABS_API_KEY: ${ELEVENLABS_API_KEY:-}
       ELEVENLABS_VOICE_ID: ${ELEVENLABS_VOICE_ID:-}
       SPEECH_PROVIDER: ${SPEECH_PROVIDER:-elevenlabs}
     volumes:
       - files:/data/files
+      # Your Obsidian vault, read-only. With OBSIDIAN_VAULT unset this is an empty folder and the connector stays off.
+      - ${OBSIDIAN_VAULT:-./data/no-vault}:/vault:ro
     depends_on:
       db:
         condition: service_healthy

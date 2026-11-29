@@ -77,6 +77,7 @@ export async function logCall(
     usage: Usage;
     factIds?: string[];
     privateSent?: number;
+    itemsSent?: number;
   },
 ): Promise<number> {
   const cost = costUsd(call.model, call.usage);
@@ -91,6 +92,7 @@ export async function logCall(
     costUsd: cost,
     factIds: call.factIds ?? [],
     privateSent: call.privateSent ?? 0,
+    itemsSent: call.itemsSent ?? 0,
   });
   return cost;
 }

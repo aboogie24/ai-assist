@@ -118,7 +118,7 @@ export function Presence({
             {shown.withheldPrivate > 0 && !shown.pending && shown.id && (
               <div className="gate">
                 <span>
-                  I held back {shown.withheldPrivate} private {shown.withheldPrivate === 1 ? 'memory' : 'memories'}.
+                  I held back {shown.withheldPrivate} private {shown.withheldPrivate === 1 ? 'memory or note' : 'memories or notes'}.
                 </span>
                 <button className="chip gold" disabled={busy} onClick={() => onAllowPrivate(shown)}>
                   Use {shown.withheldPrivate === 1 ? 'it' : 'them'} this once

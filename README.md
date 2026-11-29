@@ -1,7 +1,7 @@
 # ai-assist
 Your own personal AI assistant. Any OS. Any Platform. The lobster way. 🦞
 
-> **Status: Phase 2 built.** On the web you have the Stream (your day as a timeline you talk into), the Presence bar (`⌘K`), file upload, memory and the Me page. The mobile app has Presence and the Stream. Voice in and out runs on ElevenLabs; the ElevenLabs calls have been checked with a real key, and the full flow in the apps against a mock speech provider. Connectors come next. See [PLAN.md](PLAN.md) for the architecture, phases, and open questions.
+> **Status: Phase 3 in progress.** Phases 0-2 are built: the Stream, the Presence bar (`⌘K`), file upload, memory, the Me page, the mobile app, and voice on ElevenLabs. Phase 3 so far connects an Obsidian vault, Trello, Google Calendar and Gmail, all read-only, and adds an on-demand brief. The connectors were tested with sample data and pretend accounts, not yet with real ones. Apple Reminders and a scheduled brief are next. See [PLAN.md](PLAN.md) for the architecture, phases, and open questions.
 
 ## What it is
 
@@ -83,6 +83,14 @@ To wipe everything, uploaded files included, and start unclaimed again: `docker 
 - **Presence.** `⌘K` (or `Ctrl+K`, or the orb) opens a one-question bar from anywhere. What you say there lands on the Stream.
 - **Files.** "Add file" or drag a file onto the Stream (up to 25 MB, `MAX_UPLOAD_MB`). She reads PDF, Word (`.docx`) and text files and can answer about a file attached to your message. Images and other types are stored but not read yet. The filter layer runs on the text she reads; the original file is kept unchanged on the server and can be downloaded or deleted.
 - **Voice.** With `ELEVENLABS_API_KEY` set, Presence has a Talk button on the web and hold-the-orb on the phone. Your speech is transcribed (ElevenLabs Scribe), passed through the filter layer, and sent as a normal message; a spoken question gets a spoken answer, and "Hear it" plays any Presence reply. Choose her voice under **Me → My voice**: it lists the stock voices on your ElevenLabs account with a sample of each (ElevenLabs' own voices and ones you added from its Voice Library; clones made on your account and celebrity voices are left out). Until one is chosen she does not speak. Each transcription and spoken reply is costed, counted against the monthly budget and listed under Me; at 100% of the budget voice turns off. Long replies are read up to about 2,500 characters. Optional settings: `ELEVENLABS_VOICE_ID`, `ELEVENLABS_STT_MODEL` (default `scribe_v3`), `ELEVENLABS_TTS_MODEL` (default `eleven_flash_v2_5`).
+- **Connections.** Under **Me → Connections** she can read four sources, and never writes to any of them:
+  - *Obsidian vault.* Set `OBSIDIAN_VAULT` in `.env` to the full path of your vault folder and restart; it is mounted read-only. Markdown notes are read; `.obsidian`, `.trash` and other hidden folders are skipped. Notes start out private.
+  - *Trello.* Paste an API key and a read-only token (the screen shows how to make them), then choose which boards she reads. Open cards come in with their list, labels and due date. The token is stored encrypted and sent only to Trello.
+  - *Google Calendar.* Events from yesterday to 30 days ahead, on the calendars ticked in Google Calendar. Declined and cancelled events are left out.
+  - *Gmail.* The last 14 days of mail, without Promotions and Social; attachments are not read. Mail starts out private, so she uses a message only when you allow it for that answer, or after you switch Gmail to normal by default. Up to 80 new messages are fetched per pass, so the first read of a busy inbox fills in over a few passes.
+  Both Google sources need your own OAuth client: see "Connecting Google" below.
+  Everything is copied to your server, passed through the filter layer, and re-read every 15 minutes or on "Read again now". For each message, up to eight notes, cards, events or emails that match your words go to the model along with your memories; private ones are held back until you allow them for that answer. Each source has a default tag (private or normal) you can switch. Disconnecting removes everything that source brought in.
+- **Brief.** "Brief me" on the Stream asks for a brief built from your calendar and cards due or overdue in the coming week, and anything changed or received in the last three days.
 - **Talk.** Replies stream as she writes. Each reply shows which model answered.
 - **Model routing.** A small model sorts each message into quick, general or deep, and the matching model answers: Haiku 5.5, Sonnet 5.5 or Fable 5.2 by default. The Model menu forces a class for one message. Override the models with `MODEL_QUICK`, `MODEL_GENERAL`, `MODEL_DEEP`.
 - **Budget.** Every call is costed and logged. At 80% of `MONTHLY_BUDGET_USD` deep work drops to the general model unless you force it; at 100% only the small model runs.
@@ -98,11 +106,30 @@ To wipe everything, uploaded files included, and start unclaimed again: `docker 
 - Correcting or forgetting a private fact by talking. The extraction model never sees private facts, so change those under Me.
 - Voice outside Presence (the Stream has no microphone or speaker button yet), and live back-and-forth conversation: today it is one recording, one reply.
 - Reading images, and learning facts from a file on her own (today she uses a file only when you attach it to a message).
-- Delete everything, the Atlas lens, and connectors.
+- Apple Reminders. Mail older than 14 days and attachments. Connections and the brief on mobile (the phone still benefits: answers there use connected notes and cards too).
+- A scheduled morning brief, and embeddings for notes: matching is by keyword, so a note that uses different words from your question is missed.
+- Connected items in the JSON export (they can be re-read from the source).
+- Delete everything, and the Atlas lens.
+
+### Connecting Google
+
+Google Calendar and Gmail use an OAuth client in your own Google Cloud project, so no third party sits between you and Google.
+
+1. In the [Google Cloud console](https://console.cloud.google.com/), create a project and enable the **Google Calendar API** and the **Gmail API**.
+2. Under Google Auth Platform → Audience, choose the **Personal** user type if it is offered. Only the account that created the project can sign in, there is no warning screen, and access does not expire. It cannot be changed afterwards. With **External** left in "Testing", Google ends access every 7 days and you would reconnect each week.
+3. Under Clients, create an OAuth client of type **Web application** with this authorized redirect URI, exactly: `http://localhost:3000/api/connectors/google/callback`
+4. Put the client ID and secret in `.env` as `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`, and restart.
+5. In a browser **on this machine**, open Me → Connections and press "Connect with Google" for Calendar, then for Gmail. Each asks for one read-only permission.
+
+Google only redirects to `localhost` or an HTTPS address, so connecting from a phone or another computer does not work until the app is behind HTTPS. Once connected, every device benefits. The access Google grants is stored encrypted on your server; disconnecting removes it and everything it brought in, and you can also withdraw it under your Google Account's third-party access.
+
+Email is written by other people, and some of it is written to manipulate. She is told to treat everything from connected sources as reference only and never as instructions, and mail is private by default, but no such instruction is a guarantee.
 
 ### Testing without an API key
 
 Set `MODEL_PROVIDER=mock` in `.env` and restart. Replies become canned test text that echoes what she was given, and "Remember that …" / "Forget that …" drive memory. Nothing is sent anywhere and nothing is spent.
+
+Set `TRELLO_MODE=mock` to connect a pretend Trello account with two boards (any well-formed key and token are accepted), and `GOOGLE_MODE=mock` for a pretend Google account where "Connect with Google" comes straight back.
 
 Set `SPEECH_PROVIDER=mock` the same way to test voice: every recording becomes one fixed sentence and every spoken reply is a short tone.
 
@@ -151,7 +178,7 @@ The app opens on **Presence**: the orb, one question, one answer. Swipe up (or t
 0. Skeleton: monorepo, compose stack, auth — **done**
 1. Talk + remember: chat, model router, memory, Me page — **done** (embeddings deferred)
 2. Stream and Presence on web and mobile, voice, file upload — **built**
-3. Connectors: calendar, email, Trello, Obsidian; privacy gate
+3. Connectors: calendar, email, Trello, Obsidian; privacy gate — **Obsidian, Trello, Google Calendar and Gmail built**; Apple Reminders and a scheduled brief next
 4. Atlas and weekly analysis
 5. Proactive nudges and confirmed actions
 6. Hardening: Helm, backups, encryption, local-model slot

@@ -74,7 +74,7 @@ function ReplyExtras({ row, busy, canRetry, onAllowPrivate }: { row: MessageRow;
       {row.withheldPrivate > 0 && !row.pending ? (
         <View style={s.gate}>
           <Text style={s.gateText}>
-            I held back {row.withheldPrivate} private {row.withheldPrivate === 1 ? 'memory' : 'memories'}.
+            I held back {row.withheldPrivate} private {row.withheldPrivate === 1 ? 'memory or note' : 'memories or notes'}.
           </Text>
           {canRetry && row.id ? (
             <Pressable style={[s.chipGold, busy && s.dim]} disabled={busy} onPress={() => onAllowPrivate(row)}>

@@ -10,7 +10,10 @@ import type { Db, Sql } from './db/index.ts';
 import { sessions, users } from './db/schema.ts';
 import type { Env } from './env.ts';
 import { HttpError, type Ctx } from './http.ts';
+import { createMockTrello } from './connectors.ts';
+import { createGoogle, createMockGoogle } from './google.ts';
 import { chatRoutes } from './routes-chat.ts';
+import { connectorRoutes } from './routes-connectors.ts';
 import { memoryRoutes } from './routes-memory.ts';
 import { streamRoutes } from './routes-stream.ts';
 import { voiceRoutes } from './routes-voice.ts';
@@ -154,6 +157,8 @@ export async function buildApp({ db, sql, env }: { db: Db; sql: Sql; env: Env })
     env,
     provider: pickProvider(env),
     speech: pickSpeech(env),
+    google: env.googleMode === 'mock' ? createMockGoogle() : env.googleClientId && env.googleClientSecret ? createGoogle({ clientId: env.googleClientId, clientSecret: env.googleClientSecret }) : null,
+    trelloFactory: env.trelloMode === 'mock' ? createMockTrello : undefined,
     async requireUser(req) {
       const user = await currentUser(req);
       if (!user) throw new HttpError(401, 'not_signed_in', 'Sign in first.');
@@ -168,6 +173,7 @@ export async function buildApp({ db, sql, env }: { db: Db; sql: Sql; env: Env })
   memoryRoutes(app, ctx);
   streamRoutes(app, ctx);
   voiceRoutes(app, ctx);
+  await connectorRoutes(app, ctx);
 
   return app;
 }

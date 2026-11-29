@@ -87,6 +87,8 @@ export const ChatInput = z
     retryOf: z.string().uuid().optional(),
     /** Uploaded files to read alongside this message. */
     fileIds: z.array(z.string().uuid()).max(5).optional(),
+    /** Ask for a brief: she is given what is due soon and what changed lately in the connected sources. */
+    brief: z.boolean().optional(),
   })
   .refine((v) => Boolean(v.text) !== Boolean(v.retryOf), { message: 'Send either text or retryOf.' });
 export type ChatInput = z.infer<typeof ChatInput>;
@@ -177,6 +179,8 @@ export const ModelCall = z.object({
   costUsd: z.number(),
   factsSent: z.number(),
   privateSent: z.number(),
+  /** Notes and cards from connected sources sent with the call. */
+  itemsSent: z.number().default(0),
   createdAt: z.string(),
 });
 export type ModelCall = z.infer<typeof ModelCall>;
@@ -212,6 +216,65 @@ export type VoiceStatus = z.infer<typeof VoiceStatus>;
 export const VoiceChoice = z.object({ voiceId: z.string().trim().min(1).max(100).regex(/^[A-Za-z0-9_-]+$/) });
 export const Transcript = z.object({ text: z.string() });
 export type Transcript = z.infer<typeof Transcript>;
+
+// ---------- Phase 3: connectors ----------
+
+export const ConnectorKind = z.enum(['obsidian', 'trello', 'gcal', 'gmail']);
+export type ConnectorKind = z.infer<typeof ConnectorKind>;
+
+export const ConnectorInfo = z.object({
+  id: z.string(),
+  kind: ConnectorKind,
+  name: z.string(),
+  /** What items from this source are tagged unless the filter layer marks them private. */
+  defaultSensitivity: Sensitivity,
+  lastSyncAt: z.string().nullable(),
+  lastError: z.string().nullable(),
+  itemCount: z.number(),
+  privateCount: z.number(),
+  /** Trello only: the boards she reads. */
+  boards: z.array(z.object({ id: z.string(), name: z.string() })),
+});
+export type ConnectorInfo = z.infer<typeof ConnectorInfo>;
+
+export const ConnectorsPage = z.object({
+  /** True when an Obsidian vault folder is mounted into the server. */
+  vaultAvailable: z.boolean(),
+  connectors: z.array(ConnectorInfo),
+  /** Whether a Google OAuth client is set up on the server, and the redirect address it must allow. */
+  google: z.object({ configured: z.boolean(), redirectUri: z.string() }).default({ configured: false, redirectUri: '' }),
+});
+export type ConnectorsPage = z.infer<typeof ConnectorsPage>;
+
+export const ConnectorInput = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('obsidian') }),
+  z.object({ kind: z.literal('trello'), key: z.string().trim().regex(/^[A-Za-z0-9]{16,128}$/, 'That does not look like a Trello API key.'), token: z.string().trim().regex(/^[A-Za-z0-9]{32,256}$/, 'That does not look like a Trello token.') }),
+]);
+export type ConnectorInput = z.infer<typeof ConnectorInput>;
+
+export const ConnectorPatch = z.object({
+  defaultSensitivity: Sensitivity.optional(),
+  boardIds: z.array(z.string().regex(/^[A-Za-z0-9]{1,64}$/)).max(50).optional(),
+});
+export type ConnectorPatch = z.infer<typeof ConnectorPatch>;
+
+export const TrelloBoardChoice = z.object({ id: z.string(), name: z.string(), selected: z.boolean() });
+export type TrelloBoardChoice = z.infer<typeof TrelloBoardChoice>;
+
+export const ItemInfo = z.object({
+  id: z.string(),
+  kind: z.enum(['note', 'card', 'event', 'email']),
+  source: z.string(),
+  title: z.string(),
+  place: z.string(),
+  excerpt: z.string(),
+  url: z.string().nullable(),
+  sensitivity: Sensitivity,
+  dueAt: z.string().nullable(),
+  done: z.boolean(),
+  updatedAt: z.string(),
+});
+export type ItemInfo = z.infer<typeof ItemInfo>;
 
 export class ApiError extends Error {
   constructor(
@@ -303,6 +366,16 @@ export function createClient(opts: ClientOptions) {
       return FileInfo.parse(json);
     },
     exportUrl: () => base + '/export',
+
+    connectors: () => call(ConnectorsPage, 'GET', '/connectors'),
+    addConnector: (input: ConnectorInput) => call(ConnectorInfo, 'POST', '/connectors', input),
+    updateConnector: (id: string, patch: ConnectorPatch) => call(ConnectorInfo, 'PATCH', `/connectors/${id}`, patch),
+    syncConnector: (id: string) => call(ConnectorInfo, 'POST', `/connectors/${id}/sync`),
+    removeConnector: (id: string) => call(z.object({ ok: z.boolean() }), 'DELETE', `/connectors/${id}`),
+    /** Starts Google sign-in for Calendar or Gmail. Send the browser to the returned address. */
+    startGoogle: (kind: 'gcal' | 'gmail') => call(z.object({ url: z.string() }), 'POST', '/connectors/google/start', { kind }),
+    trelloBoards: (id: string) => call(z.array(TrelloBoardChoice), 'GET', `/connectors/${id}/boards`),
+    items: (q?: string) => call(z.array(ItemInfo), 'GET', `/items${q ? `?q=${encodeURIComponent(q)}` : ''}`),
 
     voice: () => call(VoiceStatus, 'GET', '/voice'),
     voices: () => call(z.array(Voice), 'GET', '/voice/voices'),

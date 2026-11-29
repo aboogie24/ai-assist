@@ -7,6 +7,10 @@ import { Stream } from './stream';
 
 export function Home({ user, onSignOut }: { user: User; onSignOut: () => void }) {
   const [lens, setLens] = useState<'stream' | 'me'>('stream');
+  // Coming back from Google's sign-in lands on Me, where Connections reports how it went.
+  useEffect(() => {
+    if (/[?&]connect(ed|_error)=/.test(window.location.search)) setLens('me');
+  }, []);
   const [presence, setPresence] = useState(false);
   // Bumped whenever memory changes anywhere, so the other view reloads when opened.
   const [memoryVersion, setMemoryVersion] = useState(0);

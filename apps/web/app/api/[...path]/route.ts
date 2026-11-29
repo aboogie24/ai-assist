@@ -26,9 +26,11 @@ async function handle(req: NextRequest, ctx: { params: Promise<{ path: string[] 
       headers,
       body: hasBody ? await req.arrayBuffer() : undefined,
       cache: 'no-store',
+      // Redirects (Google sign-in coming back) are passed to the browser, not followed here.
+      redirect: 'manual',
     });
     const out = new Headers();
-    for (const name of ['content-type', 'content-disposition', 'cache-control', 'content-range', 'accept-ranges', 'content-length']) {
+    for (const name of ['content-type', 'content-disposition', 'cache-control', 'content-range', 'accept-ranges', 'content-length', 'location']) {
       const value = upstream.headers.get(name);
       if (value) out.set(name, value);
     }

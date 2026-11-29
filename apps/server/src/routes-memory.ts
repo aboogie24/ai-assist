@@ -102,6 +102,7 @@ export function memoryRoutes(app: FastifyInstance, ctx: Ctx) {
         costUsd: c.costUsd,
         factsSent: c.factIds.length,
         privateSent: c.privateSent,
+        itemsSent: c.itemsSent,
         createdAt: c.createdAt.toISOString(),
       })),
     };

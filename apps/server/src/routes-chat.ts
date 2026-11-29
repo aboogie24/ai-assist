@@ -1,16 +1,21 @@
 import { ChatInput, type ChatEvent } from '@ai-assist/core';
 import { decide, describeProviderError, type TaskClass } from '@ai-assist/router';
-import { and, asc, desc, eq } from 'drizzle-orm';
+import { and, asc, desc, eq, sql as dsql } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
-import { conversations, messages } from './db/schema.ts';
+import { itemsBlock, searchTerms } from './connectors.ts';
+import { connectors, conversations, items, messages } from './db/schema.ts';
 import { fileBlock, MAX_PROMPT_FILE_TEXT } from './files.ts';
 import { HttpError, type Ctx } from './http.ts';
-import { CLASSIFY_SYSTEM, Classification, EXTRACT_SYSTEM, Extraction, extractionPrompt, redact, selectFacts } from './memory.ts';
-import { PERSONA, memoryBlock } from './persona.ts';
+import { CLASSIFY_SYSTEM, Classification, EXTRACT_SYSTEM, Extraction, extractionPrompt, redact, selectFacts, tokens } from './memory.ts';
+import { PERSONA, memoryBlock, sourcesBlock } from './persona.ts';
 import { filesByIds } from './routes-stream.ts';
 import { activeFacts, applyExtraction, logCall, monthSpendUsd, toMessages } from './store.ts';
 
 const HISTORY_LIMIT = 40;
+/** How many notes and cards can go with one ordinary message, and with a brief. */
+const ITEM_LIMIT = 8;
+const BRIEF_DUE_LIMIT = 30;
+const BRIEF_RECENT_LIMIT = 10;
 
 export function chatRoutes(app: FastifyInstance, ctx: Ctx) {
   const { db, env } = ctx;
@@ -116,8 +121,47 @@ export function chatRoutes(app: FastifyInstance, ctx: Ctx) {
     const all = await activeFacts(db, user.id);
     const recentText = recent.slice(-3).map((m) => m.content).join('\n');
     const { send: sentFacts, withheld } = selectFacts(all, recentText, Boolean(input.allowPrivate));
-    const privateSent = sentFacts.filter((f) => f.sensitivity === 'private').length;
-    const system = `${PERSONA}\n\n${memoryBlock({ facts: sentFacts, withheldPrivate: withheld.length, ownerName: user.name, now: new Date() })}`;
+    const privateFactsSent = sentFacts.filter((f) => f.sensitivity === 'private').length;
+
+    // ----- connected sources: notes and cards that match the message, under the same privacy gate -----
+    const itemCols = { i: items, source: connectors.name };
+    const fromItems = () => db.select(itemCols).from(items).innerJoin(connectors, eq(connectors.id, items.connectorId));
+    let found: { i: typeof items.$inferSelect; source: string }[] = [];
+    if (input.brief) {
+      // A brief is built from what is due (or overdue) in the next week and what changed in the last three days.
+      const due = await fromItems()
+        .where(and(eq(items.userId, user.id), eq(items.done, false), dsql`${items.dueAt} < now() + interval '7 days'`, dsql`${items.dueAt} > now() - interval '30 days'`, dsql`(${items.kind} <> 'event' or ${items.dueAt} > now() - interval '2 hours')`))
+        .orderBy(asc(items.dueAt))
+        .limit(BRIEF_DUE_LIMIT);
+      const lately = await fromItems()
+        .where(and(eq(items.userId, user.id), dsql`${items.sourceUpdatedAt} > now() - interval '3 days'`))
+        .orderBy(desc(items.sourceUpdatedAt))
+        .limit(BRIEF_RECENT_LIMIT);
+      const seen = new Set(due.map((r) => r.i.id));
+      found = [...due, ...lately.filter((r) => !seen.has(r.i.id))];
+    } else {
+      const terms = searchTerms(tokens(recent.slice(-2).filter((m) => m.role === 'user').map((m) => m.content).join('\n')));
+      if (terms) {
+        const doc = dsql`to_tsvector('english', ${items.title} || ' ' || ${items.text})`;
+        const query = dsql`to_tsquery('english', ${terms})`;
+        found = await fromItems()
+          .where(and(eq(items.userId, user.id), dsql`${doc} @@ ${query}`))
+          .orderBy(dsql`ts_rank(${doc}, ${query}) desc`, desc(items.sourceUpdatedAt))
+          .limit(ITEM_LIMIT * 3);
+      }
+    }
+    const allowed = found.filter((r) => input.allowPrivate || r.i.sensitivity === 'normal').slice(0, input.brief ? BRIEF_DUE_LIMIT + BRIEF_RECENT_LIMIT : ITEM_LIMIT);
+    const withheldItems = input.allowPrivate ? 0 : found.filter((r) => r.i.sensitivity === 'private').length;
+    const withheldTotal = withheld.length + withheldItems;
+    const privateSent = privateFactsSent + allowed.filter((r) => r.i.sensitivity === 'private').length;
+    const { block: sourceBlock } = itemsBlock(allowed.map((r) => ({ ...r.i, source: r.source })));
+    const connected = (await db.select({ name: connectors.name }).from(connectors).where(eq(connectors.userId, user.id))).map((c) => c.name);
+
+    const system = [
+      PERSONA,
+      memoryBlock({ facts: sentFacts, withheldPrivate: withheldTotal, ownerName: user.name, now: new Date() }),
+      sourcesBlock({ connected, block: sourceBlock, count: allowed.length, brief: Boolean(input.brief) }),
+    ].join('\n\n');
 
     // ----- files: the text of anything attached goes in front of the message it came with, newest first for the budget -----
     const attachedIds = [...new Set(recent.flatMap((m) => m.fileIds))];
@@ -159,7 +203,7 @@ export function chatRoutes(app: FastifyInstance, ctx: Ctx) {
       userMessageId,
       taskClass: decision.taskClass,
       model: choice.model,
-      withheldPrivate: withheld.length,
+      withheldPrivate: withheldTotal,
       notice: decision.reason ?? null,
     });
 
@@ -181,7 +225,7 @@ export function chatRoutes(app: FastifyInstance, ctx: Ctx) {
 
       const [saved] = await db
         .insert(messages)
-        .values({ conversationId: conversationId!, role: 'assistant', content, model: result.model, taskClass: decision.taskClass, withheldPrivate: withheld.length })
+        .values({ conversationId: conversationId!, role: 'assistant', content, model: result.model, taskClass: decision.taskClass, withheldPrivate: withheldTotal })
         .returning();
       await db.update(conversations).set({ updatedAt: new Date() }).where(eq(conversations.id, conversationId!));
       const cost = await logCall(db, {
@@ -193,6 +237,7 @@ export function chatRoutes(app: FastifyInstance, ctx: Ctx) {
         usage: result.usage,
         factIds: sentFacts.map((f) => f.id),
         privateSent,
+        itemsSent: allowed.length,
       });
       send({ type: 'done', message: (await toMessages(db, user.id, [saved!]))[0]!, costUsd: cost });
 

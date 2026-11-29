@@ -3,6 +3,7 @@
 import type { Fact, Health, Sensitivity, UsageSummary, User, Voice, VoiceStatus } from '@ai-assist/core';
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { api, errorText } from './api';
+import { Connections } from './connections';
 
 const money = (n: number) => (n > 0 && n < 0.01 ? '<$0.01' : `$${n.toFixed(2)}`);
 const when = (iso: string) => new Date(iso).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
@@ -199,6 +200,8 @@ export function Me({ user, version, active, onChanged }: { user: User; version: 
         </>
       )}
 
+      <Connections active={active} />
+
       <h2>What I know</h2>
       <input className="search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search memory: a person, a project, a word…" aria-label="Search memory" />
       <div className="chips">
@@ -296,7 +299,7 @@ export function Me({ user, version, active, onChanged }: { user: User; version: 
             {PURPOSE[c.purpose] ?? c.purpose} → {c.model}
             {c.privateSent > 0 && <span className="tag private">{c.privateSent} private sent</span>}
             <div className="src">
-              {when(c.createdAt)} · {c.inputTokens + c.outputTokens > 0 ? `${c.factsSent} ${c.factsSent === 1 ? 'memory' : 'memories'} · ${c.inputTokens + c.outputTokens} tokens` : c.provider} · {money(c.costUsd)}
+              {when(c.createdAt)} · {c.inputTokens + c.outputTokens > 0 ? `${c.factsSent} ${c.factsSent === 1 ? 'memory' : 'memories'}${c.itemsSent > 0 ? ` · ${c.itemsSent} ${c.itemsSent === 1 ? 'note or card' : 'notes or cards'}` : ''} · ${c.inputTokens + c.outputTokens} tokens` : c.provider} · {money(c.costUsd)}
             </div>
           </li>
         ))}
