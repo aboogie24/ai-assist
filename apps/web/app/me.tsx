@@ -4,6 +4,7 @@ import type { Fact, Health, Sensitivity, UsageSummary, User, Voice, VoiceStatus 
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { api, errorText } from './api';
 import { Connections } from './connections';
+import { ProactivePanel } from './proactive';
 
 const money = (n: number) => (n > 0 && n < 0.01 ? '<$0.01' : `$${n.toFixed(2)}`);
 const when = (iso: string) => new Date(iso).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
@@ -201,6 +202,8 @@ export function Me({ user, version, active, onChanged }: { user: User; version: 
       )}
 
       <Connections active={active} />
+
+      <ProactivePanel active={active} />
 
       <h2>What I know</h2>
       <input className="search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search memory: a person, a project, a word…" aria-label="Search memory" />

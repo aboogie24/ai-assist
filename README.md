@@ -1,7 +1,7 @@
 # ai-assist
 Your own personal AI assistant. Any OS. Any Platform. The lobster way. 🦞
 
-> **Status: Phase 4 in progress.** Phases 0-3 are built: the Stream, the Presence bar (`⌘K`), file upload, memory, the Me page, the mobile app, voice on ElevenLabs, and read-only connections to an Obsidian vault, Trello, Google Calendar and Gmail. Phase 4 so far adds the Atlas (a map of the people, projects and topics in your memory), conversations scoped to one of them, and a weekly review; these were tested with sample data and the mock model only. See [PLAN.md](PLAN.md) for the architecture, phases, and open questions.
+> **Status: Phase 5 in progress.** Phases 0-3 are built: the Stream, the Presence bar (`⌘K`), file upload, memory, the Me page, the mobile app, voice on ElevenLabs, and read-only connections to an Obsidian vault, Trello, Google Calendar and Gmail. Phase 4 so far adds the Atlas (a map of the people, projects and topics in your memory), conversations scoped to one of them, and a weekly review; these were tested with sample data and the mock model only. See [PLAN.md](PLAN.md) for the architecture, phases, and open questions.
 
 ## What it is
 
@@ -94,6 +94,7 @@ To wipe everything, uploaded files included, and start unclaimed again: `docker 
 - **Atlas.** The third lens: the people, projects, topics, places and organisations in your memories and connected sources, drawn as a map. Things mentioned together are joined. You are in the middle as **Me**, joined by a solid line to every person, project and topic named in what you have told her, and by a dashed line to ones found only in your notes, cards, calendar or mail; open it to see what she knows that is just about you. Pick one to see what you told her about it, which notes, cards, events and emails mention it, and what it connects to; rename it, change its kind, or take it off the map. The map starts from who and what your memories are about, the names inside those memories (so a memory that lists your children by name puts each of them on the map, private or not, without a model seeing it), your Trello boards, and the people you exchange mail or share calendar events with more than once (newsletters and automated senders are left out; this is worked out on your server from names, with no model call). "Look for more" asks the model to find others, and for that it is sent only your normal memories and the titles of normal items. Matching names to private notes and mail happens on your server.
 - **Talk about one thing.** "Talk about this" on the Atlas scopes the Stream to that person or project: what mentions it goes to her first, under the same privacy gate.
 - **Review my week.** On the Atlas. She is given the last seven days of memory changes and conversation openings, what changed in your sources, and the week ahead, and writes a short review on the deep model.
+- **On her own.** Off until you turn it on under Me → On her own. Then she writes a brief each morning and a review each week at the times you set, and raises a card that is due within a day or an event starting within 45 minutes. These appear at the top of the Stream and on the phone's Presence screen until you dismiss them. Briefs and reviews are ordinary model calls: they go through the same privacy gate, land in the Stream, and count against the budget (none are written once the monthly cap is reached). Reminders are worked out on your server and cost nothing. No reminders during quiet hours (22:00 to 07:00 unless you change it) and at most 10 a day. There are no push notifications yet, so you see these when the app is open.
 - **Talk.** Replies stream as she writes. Each reply shows which model answered.
 - **Model routing.** A small model sorts each message into quick, general or deep, and the matching model answers: Haiku 5.5, Sonnet 5.5 or Fable 5.2 by default. The Model menu forces a class for one message. Override the models with `MODEL_QUICK`, `MODEL_GENERAL`, `MODEL_DEEP`.
 - **Budget.** Every call is costed and logged. At 80% of `MONTHLY_BUDGET_USD` deep work drops to the general model unless you force it; at 100% only the small model runs.
@@ -110,9 +111,10 @@ To wipe everything, uploaded files included, and start unclaimed again: `docker 
 - Voice outside Presence (the Stream has no microphone or speaker button yet), and live back-and-forth conversation: today it is one recording, one reply.
 - Reading images, and learning facts from a file on her own (today she uses a file only when you attach it to a message).
 - Apple Reminders. Mail older than 14 days and attachments. Connections and the brief on mobile (the phone still benefits: answers there use connected notes and cards too).
-- A scheduled morning brief, and embeddings for notes: matching is by keyword, so a note that uses different words from your question is missed.
+- Embeddings for notes: matching is by keyword, so a note that uses different words from your question is missed.
 - Connected items in the JSON export (they can be re-read from the source).
-- A scheduled weekly review, and merging duplicate memories.
+- Merging duplicate memories.
+- Push notifications, and write actions (sending mail, creating events) with confirmation.
 - Delete everything.
 
 ### Connecting Google
@@ -184,7 +186,7 @@ The app opens on **Presence**: the orb, one question, one answer. Swipe up (or t
 2. Stream and Presence on web and mobile, voice, file upload — **built**
 3. Connectors: calendar, email, Trello, Obsidian; privacy gate — **Obsidian, Trello, Google Calendar and Gmail built**; Apple Reminders and a scheduled brief next
 4. Atlas and weekly analysis — **Atlas, scoped conversations and an on-demand weekly review built**
-5. Proactive nudges and confirmed actions
+5. Proactive nudges and confirmed actions — **scheduled brief and review, and in-app reminders built**
 6. Hardening: Helm, backups, encryption, local-model slot
 
 Details in [PLAN.md](PLAN.md). 

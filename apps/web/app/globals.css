@@ -265,3 +265,14 @@ ol.steps code { overflow-wrap: anywhere; }
 .chip.kind-topic.on { background: var(--muted); border-color: var(--muted); color: #17111f; }
 .chip.kind-place.on { background: var(--ok); border-color: var(--ok); color: #0c2417; }
 .chip.kind-org.on { background: var(--clay); border-color: var(--clay); color: #fff; }
+
+/* Proactivity */
+.proactive { display: flex; flex-direction: column; gap: 12px; }
+.proactive-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; }
+.proactive-grid input, .proactive-grid select { width: 100%; }
+.nudges { display: flex; flex-direction: column; gap: 6px; padding: 10px 16px 0; align-items: flex-start; }
+.nudge { display: flex; align-items: center; gap: 10px; width: 100%; background: var(--panel); border: 1px solid var(--line); border-left: 3px solid var(--gold); border-radius: 10px; padding: 8px 10px; }
+.nudge.due { border-left-color: var(--clay); }
+.nudge.event { border-left-color: var(--lapis); }
+.nudge-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; font-size: 14px; }
+.nudge-body .hint { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

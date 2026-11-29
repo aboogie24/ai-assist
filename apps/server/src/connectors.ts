@@ -215,7 +215,7 @@ export function createMockTrello(): ReturnType<typeof createTrello> {
       const ids = new Set(chosen.map((b) => b.id));
       return [
         ...(ids.has('mockboard1')
-          ? [card('mc1', 'Renew passport', 'Photos are in the drawer. Appointment needed.', 'Home › To do', 2), card('mc2', 'Call the dentist', 'Ask about the crown and the insurance debt.', 'Home › To do', -1)]
+          ? [card('mc1', 'Renew passport', 'Photos are in the drawer. Appointment needed.', 'Home › To do', 2), card('mc2', 'Call the dentist', 'Ask about the crown and the insurance debt.', 'Home › To do', -0.25)]
           : []),
         ...(ids.has('mockboard2') ? [card('mc3', 'Quarterly review deck', 'Draft slides for the platform review.', 'Work › Doing', 5), card('mc4', 'Old finished card', '', 'Work › Done', 1, true)] : []),
       ];

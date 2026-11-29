@@ -15,7 +15,7 @@ export const env = {
   databaseUrl: process.env.DATABASE_URL ?? 'postgres://nefertiti:nefertiti-dev@localhost:5433/nefertiti',
   cookieSecure: process.env.COOKIE_SECURE === 'true',
   sessionDays: Number(process.env.SESSION_DAYS ?? 30),
-  version: process.env.APP_VERSION ?? '0.6.0',
+  version: process.env.APP_VERSION ?? '0.7.0',
   // Where uploaded files are kept. In Docker this is a named volume.
   filesDir: process.env.FILES_DIR ?? './data/files',
   maxUploadMb: Number(process.env.MAX_UPLOAD_MB ?? 25),

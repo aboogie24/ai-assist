@@ -9,6 +9,17 @@ export const users = pgTable('users', {
   passwordHash: text('password_hash').notNull(),
   // The stock voice she speaks in. Null until one is chosen under Me.
   voiceId: text('voice_id'),
+  // Proactivity: off until the owner turns it on, because a scheduled brief spends money on its own.
+  proactive: boolean('proactive').notNull().default(false),
+  // An IANA zone name ("America/New_York"), set from the browser when proactivity is turned on.
+  timezone: text('timezone').notNull().default('UTC'),
+  // Local times as "HH:MM".
+  briefAt: text('brief_at').notNull().default('07:30'),
+  // 0 is Sunday.
+  reviewDay: integer('review_day').notNull().default(0),
+  reviewAt: text('review_at').notNull().default('18:00'),
+  quietStart: text('quiet_start').notNull().default('22:00'),
+  quietEnd: text('quiet_end').notNull().default('07:00'),
   createdAt: createdAt(),
 });
 
@@ -205,4 +216,28 @@ export const entityLinks = pgTable(
     targetId: uuid('target_id').notNull(),
   },
   (t) => [primaryKey({ columns: [t.entityId, t.targetKind, t.targetId] }), index('entity_links_target_idx').on(t.targetId)],
+);
+
+// Things she brings up without being asked: the morning brief, the weekly review, a card coming due, an event about to start.
+export const nudges = pgTable(
+  'nudges',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    kind: text('kind', { enum: ['brief', 'review', 'due', 'event'] }).notNull(),
+    title: text('title').notNull(),
+    text: text('text').notNull().default(''),
+    // Says what this nudge is about, so the same thing is never raised twice.
+    dedupeKey: text('dedupe_key').notNull(),
+    // The owner's local date when it was raised, for the daily cap.
+    day: text('day').notNull(),
+    // The reply in the Stream that a brief or review produced.
+    messageId: uuid('message_id'),
+    itemId: uuid('item_id'),
+    createdAt: createdAt(),
+    dismissedAt: timestamp('dismissed_at', { withTimezone: true }),
+  },
+  (t) => [uniqueIndex('nudges_user_key').on(t.userId, t.dedupeKey), index('nudges_user_created').on(t.userId, t.createdAt)],
 );

@@ -285,6 +285,49 @@ export type ItemInfo = z.infer<typeof ItemInfo>;
 export const EntityKind = z.enum(['person', 'project', 'topic', 'place', 'org']);
 export type EntityKind = z.infer<typeof EntityKind>;
 
+// ---------- Phase 5: proactivity ----------
+
+export const ProactiveSettings = z.object({
+  enabled: z.boolean(),
+  /** An IANA zone name, like "America/New_York". */
+  timezone: z.string(),
+  /** Local times as "HH:MM". */
+  briefAt: z.string(),
+  /** 0 is Sunday. */
+  reviewDay: z.number().int().min(0).max(6),
+  reviewAt: z.string(),
+  quietStart: z.string(),
+  quietEnd: z.string(),
+  maxPerDay: z.number(),
+  /** False when no model is set up, so briefs and reviews cannot be written. */
+  modelReady: z.boolean(),
+});
+export type ProactiveSettings = z.infer<typeof ProactiveSettings>;
+
+export const ProactivePatch = z.object({
+  enabled: z.boolean().optional(),
+  timezone: z.string().min(1).max(64).optional(),
+  briefAt: z.string().optional(),
+  reviewDay: z.number().int().min(0).max(6).optional(),
+  reviewAt: z.string().optional(),
+  quietStart: z.string().optional(),
+  quietEnd: z.string().optional(),
+});
+export type ProactivePatch = z.infer<typeof ProactivePatch>;
+
+/** Something she raised without being asked. */
+export const Nudge = z.object({
+  id: z.string(),
+  kind: z.enum(['brief', 'review', 'due', 'event']),
+  title: z.string(),
+  text: z.string(),
+  /** For a brief or review: the reply in the Stream that holds all of it. */
+  messageId: z.string().nullable(),
+  itemId: z.string().nullable(),
+  createdAt: z.string(),
+});
+export type Nudge = z.infer<typeof Nudge>;
+
 /** The id of the owner's own place on the map. It is not a stored entity, so it cannot be renamed or hidden. */
 export const ME_ID = 'me';
 
@@ -495,6 +538,12 @@ export function createClient(opts: ClientOptions) {
     rebuildAtlas: () => call(Atlas, 'POST', '/atlas/rebuild'),
     entity: (id: string) => call(EntityDetail, 'GET', `/atlas/${id}`),
     updateEntity: (id: string, patch: EntityPatch) => call(AtlasNode, 'PATCH', `/atlas/${id}`, patch),
+    proactive: () => call(ProactiveSettings, 'GET', '/proactive'),
+    setProactive: (patch: ProactivePatch) => call(ProactiveSettings, 'PUT', '/proactive', patch),
+    checkProactive: () => call(z.object({ added: z.number() }), 'POST', '/proactive/check'),
+    nudges: () => call(z.array(Nudge), 'GET', '/nudges'),
+    /** Pass "all" to clear every nudge. */
+    dismissNudge: (id: string) => call(z.object({ ok: z.boolean() }), 'POST', `/nudges/${id}/dismiss`),
 
     voice: () => call(VoiceStatus, 'GET', '/voice'),
     voices: () => call(z.array(Voice), 'GET', '/voice/voices'),

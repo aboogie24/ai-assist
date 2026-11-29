@@ -43,6 +43,13 @@
       "when": 1795924262279,
       "tag": "0005_low_riptide",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1795965096182,
+      "tag": "0006_sour_slipstream",
+      "breakpoints": true
     }
   ]
 }

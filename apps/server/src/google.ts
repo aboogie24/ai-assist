@@ -272,7 +272,7 @@ export function createMockGoogle(): GoogleClient {
         done: false,
         updatedAt: new Date(),
       });
-      return [ev('e1', 'Dentist appointment', 20, 'Where: 12 Main St'), ev('e2', 'Platform review', 50, 'With: Dana, Marcus'), ev('e0', 'Yesterday standup', -20, ''), ev('e3', 'Coffee', 30, 'With: Sam Okafor')];
+      return [ev('e1', 'Dentist appointment', 20, 'Where: 12 Main St'), ev('e2', 'Platform review', 50, 'With: Dana, Marcus'), ev('e0', 'Yesterday standup', -20, ''), ev('e3', 'Coffee', 30, 'With: Sam Okafor'), ev('e4', 'Standup', 0.5, '')];
     },
     async mail(_token, known) {
       const all: RawItem[] = [
