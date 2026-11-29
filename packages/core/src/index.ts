@@ -314,6 +314,31 @@ export type ItemInfo = z.infer<typeof ItemInfo>;
 export const EntityKind = z.enum(['person', 'project', 'topic', 'place', 'org']);
 export type EntityKind = z.infer<typeof EntityKind>;
 
+// ---------- Phase 6: backups ----------
+
+export const BackupInfo = z.object({
+  name: z.string(),
+  createdAt: z.string(),
+  bytes: z.number(),
+  /** True once this file was decrypted and restored into a scratch database and the counts matched. */
+  verified: z.boolean(),
+  rows: z.record(z.string(), z.number()),
+});
+export type BackupInfo = z.infer<typeof BackupInfo>;
+
+export const BackupStatus = z.object({
+  enabled: z.boolean(),
+  /** Why backups are off, when they are. */
+  reason: z.string().nullable(),
+  /** The owner's local time for the nightly backup. */
+  at: z.string(),
+  keep: z.number(),
+  running: z.boolean(),
+  lastError: z.string().nullable(),
+  backups: z.array(BackupInfo),
+});
+export type BackupStatus = z.infer<typeof BackupStatus>;
+
 // ---------- Phase 5: proactivity ----------
 
 export const ProactiveSettings = z.object({
@@ -590,6 +615,9 @@ export function createClient(opts: ClientOptions) {
     rebuildAtlas: () => call(Atlas, 'POST', '/atlas/rebuild'),
     entity: (id: string) => call(EntityDetail, 'GET', `/atlas/${id}`),
     updateEntity: (id: string, patch: EntityPatch) => call(AtlasNode, 'PATCH', `/atlas/${id}`, patch),
+    backups: () => call(BackupStatus, 'GET', '/backups'),
+    /** Takes a backup now and waits for it to be verified. */
+    runBackup: () => call(BackupStatus, 'POST', '/backups/run'),
     proactive: () => call(ProactiveSettings, 'GET', '/proactive'),
     setProactive: (patch: ProactivePatch) => call(ProactiveSettings, 'PUT', '/proactive', patch),
     checkProactive: () => call(z.object({ added: z.number() }), 'POST', '/proactive/check'),

@@ -14,6 +14,25 @@ spec:
   resources:
     requests:
       storage: {{ .Values.server.files.size }}
+{{- if .Values.server.backup.enabled }}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ include "nefertiti.name" . }}-backups
+  labels: {{- include "nefertiti.labels" . | nindent 4 }}
+  annotations:
+    # Uninstalling the chart never removes the backups.
+    helm.sh/resource-policy: keep
+spec:
+  accessModes: ["ReadWriteOnce"]
+  {{- with .Values.server.backup.storageClass }}
+  storageClassName: {{ . }}
+  {{- end }}
+  resources:
+    requests:
+      storage: {{ .Values.server.backup.size }}
+{{- end }}
 ---
 apiVersion: v1
 kind: Service
@@ -79,7 +98,12 @@ spec:
             {{- if .Values.server.vault.existingClaim }}
             - { name: OBSIDIAN_VAULT_DIR, value: /vault }
             {{- end }}
-            {{- range $key := list "ANTHROPIC_API_KEY" "ELEVENLABS_API_KEY" "GOOGLE_CLIENT_ID" "GOOGLE_CLIENT_SECRET" "SECRETS_KEY" "SETUP_TOKEN" }}
+            {{- if .Values.server.backup.enabled }}
+            - { name: BACKUP_DIR, value: /backups }
+            - { name: BACKUP_AT, value: {{ .Values.server.backup.at | quote }} }
+            - { name: BACKUP_KEEP, value: {{ .Values.server.backup.keep | quote }} }
+            {{- end }}
+            {{- range $key := list "ANTHROPIC_API_KEY" "ELEVENLABS_API_KEY" "GOOGLE_CLIENT_ID" "GOOGLE_CLIENT_SECRET" "SECRETS_KEY" "SETUP_TOKEN" "BACKUP_PASSPHRASE" }}
             {{- include "nefertiti.secretEnv" (dict "root" $ "key" $key "optional" true) | nindent 12 }}
             {{- end }}
             {{- with .Values.server.extraEnv }}
@@ -103,6 +127,9 @@ spec:
           volumeMounts:
             - { name: files, mountPath: /data/files }
             - { name: tmp, mountPath: /tmp }
+            {{- if .Values.server.backup.enabled }}
+            - { name: backups, mountPath: /backups }
+            {{- end }}
             {{- if .Values.server.vault.existingClaim }}
             - { name: vault, mountPath: /vault, readOnly: true }
             {{- end }}
@@ -112,6 +139,11 @@ spec:
             claimName: {{ include "nefertiti.name" . }}-files
         - name: tmp
           emptyDir: {}
+        {{- if .Values.server.backup.enabled }}
+        - name: backups
+          persistentVolumeClaim:
+            claimName: {{ include "nefertiti.name" . }}-backups
+        {{- end }}
         {{- if .Values.server.vault.existingClaim }}
         - name: vault
           persistentVolumeClaim:
