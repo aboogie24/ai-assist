@@ -1,0 +1,445 @@
+import { ApiError, atlasNodeSize, layoutAtlas, ME_ID, type Atlas as AtlasData, type Client, type EntityDetail, type EntityKind, type EntityPatch } from '@ai-assist/core';
+import type React from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Animated, Linking, PanResponder, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { c, Orb, serif, TOP } from './screens';
+
+// The map is laid out on a fixed canvas, taller than wide for a phone, then moved and scaled with the fingers.
+const W = 560;
+const H = 760;
+const MAX_ZOOM = 3.2;
+const KINDS: EntityKind[] = ['person', 'project', 'topic', 'place', 'org'];
+const LABEL: Record<EntityKind, string> = { person: 'People', project: 'Projects', topic: 'Topics', place: 'Places', org: 'Orgs' };
+const TONE: Record<EntityKind, string> = { person: c.gold, project: c.lapis, topic: c.muted, place: c.ok, org: c.clay };
+const INK: Record<EntityKind, string> = { person: '#1b1206', project: '#0b1030', topic: '#17111f', place: '#0c2417', org: '#ffffff' };
+
+const errorText = (err: unknown) => (err instanceof ApiError ? err.message : 'Could not reach the server.');
+const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
+
+/** Atlas: the people, projects and topics in your memory as a map. Pinch to zoom, drag to move, tap one to open it. */
+export function Atlas({
+  api,
+  busy,
+  onOpenPresence,
+  onTalk,
+  onReview,
+}: {
+  api: Client;
+  /** She is already answering something, so a review cannot start yet. */
+  busy: boolean;
+  onOpenPresence: () => void;
+  onTalk: (entity: { id: string; name: string }) => void;
+  onReview: () => void;
+}) {
+  const [data, setData] = useState<AtlasData | null>(null);
+  const [picked, setPicked] = useState<string | null>(null);
+  const [detail, setDetail] = useState<EntityDetail | null>(null);
+  const [show, setShow] = useState<Set<EntityKind>>(new Set(KINDS));
+  const [working, setWorking] = useState(false);
+  const [confirmHide, setConfirmHide] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const load = useCallback(async () => {
+    try {
+      setData(await api.atlas());
+      setError(null);
+    } catch (err) {
+      setError(errorText(err));
+    }
+  }, [api]);
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  useEffect(() => {
+    setDetail(null);
+    setConfirmHide(false);
+    if (!picked) return;
+    let live = true;
+    api.entity(picked).then(
+      (d) => live && setDetail(d),
+      (err) => live && setError(errorText(err)),
+    );
+    return () => {
+      live = false;
+    };
+  }, [api, picked]);
+
+  const pos = useMemo(() => (data ? layoutAtlas(data, W, H) : new Map<string, { x: number; y: number }>()), [data]);
+  const visible = useMemo(() => new Set((data?.nodes ?? []).filter((n) => n.me || show.has(n.kind)).map((n) => n.id)), [data, show]);
+  const near = useMemo(() => {
+    const out = new Set<string>();
+    if (picked) for (const e of data?.edges ?? []) if (e.a === picked || e.b === picked) out.add(e.a === picked ? e.b : e.a);
+    return out;
+  }, [data, picked]);
+
+  // ---------- moving and zooming the map ----------
+
+  const frame = useRef<React.ComponentRef<typeof View>>(null);
+  /** Where the map's frame sits on the screen, and how big it is. */
+  const box = useRef({ x: 0, y: 0, w: 0, h: 0, fit: 1 });
+  /** The canvas is scaled about its own middle, then moved by (tx, ty). */
+  const view = useRef({ tx: 0, ty: 0, s: 1 });
+  const tx = useRef(new Animated.Value(0)).current;
+  const ty = useRef(new Animated.Value(0)).current;
+  const scale = useRef(new Animated.Value(1)).current;
+  const [placed, setPlaced] = useState(false);
+
+  const apply = useCallback(() => {
+    const v = view.current;
+    const b = box.current;
+    // Keep the middle of the map somewhere inside the frame, so it can never be lost off screen.
+    v.tx = clamp(v.tx, -W / 2, b.w - W / 2);
+    v.ty = clamp(v.ty, -H / 2, b.h - H / 2);
+    tx.setValue(v.tx);
+    ty.setValue(v.ty);
+    scale.setValue(v.s);
+  }, [tx, ty, scale]);
+
+  const onFrame = useCallback(() => {
+    frame.current?.measureInWindow((x: number, y: number, w: number, h: number) => {
+      if (!w || !h) return;
+      const first = box.current.w === 0;
+      box.current = { x, y, w, h, fit: Math.min(w / W, h / H) };
+      if (first) view.current = { tx: (w - W) / 2, ty: (h - H) / 2, s: box.current.fit };
+      apply();
+      setPlaced(true);
+    });
+  }, [apply]);
+
+  // The sheet covers the lower half, so bring whatever was picked into the part of the map still showing.
+  useEffect(() => {
+    const p = picked ? pos.get(picked) : undefined;
+    const b = box.current;
+    if (!p || !b.w) return;
+    const v = view.current;
+    const x = v.tx + W / 2 + (p.x - W / 2) * v.s;
+    const y = v.ty + H / 2 + (p.y - H / 2) * v.s;
+    const toX = clamp(x, 60, b.w - 60);
+    const toY = clamp(y, 50, b.h * 0.32);
+    if (toX === x && toY === y) return;
+    v.tx = clamp(v.tx + toX - x, -W / 2, b.w - W / 2);
+    v.ty = clamp(v.ty + toY - y, -H / 2, b.h - H / 2);
+    Animated.parallel([
+      Animated.timing(tx, { toValue: v.tx, duration: 220, useNativeDriver: false }),
+      Animated.timing(ty, { toValue: v.ty, duration: 220, useNativeDriver: false }),
+    ]).start();
+  }, [picked, pos, tx, ty]);
+
+  const hand = useRef({ mode: 0, x: 0, y: 0, tx: 0, ty: 0, dist: 1, s: 1, cx: 0, cy: 0 });
+  const pan = useMemo(() => {
+    const wants = (touches: number, dx: number, dy: number) => touches >= 2 || Math.abs(dx) + Math.abs(dy) > 8;
+    return PanResponder.create({
+      onMoveShouldSetPanResponder: (e, g) => wants(e.nativeEvent.touches.length, g.dx, g.dy),
+      // Taken from a circle under the finger too, once the finger moves: that is a drag, not a tap.
+      onMoveShouldSetPanResponderCapture: (e, g) => wants(e.nativeEvent.touches.length, g.dx, g.dy),
+      onPanResponderGrant: () => {
+        hand.current.mode = 0;
+      },
+      onPanResponderMove: (e) => {
+        const t = e.nativeEvent.touches;
+        const h = hand.current;
+        const v = view.current;
+        const b = box.current;
+        if (t.length >= 2) {
+          const dist = Math.hypot(t[0]!.pageX - t[1]!.pageX, t[0]!.pageY - t[1]!.pageY) || 1;
+          const mx = (t[0]!.pageX + t[1]!.pageX) / 2 - b.x;
+          const my = (t[0]!.pageY + t[1]!.pageY) / 2 - b.y;
+          if (h.mode !== 2) {
+            // Remember which point of the map is between the fingers, so it stays there as the map grows.
+            Object.assign(h, { mode: 2, dist, s: v.s, cx: (mx - v.tx - W / 2) / v.s, cy: (my - v.ty - H / 2) / v.s });
+          }
+          v.s = clamp((h.s * dist) / h.dist, b.fit * 0.8, MAX_ZOOM);
+          v.tx = mx - W / 2 - h.cx * v.s;
+          v.ty = my - H / 2 - h.cy * v.s;
+        } else if (t.length === 1) {
+          if (h.mode !== 1) Object.assign(h, { mode: 1, x: t[0]!.pageX, y: t[0]!.pageY, tx: v.tx, ty: v.ty });
+          v.tx = h.tx + t[0]!.pageX - h.x;
+          v.ty = h.ty + t[0]!.pageY - h.y;
+        }
+        apply();
+      },
+      onPanResponderRelease: () => {
+        hand.current.mode = 0;
+      },
+      onPanResponderTerminate: () => {
+        hand.current.mode = 0;
+      },
+    });
+  }, [apply]);
+
+  // ---------- changes ----------
+
+  async function rebuild() {
+    setWorking(true);
+    setError(null);
+    try {
+      setData(await api.rebuildAtlas());
+    } catch (err) {
+      setError(errorText(err));
+    } finally {
+      setWorking(false);
+    }
+  }
+
+  async function change(patch: EntityPatch) {
+    if (!picked) return;
+    setError(null);
+    try {
+      await api.updateEntity(picked, patch);
+      if (patch.hidden) setPicked(null);
+      else setDetail(await api.entity(picked));
+      await load();
+    } catch (err) {
+      setError(errorText(err));
+    }
+  }
+
+  const empty = data && data.nodes.length === 0;
+
+  return (
+    <View style={s.screen}>
+      <View style={s.bar}>
+        <Pressable onPress={onOpenPresence} style={s.barOrb} accessibilityRole="button" accessibilityLabel="Back to Presence">
+          <Orb size={30} thinking={busy} />
+        </Pressable>
+        <Text style={s.barTitle}>Atlas</Text>
+        <Pressable style={[s.chip, working && s.dim]} disabled={working} onPress={() => void rebuild()} accessibilityRole="button" accessibilityHint="Asks the model to find people, projects and topics in your normal memories. Private ones are never sent.">
+          <Text style={s.chipText}>{working ? 'Looking…' : 'Look for more'}</Text>
+        </Pressable>
+        <Pressable style={[s.chip, s.chipGold, busy && s.dim]} disabled={busy} onPress={onReview} accessibilityRole="button">
+          <Text style={[s.chipText, s.chipGoldText]}>Review my week</Text>
+        </Pressable>
+      </View>
+
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} style={s.kinds} contentContainerStyle={s.kindsBody}>
+        {KINDS.map((k) => {
+          const on = show.has(k);
+          return (
+            <Pressable
+              key={k}
+              style={[s.chip, on && { backgroundColor: TONE[k], borderColor: TONE[k] }]}
+              accessibilityRole="button"
+              accessibilityState={{ selected: on }}
+              onPress={() =>
+                setShow((old) => {
+                  const next = new Set(old);
+                  if (next.has(k)) next.delete(k);
+                  else next.add(k);
+                  return next;
+                })
+              }
+            >
+              <Text style={[s.chipText, on && { color: INK[k] }]}>{LABEL[k]}</Text>
+            </Pressable>
+          );
+        })}
+      </ScrollView>
+
+      {error ? (
+        <Text style={s.error} accessibilityRole="alert">
+          {error}
+        </Text>
+      ) : null}
+
+      <View ref={frame} style={s.frame} onLayout={onFrame} {...pan.panHandlers}>
+        <Pressable style={StyleSheet.absoluteFill} onPress={() => setPicked(null)} accessibilityLabel="Map background" />
+        {empty ? (
+          <Text style={s.empty}>Nothing on the map yet. It fills in as you tell me about the people and projects in your life, and from connected sources. “Look for more” asks the model to find them in what is already here.</Text>
+        ) : null}
+        <Animated.View pointerEvents="box-none" style={[s.canvas, { opacity: placed ? 1 : 0, transform: [{ translateX: tx }, { translateY: ty }, { scale }] }]}>
+          {data?.edges
+            .filter((e) => visible.has(e.a) && visible.has(e.b))
+            .map((e) => {
+              const a = pos.get(e.a)!;
+              const b = pos.get(e.b)!;
+              const len = Math.hypot(b.x - a.x, b.y - a.y);
+              const thick = Math.min(5, 0.8 + e.weight * 0.6);
+              const lit = picked !== null && (e.a === picked || e.b === picked);
+              return (
+                <View
+                  key={`${e.a}-${e.b}`}
+                  pointerEvents="none"
+                  style={{
+                    position: 'absolute',
+                    left: (a.x + b.x) / 2 - len / 2,
+                    top: (a.y + b.y) / 2 - thick / 2,
+                    width: len,
+                    height: thick,
+                    borderRadius: thick / 2,
+                    backgroundColor: lit ? c.gold : c.line,
+                    opacity: picked && !lit ? 0.25 : 1,
+                    transform: [{ rotate: `${Math.atan2(b.y - a.y, b.x - a.x)}rad` }],
+                  }}
+                />
+              );
+            })}
+          {data?.nodes
+            .filter((n) => visible.has(n.id))
+            .map((n) => {
+              const p = pos.get(n.id)!;
+              const r = atlasNodeSize(n);
+              const dim = picked !== null && picked !== n.id && !near.has(n.id);
+              return (
+                <View key={n.id} pointerEvents="box-none" style={[s.node, { left: p.x - 70, top: p.y - r, opacity: dim ? 0.25 : 1 }]}>
+                  <Pressable
+                    hitSlop={Math.max(4, 22 - r)}
+                    onPress={() => setPicked(n.id)}
+                    accessibilityRole="button"
+                    accessibilityLabel={n.me ? `You, ${n.factCount} memories about you` : `${n.name}, ${n.kind}, ${n.factCount} memories, ${n.itemCount} items`}
+                    accessibilityState={{ selected: picked === n.id }}
+                    style={[s.dot, { width: r * 2, height: r * 2, borderRadius: r, backgroundColor: TONE[n.kind] }, n.me && s.dotMe, picked === n.id && s.dotPicked]}
+                  />
+                  <Text style={[s.nodeText, n.me && s.nodeTextMe]} numberOfLines={1} pointerEvents="none">
+                    {n.name}
+                  </Text>
+                </View>
+              );
+            })}
+        </Animated.View>
+      </View>
+
+      {picked ? (
+        <View style={s.sheet} accessibilityLiveRegion="polite">
+          {!detail ? (
+            <Text style={s.hint}>…</Text>
+          ) : (
+            <ScrollView contentContainerStyle={s.sheetBody} keyboardShouldPersistTaps="handled">
+              <View style={s.sheetHead}>
+                {detail.node.me ? (
+                  <Text style={s.name}>Me</Text>
+                ) : (
+                <TextInput
+                  key={detail.node.id + detail.node.name}
+                  style={s.name}
+                  defaultValue={detail.node.name}
+                  maxLength={60}
+                  returnKeyType="done"
+                  accessibilityLabel="Name"
+                  onSubmitEditing={(e) => {
+                    const name = e.nativeEvent.text.trim();
+                    if (name.length >= 2 && name !== detail.node.name) void change({ name });
+                  }}
+                />
+                )}
+                <Pressable style={s.close} onPress={() => setPicked(null)} accessibilityRole="button" accessibilityLabel="Close">
+                  <Text style={s.chipText}>✕</Text>
+                </Pressable>
+              </View>
+              {detail.node.me ? <Text style={s.hint}>You, in the middle of your map. The lines go to the people, projects and topics your own memories mention.</Text> : null}
+              <View style={s.row}>
+                {(detail.node.me ? [] : KINDS).map((k) => {
+                  const on = detail.node.kind === k;
+                  return (
+                    <Pressable key={k} style={[s.chip, s.small, on && { backgroundColor: TONE[k], borderColor: TONE[k] }]} disabled={on} onPress={() => void change({ kind: k })} accessibilityRole="button" accessibilityState={{ selected: on }}>
+                      <Text style={[s.smallText, on && { color: INK[k] }]}>{k}</Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+              {detail.aliases.length > 0 ? <Text style={s.hint}>Also matched as: {detail.aliases.join(', ')}</Text> : null}
+              <View style={s.row}>
+                <Pressable style={[s.chip, s.chipGold]} onPress={() => onTalk({ id: detail.node.id, name: detail.node.name })} accessibilityRole="button">
+                  <Text style={[s.chipText, s.chipGoldText]}>Talk about this</Text>
+                </Pressable>
+                {detail.node.me ? null : confirmHide ? (
+                  <Pressable style={[s.chip, s.danger]} onPress={() => void change({ hidden: true })} accessibilityRole="button">
+                    <Text style={[s.chipText, { color: c.clay }]}>Yes, take it off the map</Text>
+                  </Pressable>
+                ) : (
+                  <Pressable style={s.chip} onPress={() => setConfirmHide(true)} accessibilityRole="button">
+                    <Text style={s.chipText}>Take off the map</Text>
+                  </Pressable>
+                )}
+              </View>
+
+              {detail.related.length > 0 ? (
+                <>
+                  <Text style={s.h2}>Connected to</Text>
+                  <View style={s.row}>
+                    {detail.related.map((r) => (
+                      <Pressable key={r.id} style={[s.chip, s.small, r.id === ME_ID ? s.chipMe : { backgroundColor: TONE[r.kind], borderColor: TONE[r.kind] }]} onPress={() => setPicked(r.id)} accessibilityRole="button">
+                        <Text style={[s.smallText, { color: r.id === ME_ID ? '#1b1206' : INK[r.kind] }]}>{r.name}</Text>
+                      </Pressable>
+                    ))}
+                  </View>
+                </>
+              ) : null}
+
+              <Text style={s.h2}>{detail.node.me ? 'What you told me about you' : 'What you told me'} ({detail.node.factCount})</Text>
+              {detail.facts.length === 0 ? <Text style={s.hint}>Nothing in memory names this yet.</Text> : null}
+              {detail.facts.map((f) => (
+                <Text key={f.id} style={s.fact}>
+                  {f.subject !== 'You' ? <Text style={s.factSrc}>{f.subject} · </Text> : null}
+                  {f.text}
+                  {f.sensitivity === 'private' ? <Text style={s.private}>  private</Text> : null}
+                </Text>
+              ))}
+
+              {detail.node.me ? null : <Text style={s.h2}>From your sources ({detail.node.itemCount})</Text>}
+              {!detail.node.me && detail.items.length === 0 ? <Text style={s.hint}>No connected note, card, event or email mentions this.</Text> : null}
+              {detail.items.map((it) => {
+                const url = it.url && it.url.startsWith('https://') ? it.url : null;
+                return (
+                  <Text key={it.id} style={s.fact}>
+                    <Text style={s.factSrc}>
+                      {it.source} · {it.place} ·{' '}
+                    </Text>
+                    {url ? (
+                      <Text style={s.link} onPress={() => void Linking.openURL(url)} accessibilityRole="link">
+                        {it.title}
+                      </Text>
+                    ) : (
+                      it.title
+                    )}
+                    {it.sensitivity === 'private' ? <Text style={s.private}>  private</Text> : null}
+                  </Text>
+                );
+              })}
+            </ScrollView>
+          )}
+        </View>
+      ) : null}
+    </View>
+  );
+}
+
+const s = StyleSheet.create({
+  screen: { flex: 1, backgroundColor: c.bg, paddingTop: TOP },
+  dim: { opacity: 0.5 },
+  bar: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 14, paddingBottom: 10, borderBottomColor: c.line, borderBottomWidth: 1 },
+  barOrb: { padding: 4 },
+  barTitle: { color: c.text, fontFamily: serif, fontSize: 20, flex: 1 },
+  kinds: { flexGrow: 0 },
+  kindsBody: { gap: 8, paddingHorizontal: 14, paddingVertical: 10 },
+  chip: { borderColor: c.line, borderWidth: 1, borderRadius: 999, paddingVertical: 7, paddingHorizontal: 13 },
+  chipText: { color: c.text, fontSize: 13 },
+  chipGold: { backgroundColor: c.gold, borderColor: c.gold },
+  chipGoldText: { color: '#1b1206', fontWeight: '600' },
+  danger: { borderColor: c.clay },
+  small: { paddingVertical: 5, paddingHorizontal: 10 },
+  smallText: { color: c.muted, fontSize: 12 },
+  error: { color: c.clay, fontSize: 13, paddingHorizontal: 16, paddingBottom: 6 },
+  frame: { flex: 1, overflow: 'hidden' },
+  empty: { color: c.muted, fontSize: 14, lineHeight: 21, padding: 24, textAlign: 'center' },
+  canvas: { position: 'absolute', left: 0, top: 0, width: W, height: H },
+  node: { position: 'absolute', width: 140, alignItems: 'center' },
+  dot: { borderWidth: 2, borderColor: c.bg },
+  dotMe: { backgroundColor: c.text, borderColor: c.gold, borderWidth: 4 },
+  nodeTextMe: { fontSize: 15, fontWeight: '600' },
+  chipMe: { backgroundColor: c.text, borderColor: c.gold },
+  dotPicked: { borderColor: c.text, borderWidth: 3 },
+  nodeText: { color: c.text, fontSize: 13, marginTop: 2, textShadowColor: c.bg, textShadowRadius: 3 },
+  sheet: { position: 'absolute', left: 0, right: 0, bottom: 0, maxHeight: '48%', backgroundColor: c.panel, borderTopColor: c.line, borderTopWidth: 1, borderTopLeftRadius: 18, borderTopRightRadius: 18 },
+  sheetBody: { padding: 16, paddingBottom: 34, gap: 9 },
+  sheetHead: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  name: { flex: 1, color: c.text, fontFamily: serif, fontSize: 22, paddingVertical: 2 },
+  close: { borderColor: c.line, borderWidth: 1, borderRadius: 999, width: 34, height: 34, alignItems: 'center', justifyContent: 'center' },
+  row: { flexDirection: 'row', flexWrap: 'wrap', gap: 7 },
+  h2: { color: c.muted, fontSize: 11, letterSpacing: 1, textTransform: 'uppercase', marginTop: 8 },
+  hint: { color: c.muted, fontSize: 13, padding: 2 },
+  fact: { color: c.text, fontSize: 14, lineHeight: 20 },
+  factSrc: { color: c.muted },
+  private: { color: c.clay, fontSize: 11 },
+  link: { color: c.lapis, textDecorationLine: 'underline' },
+});

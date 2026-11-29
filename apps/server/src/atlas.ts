@@ -69,6 +69,17 @@ export function coOccurrence(links: { entityId: string; targetId: string }[]): {
   return [...weight].map(([k, w]) => ({ a: k.split('|')[0]!, b: k.split('|')[1]!, weight: w })).sort((x, y) => y.weight - x.weight);
 }
 
+/** The owner's place on the map. Not a stored entity: it is worked out from the memories that are about them. */
+export const ME_ID = 'me';
+export const isAboutOwner = (subject: string) => subject.trim().toLowerCase() === 'you';
+
+/** Lines from the owner to each entity that one of their own memories mentions, weighted by how many do. */
+export function ownerEdges(links: { entityId: string; targetId: string }[], ownerFactIds: Set<string>): { a: string; b: string; weight: number }[] {
+  const weight = new Map<string, number>();
+  for (const l of links) if (ownerFactIds.has(l.targetId)) weight.set(l.entityId, (weight.get(l.entityId) ?? 0) + 1);
+  return [...weight].map(([id, w]) => ({ a: ME_ID, b: id, weight: w })).sort((x, y) => y.weight - x.weight);
+}
+
 export const EntityList = z.object({
   entities: z.array(z.object({ name: z.string(), kind: z.enum(ENTITY_KINDS), aliases: z.array(z.string()) })),
 });

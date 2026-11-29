@@ -1,7 +1,7 @@
 import { EntityPatch, type Atlas, type AtlasNode, type EntityDetail } from '@ai-assist/core';
 import { and, desc, eq, inArray, isNull, sql as dsql } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
-import { buildMatcher, coOccurrence, ENTITIES_SYSTEM, entitiesPrompt, entityKey, EntityList, guessKind, usableName, type EntityKind } from './atlas.ts';
+import { buildMatcher, coOccurrence, ENTITIES_SYSTEM, entitiesPrompt, entityKey, EntityList, guessKind, isAboutOwner, ME_ID, ownerEdges, usableName, type EntityKind } from './atlas.ts';
 import type { Db } from './db/index.ts';
 import { connectors, entities, entityLinks, facts, items } from './db/schema.ts';
 import { HttpError, type Ctx } from './http.ts';
@@ -12,8 +12,19 @@ const isUuid = (s: string) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-
 const RELINK_AFTER_MS = 2 * 60_000;
 const MAX_ENTITIES = 300;
 
+/** The memories that are about the owner themselves (their subject is "You"). */
+async function ownerFacts(db: Db, userId: string) {
+  return db
+    .select()
+    .from(facts)
+    .where(and(eq(facts.userId, userId), isNull(facts.deletedAt), dsql`lower(trim(${facts.subject})) = 'you'`))
+    .orderBy(desc(facts.updatedAt));
+}
+
 /** The memories and items that mention an entity, for scoping a conversation to it. Null if it is not the owner's. */
-export async function entityScope(db: Db, userId: string, entityId: string): Promise<{ name: string; kind: EntityKind; factIds: Set<string>; itemIds: Set<string> } | null> {
+export async function entityScope(db: Db, userId: string, entityId: string): Promise<{ name: string; kind: EntityKind; me?: boolean; factIds: Set<string>; itemIds: Set<string> } | null> {
+  if (entityId === ME_ID) return { name: 'Me', kind: 'person', me: true, factIds: new Set((await ownerFacts(db, userId)).map((f) => f.id)), itemIds: new Set() };
+  if (!isUuid(entityId)) return null;
   const [row] = await db.select().from(entities).where(and(eq(entities.id, entityId), eq(entities.userId, userId))).limit(1);
   if (!row) return null;
   const links = await db.select().from(entityLinks).where(eq(entityLinks.entityId, row.id));
@@ -45,7 +56,7 @@ export function atlasRoutes(app: FastifyInstance, ctx: Ctx) {
   /** Entities that need no model: who and what memories are about, and the Trello boards being read. */
   async function seed(userId: string) {
     const subjects = await db.selectDistinct({ subject: facts.subject }).from(facts).where(and(eq(facts.userId, userId), isNull(facts.deletedAt)));
-    for (const { subject } of subjects) if (subject.trim().toLowerCase() !== 'you') await add(userId, subject, guessKind(subject), 'memory');
+    for (const { subject } of subjects) if (!isAboutOwner(subject)) await add(userId, subject, guessKind(subject), 'memory');
     const sources = await db.select({ config: connectors.config }).from(connectors).where(and(eq(connectors.userId, userId), eq(connectors.kind, 'trello')));
     for (const s of sources) for (const board of s.config.boards ?? []) await add(userId, board.name, 'project', 'source');
   }
@@ -94,7 +105,12 @@ export function atlasRoutes(app: FastifyInstance, ctx: Ctx) {
     const shown = await nodes(userId);
     const ids = new Set(shown.map((n) => n.id));
     const links = shown.length ? await db.select({ entityId: entityLinks.entityId, targetId: entityLinks.targetId }).from(entityLinks).where(inArray(entityLinks.entityId, [...ids])) : [];
-    return { nodes: shown, edges: coOccurrence(links).slice(0, 400) };
+    const edges = coOccurrence(links);
+    // The owner sits in the middle, joined to whoever and whatever their own memories name.
+    const mine = await ownerFacts(db, userId);
+    if (mine.length === 0) return { nodes: shown, edges: edges.slice(0, 400) };
+    const me: AtlasNode = { id: ME_ID, name: 'Me', kind: 'person', factCount: mine.length, itemCount: 0, me: true };
+    return { nodes: [me, ...shown], edges: [...ownerEdges(links, new Set(mine.map((f) => f.id))), ...edges].slice(0, 400) };
   }
 
   app.get('/atlas', async (req): Promise<Atlas> => atlas((await ctx.requireUser(req)).id));
@@ -139,8 +155,28 @@ export function atlasRoutes(app: FastifyInstance, ctx: Ctx) {
     return row;
   }
 
+  const related = (map: Atlas, id: string) => {
+    const names = new Map(map.nodes.map((n) => [n.id, n]));
+    return map.edges
+      .filter((e) => e.a === id || e.b === id)
+      .map((e) => ({ other: names.get(e.a === id ? e.b : e.a), weight: e.weight }))
+      .filter((r) => r.other)
+      .slice(0, 12)
+      .map((r) => ({ id: r.other!.id, name: r.other!.name, kind: r.other!.kind, weight: r.weight }));
+  };
+
   app.get<{ Params: { id: string } }>('/atlas/:id', async (req): Promise<EntityDetail> => {
     const user = await ctx.requireUser(req);
+    if (req.params.id === ME_ID) {
+      const mine = await ownerFacts(db, user.id);
+      return {
+        node: { id: ME_ID, name: 'Me', kind: 'person', factCount: mine.length, itemCount: 0, me: true },
+        aliases: [],
+        facts: mine.slice(0, 60).map((f) => ({ id: f.id, text: f.text, subject: f.subject, sensitivity: f.sensitivity })),
+        items: [],
+        related: related(await atlas(user.id), ME_ID),
+      };
+    }
     const row = await find(user.id, req.params.id);
     const links = await db.select().from(entityLinks).where(eq(entityLinks.entityId, row.id));
     const factIds = links.filter((l) => l.targetKind === 'fact').map((l) => l.targetId);
@@ -149,8 +185,6 @@ export function atlasRoutes(app: FastifyInstance, ctx: Ctx) {
     const itemRows = itemIds.length
       ? await db.select({ i: items, source: connectors.name }).from(items).innerJoin(connectors, eq(connectors.id, items.connectorId)).where(inArray(items.id, itemIds)).orderBy(desc(items.sourceUpdatedAt)).limit(40)
       : [];
-    const map = await atlas(user.id);
-    const names = new Map(map.nodes.map((n) => [n.id, n]));
     return {
       node: { id: row.id, name: row.name, kind: row.kind, factCount: factIds.length, itemCount: itemIds.length },
       aliases: row.aliases,
@@ -168,18 +202,14 @@ export function atlasRoutes(app: FastifyInstance, ctx: Ctx) {
         done: i.done,
         updatedAt: i.sourceUpdatedAt.toISOString(),
       })),
-      related: map.edges
-        .filter((e) => e.a === row.id || e.b === row.id)
-        .map((e) => ({ other: names.get(e.a === row.id ? e.b : e.a), weight: e.weight }))
-        .filter((r) => r.other)
-        .slice(0, 12)
-        .map((r) => ({ id: r.other!.id, name: r.other!.name, kind: r.other!.kind, weight: r.weight })),
+      related: related(await atlas(user.id), row.id),
     };
   });
 
   // Rename, re-file, or take something off the map. Hidden entities stay hidden through rebuilds.
   app.patch<{ Params: { id: string } }>('/atlas/:id', async (req): Promise<AtlasNode> => {
     const user = await ctx.requireUser(req);
+    if (req.params.id === ME_ID) throw new HttpError(400, 'invalid_input', 'Your own place on the map cannot be renamed or removed.');
     const row = await find(user.id, req.params.id);
     const patch = EntityPatch.parse(req.body);
     const set: Partial<typeof entities.$inferInsert> = {};

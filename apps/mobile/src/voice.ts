@@ -144,6 +144,20 @@ export function useVoice(api: Client, getToken: () => string | null) {
     [api, auth, recorder],
   );
 
-  return { available: Boolean(status?.provider), hasVoice: Boolean(status?.voiceId), recording, transcribing, playing, error, start, stop, play, stopPlaying };
+  /** Drops what is being recorded without sending it, for when the touch turned out to be a gesture. */
+  const cancel = useCallback(async () => {
+    if (!held.current) return;
+    held.current = false;
+    const was = started.current;
+    started.current = 0;
+    setRecording(false);
+    if (!was) return;
+    try {
+      await recorder.stop();
+      await setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true });
+    } catch {}
+  }, [recorder]);
+
+  return { available: Boolean(status?.provider), hasVoice: Boolean(status?.voiceId), recording, transcribing, playing, error, start, stop, cancel, play, stopPlaying };
 }
 export type VoiceControls = ReturnType<typeof useVoice>;

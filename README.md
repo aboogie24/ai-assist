@@ -91,7 +91,7 @@ To wipe everything, uploaded files included, and start unclaimed again: `docker 
   Both Google sources need your own OAuth client: see "Connecting Google" below.
   Everything is copied to your server, passed through the filter layer, and re-read every 15 minutes or on "Read again now". For each message, up to eight notes, cards, events or emails that match your words go to the model along with your memories; private ones are held back until you allow them for that answer. Each source has a default tag (private or normal) you can switch. Disconnecting removes everything that source brought in.
 - **Brief.** "Brief me" on the Stream asks for a brief built from your calendar and cards due or overdue in the coming week, and anything changed or received in the last three days.
-- **Atlas.** The third lens: the people, projects, topics, places and organisations in your memories and connected sources, drawn as a map. Things mentioned together are joined. Pick one to see what you told her about it, which notes, cards, events and emails mention it, and what it connects to; rename it, change its kind, or take it off the map. The map starts from who and what your memories are about and your Trello boards. "Look for more" asks the model to find others, and for that it is sent only your normal memories and the titles of normal items. Matching names to private notes and mail happens on your server.
+- **Atlas.** The third lens: the people, projects, topics, places and organisations in your memories and connected sources, drawn as a map. Things mentioned together are joined. You are in the middle as **Me**, joined to whoever and whatever your own memories mention; open it to see what she knows that is just about you. Pick one to see what you told her about it, which notes, cards, events and emails mention it, and what it connects to; rename it, change its kind, or take it off the map. The map starts from who and what your memories are about and your Trello boards. "Look for more" asks the model to find others, and for that it is sent only your normal memories and the titles of normal items. Matching names to private notes and mail happens on your server.
 - **Talk about one thing.** "Talk about this" on the Atlas scopes the Stream to that person or project: what mentions it goes to her first, under the same privacy gate.
 - **Review my week.** On the Atlas. She is given the last seven days of memory changes and conversation openings, what changed in your sources, and the week ahead, and writes a short review on the deep model.
 - **Talk.** Replies stream as she writes. Each reply shows which model answered.
@@ -112,7 +112,7 @@ To wipe everything, uploaded files included, and start unclaimed again: `docker 
 - Apple Reminders. Mail older than 14 days and attachments. Connections and the brief on mobile (the phone still benefits: answers there use connected notes and cards too).
 - A scheduled morning brief, and embeddings for notes: matching is by keyword, so a note that uses different words from your question is missed.
 - Connected items in the JSON export (they can be re-read from the source).
-- The Atlas on mobile, a scheduled weekly review, and merging duplicate memories.
+- A scheduled weekly review, and merging duplicate memories.
 - Delete everything.
 
 ### Connecting Google
@@ -175,7 +175,7 @@ pnpm dev:mobile
 
 Open it in Expo Go or a simulator and sign in with the same password. For the server address use `http://localhost:4000` in a simulator on this machine, or `http://<this-machine-ip>:4000` on a phone on the same Wi-Fi. The web address (port 3000) works too.
 
-The app opens on **Presence**: the orb, one question, one answer. Swipe up (or tap "Your day") for the **Stream**, the same timeline as the web; tap the orb to go back. Both were run in the iOS simulator against the mock model. Hold the orb to talk; the reply is spoken if a voice is chosen. Voice was run in the simulator against the mock speech provider. Not done on mobile yet: choosing the voice (do it on the web under Me), adding files, "Talk into this", and the Me page. Android has not been run.
+The app opens on **Presence**: the orb, one question, one answer. Swipe up (or tap "Your day") for the **Stream**, the same timeline as the web; tap the orb to go back. Both were run in the iOS simulator against the mock model. Spread two fingers apart on Presence (or tap "Atlas") for the **Atlas**: pinch to zoom, drag to move, tap a person or project to open it, then "Talk about this" to take it back to Presence, or "Review my week". The Atlas was run in the iOS simulator with sample data and the mock model. Hold the orb to talk; the reply is spoken if a voice is chosen. Voice was run in the simulator against the mock speech provider. Not done on mobile yet: choosing the voice (do it on the web under Me), adding files, "Talk into this", and the Me page. Android has not been run.
 
 ## Roadmap
 
