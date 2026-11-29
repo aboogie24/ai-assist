@@ -301,8 +301,11 @@ export type AtlasNode = z.infer<typeof AtlasNode>;
 
 export const Atlas = z.object({
   nodes: z.array(AtlasNode),
-  /** Two entities mentioned by the same memory or item; weight is how many times. */
-  edges: z.array(z.object({ a: z.string(), b: z.string(), weight: z.number() })),
+  /**
+   * Two entities mentioned by the same memory or item; weight is how many times. `source` marks a line from
+   * the owner to something no memory names, known only from their notes, cards, calendar or mail.
+   */
+  edges: z.array(z.object({ a: z.string(), b: z.string(), weight: z.number(), source: z.boolean().optional() })),
 });
 export type Atlas = z.infer<typeof Atlas>;
 

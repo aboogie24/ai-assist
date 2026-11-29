@@ -246,6 +246,7 @@ ol.steps code { overflow-wrap: anywhere; }
 .atlas-name select { width: auto; }
 .atlas-map .edge { stroke: var(--line); }
 .atlas-map .edge.lit { stroke: var(--gold); }
+.atlas-map .edge.source { stroke-dasharray: 5 6; }
 .atlas-map .edge.dim, .atlas-map .node.dim { opacity: 0.25; }
 .atlas-map .node { cursor: pointer; outline: none; }
 .atlas-map .node circle { stroke: var(--bg); stroke-width: 2; }

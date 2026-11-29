@@ -1,9 +1,9 @@
 import { EntityPatch, type Atlas, type AtlasNode, type EntityDetail } from '@ai-assist/core';
 import { and, desc, eq, inArray, isNull, sql as dsql } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
-import { buildMatcher, coOccurrence, ENTITIES_SYSTEM, entitiesPrompt, entityKey, EntityList, guessKind, isAboutOwner, ME_ID, ownerEdges, usableName, type EntityKind } from './atlas.ts';
+import { buildMatcher, coOccurrence, ENTITIES_SYSTEM, entitiesPrompt, entityKey, EntityList, guessKind, isAboutOwner, ME_ID, namesInMemories, ownerEdges, peopleFromSources, sameNameish, usableName, type EntityKind } from './atlas.ts';
 import type { Db } from './db/index.ts';
-import { connectors, entities, entityLinks, facts, items } from './db/schema.ts';
+import { connectors, entities, entityLinks, facts, items, users } from './db/schema.ts';
 import { HttpError, type Ctx } from './http.ts';
 import { logCall, monthSpendUsd } from './store.ts';
 
@@ -57,8 +57,55 @@ export function atlasRoutes(app: FastifyInstance, ctx: Ctx) {
   async function seed(userId: string) {
     const subjects = await db.selectDistinct({ subject: facts.subject }).from(facts).where(and(eq(facts.userId, userId), isNull(facts.deletedAt)));
     for (const { subject } of subjects) if (!isAboutOwner(subject)) await add(userId, subject, guessKind(subject), 'memory');
+    await seedNames(userId);
     const sources = await db.select({ config: connectors.config }).from(connectors).where(and(eq(connectors.userId, userId), eq(connectors.kind, 'trello')));
     for (const s of sources) for (const board of s.config.boards ?? []) await add(userId, board.name, 'project', 'source');
+    await seedPeople(userId);
+  }
+
+  /**
+   * People and places named inside memories, whoever the memory is filed under. Read on this server, so a
+   * private memory ("my children are ...") puts its people on the map without being shown to any model.
+   */
+  async function seedNames(userId: string) {
+    const rows = await db.select({ text: facts.text }).from(facts).where(and(eq(facts.userId, userId), isNull(facts.deletedAt))).orderBy(desc(facts.updatedAt)).limit(2000);
+    const [owner] = await db.select({ name: users.name }).from(users).where(eq(users.id, userId)).limit(1);
+    const known = await db.select({ name: entities.name, aliases: entities.aliases }).from(entities).where(eq(entities.userId, userId));
+    const taken = known.flatMap((e) => [e.name, ...e.aliases]);
+    let room = MAX_ENTITIES - known.length;
+    for (const found of namesInMemories(rows.map((r) => r.text))) {
+      if (room <= 0) break;
+      if ((owner?.name && sameNameish(found.name, owner.name)) || taken.some((t) => sameNameish(found.name, t))) continue;
+      await add(userId, found.name, found.kind, 'memory', found.aliases);
+      taken.push(found.name, ...found.aliases);
+      room -= 1;
+    }
+  }
+
+  /**
+   * People the owner exchanges mail or shares events with, seen more than once. Read from the stored items
+   * on this server with no model call, so private mail adds names to the map without leaving the machine.
+   */
+  async function seedPeople(userId: string) {
+    const rows = await db
+      .select({ kind: items.kind, text: dsql<string>`left(${items.text}, 1500)` })
+      .from(items)
+      .where(and(eq(items.userId, userId), inArray(items.kind, ['email', 'event'])))
+      .orderBy(desc(items.sourceUpdatedAt))
+      .limit(3000);
+    if (rows.length === 0) return;
+    const [owner] = await db.select({ name: users.name }).from(users).where(eq(users.id, userId)).limit(1);
+    const known = await db.select({ name: entities.name, aliases: entities.aliases }).from(entities).where(eq(entities.userId, userId));
+    const taken = known.flatMap((e) => [e.name, ...e.aliases]);
+    let room = MAX_ENTITIES - known.length;
+    for (const name of peopleFromSources(rows, { ownerName: owner?.name })) {
+      if (room <= 0) break;
+      // Someone already on the map under part of this name (a "Dana" from memory, a renamed or hidden entry) is left as they are.
+      if ((owner?.name && sameNameish(name, owner.name)) || taken.some((t) => sameNameish(name, t))) continue;
+      await add(userId, name, 'person', 'source');
+      taken.push(name);
+      room -= 1;
+    }
   }
 
   /** Finds every mention of every entity in memories and connected items. All on this server. */
@@ -104,13 +151,14 @@ export function atlasRoutes(app: FastifyInstance, ctx: Ctx) {
     if (Date.now() - (linkedAt.get(userId) ?? 0) > RELINK_AFTER_MS) await relink(userId);
     const shown = await nodes(userId);
     const ids = new Set(shown.map((n) => n.id));
-    const links = shown.length ? await db.select({ entityId: entityLinks.entityId, targetId: entityLinks.targetId }).from(entityLinks).where(inArray(entityLinks.entityId, [...ids])) : [];
+    const links = shown.length ? await db.select({ entityId: entityLinks.entityId, targetId: entityLinks.targetId, targetKind: entityLinks.targetKind }).from(entityLinks).where(inArray(entityLinks.entityId, [...ids])) : [];
     const edges = coOccurrence(links);
-    // The owner sits in the middle, joined to whoever and whatever their own memories name.
+    // The owner sits in the middle, joined to everything on the map: by memory, or failing that by their sources.
     const mine = await ownerFacts(db, userId);
-    if (mine.length === 0) return { nodes: shown, edges: edges.slice(0, 400) };
+    const mineTo = ownerEdges(links);
+    if (mine.length === 0 && mineTo.length === 0) return { nodes: shown, edges: edges.slice(0, 400) };
     const me: AtlasNode = { id: ME_ID, name: 'Me', kind: 'person', factCount: mine.length, itemCount: 0, me: true };
-    return { nodes: [me, ...shown], edges: [...ownerEdges(links, new Set(mine.map((f) => f.id))), ...edges].slice(0, 400) };
+    return { nodes: [me, ...shown], edges: [...mineTo, ...edges].slice(0, 400) };
   }
 
   app.get('/atlas', async (req): Promise<Atlas> => atlas((await ctx.requireUser(req)).id));

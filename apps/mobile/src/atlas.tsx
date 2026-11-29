@@ -256,6 +256,7 @@ export function Atlas({
               const len = Math.hypot(b.x - a.x, b.y - a.y);
               const thick = Math.min(5, 0.8 + e.weight * 0.6);
               const lit = picked !== null && (e.a === picked || e.b === picked);
+              const tone = lit ? c.gold : c.line;
               return (
                 <View
                   key={`${e.a}-${e.b}`}
@@ -267,11 +268,16 @@ export function Atlas({
                     width: len,
                     height: thick,
                     borderRadius: thick / 2,
-                    backgroundColor: lit ? c.gold : c.line,
+                    backgroundColor: e.source ? 'transparent' : tone,
                     opacity: picked && !lit ? 0.25 : 1,
                     transform: [{ rotate: `${Math.atan2(b.y - a.y, b.x - a.x)}rad` }],
+                    flexDirection: 'row',
+                    overflow: 'hidden',
                   }}
-                />
+                >
+                  {/* Found only in a source, not in anything you told her: drawn as dashes. */}
+                  {e.source ? Array.from({ length: Math.ceil(len / 11) }, (_, i) => <View key={i} style={{ width: 5, height: thick, marginRight: 6, backgroundColor: tone }} />) : null}
+                </View>
               );
             })}
           {data?.nodes
@@ -326,7 +332,7 @@ export function Atlas({
                   <Text style={s.chipText}>✕</Text>
                 </Pressable>
               </View>
-              {detail.node.me ? <Text style={s.hint}>You, in the middle of your map. The lines go to the people, projects and topics your own memories mention.</Text> : null}
+              {detail.node.me ? <Text style={s.hint}>You, in the middle of your map. Solid lines go to the people, projects and topics in what you have told me. Dashed lines go to ones I only found in your notes, cards, calendar or mail.</Text> : null}
               <View style={s.row}>
                 {(detail.node.me ? [] : KINDS).map((k) => {
                   const on = detail.node.kind === k;

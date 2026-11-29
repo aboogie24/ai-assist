@@ -73,11 +73,155 @@ export function coOccurrence(links: { entityId: string; targetId: string }[]): {
 export const ME_ID = 'me';
 export const isAboutOwner = (subject: string) => subject.trim().toLowerCase() === 'you';
 
-/** Lines from the owner to each entity that one of their own memories mentions, weighted by how many do. */
-export function ownerEdges(links: { entityId: string; targetId: string }[], ownerFactIds: Set<string>): { a: string; b: string; weight: number }[] {
-  const weight = new Map<string, number>();
-  for (const l of links) if (ownerFactIds.has(l.targetId)) weight.set(l.entityId, (weight.get(l.entityId) ?? 0) + 1);
-  return [...weight].map(([id, w]) => ({ a: ME_ID, b: id, weight: w })).sort((x, y) => y.weight - x.weight);
+/**
+ * Lines from the owner to every entity on the map. Every memory is something the owner told her, whoever
+ * it is about, so "Dana is my manager" joins the owner to Dana, weighted by how many memories name Dana.
+ * An entity no memory names, found only in the owner's notes, cards, calendar or mail, gets a line marked
+ * `source`, weighted by how many of those mention it, so the two kinds can be drawn differently.
+ */
+export function ownerEdges(links: { entityId: string; targetKind: 'fact' | 'item' }[]): { a: string; b: string; weight: number; source?: boolean }[] {
+  const told = new Map<string, number>();
+  const found = new Map<string, number>();
+  for (const l of links) {
+    const into = l.targetKind === 'fact' ? told : found;
+    into.set(l.entityId, (into.get(l.entityId) ?? 0) + 1);
+  }
+  const byWeight = (x: { weight: number }, y: { weight: number }) => y.weight - x.weight;
+  return [
+    ...[...told].map(([id, w]) => ({ a: ME_ID, b: id, weight: w })).sort(byWeight),
+    ...[...found].filter(([id]) => !told.has(id)).map(([id, w]) => ({ a: ME_ID, b: id, weight: w, source: true })).sort(byWeight),
+  ];
+}
+
+// ---------- names inside memories ----------
+
+/** Capitalised words that are not names: sentence openers, pronouns, months, days and the like. */
+const NOT_A_NAME = new Set(
+  `the this that these those there here my your his her their our its i he she they we you it a an and but or so if when while since after before until because although as at in on of for to from with by also both each every some any no not all most many one two three four five six seven eight nine ten
+   owner user monday tuesday wednesday thursday friday saturday sunday january february march april may june july august september october november december
+   today tomorrow yesterday christmas easter thanksgiving mr mrs ms dr prof english spanish french german american british`.split(/\s+/),
+);
+const CAP_WORD = /\p{Lu}\p{Ll}[\p{L}'’-]*/u;
+const NAME_RUN = new RegExp(`${CAP_WORD.source}(?: ${CAP_WORD.source}){0,2}`, 'gu');
+const ALSO_CALLED = new RegExp(`^\\s*[,(]?\\s*(?:also called|also known as|known as|nicknamed|called|aka|a\\.k\\.a\\.)\\s+["“']?(${CAP_WORD.source})`, 'u');
+
+export interface FoundName {
+  name: string;
+  kind: EntityKind;
+  aliases: string[];
+}
+
+/**
+ * The people and places named inside memories, found by their capital letters. A memory filed under the owner
+ * ("has three children: Maya, Theo and Ines") names people who are nobody's subject, and a private memory
+ * is never shown to the model that looks for entities, so without this they would never reach the map.
+ * Runs on the server. "Maya (also called Mimi)" gives Maya the alias Mimi.
+ */
+export function namesInMemories(texts: string[]): FoundName[] {
+  const found = new Map<string, FoundName & { opener: boolean }>();
+  const aliasKeys = new Set<string>();
+  for (const text of texts) {
+    for (const m of text.matchAll(NAME_RUN)) {
+      const at = m.index ?? 0;
+      // Drop openers from the front of a run: "The Falcon" is Falcon, "After Lisbon" is Lisbon.
+      const words = m[0].split(' ');
+      let skipped = 0;
+      while (words.length && NOT_A_NAME.has(words[0]!.toLowerCase())) skipped += words.shift()!.length + 1;
+      while (words.length && NOT_A_NAME.has(words[words.length - 1]!.toLowerCase())) words.pop();
+      const name = words.join(' ');
+      if (!name || !usableName(name)) continue;
+      const before = text.slice(0, at + skipped);
+      // The first word of a sentence is capitalised whatever it is ("Prefers mornings"), so alone it proves nothing.
+      const opener = words.length === 1 && /(?:^|[.!?]\s+)$/.test(before);
+      const after = text.slice(at + m[0].length);
+      const alias = ALSO_CALLED.exec(after)?.[1];
+      const kind: EntityKind = /^\s+(?:project|launch|release|rollout|migration|initiative|programme|program)\b/i.test(after) ? 'project' : /\b(?:in|near|visit(?:ed|ing)?|(?:going|moved|moving|trip|flight|fly(?:ing)?|travell?ing|drive|driving) to)\s+$/i.test(before) ? 'place' : /\b(?:at|works? for|joined)\s+$/i.test(before) ? 'org' : 'person';
+      const key = entityKey(name);
+      const entry = found.get(key) ?? { name, kind, aliases: [], opener: true };
+      entry.opener = entry.opener && opener;
+      // A later mention can say more about what it is than the first did.
+      if (entry.kind === 'person' && kind !== 'person') entry.kind = kind;
+      if (alias && usableName(alias) && entityKey(alias) !== key && !entry.aliases.includes(alias)) {
+        entry.aliases.push(alias);
+        aliasKeys.add(entityKey(alias));
+      }
+      found.set(key, entry);
+    }
+  }
+  return [...found.entries()].filter(([key, e]) => !e.opener && !aliasKeys.has(key)).map(([, { name, kind, aliases }]) => ({ name, kind, aliases }));
+}
+
+// ---------- people found in mail and on the calendar ----------
+
+/** Mailbox names that belong to a system, not a person. */
+const AUTOMATED = /^(?:no[-_.]?reply|do[-_.]?not[-_.]?reply|noreply|notifications?|newsletters?|news|mailer(?:-daemon)?|bounces?|info|hello|hi|support|help|team|billing|receipts?|orders?|updates?|alerts?|marketing|promo(?:tions)?|digest|account|accounts|security|service|admin|postmaster|calendar(?:-notification)?|invites?|jobs?|careers?)(?:[+\-_.].*)?$/i;
+/** Words that show a display name is an organisation or a product, not a person. */
+const NOT_A_PERSON = /\b(?:team|support|notifications?|newsletter|digest|via|from|at|the|inc|llc|ltd|corp|co|bank|airlines?|store|shop|club|group|service|services|news|daily|weekly|alerts?|billing|sales|careers|jobs|security|account|customer|app|hq)\b/i;
+const NAME_WORD = /^\p{Lu}[\p{L}'’-]+$/u;
+
+/**
+ * A display name that reads as a person: two or three capitalised words ("Dana Reyes"), or "Reyes, Dana"
+ * turned the right way round. One word alone is rejected: it is as likely to be a shop as a first name.
+ */
+export function personName(raw: string): string | null {
+  let name = raw.replace(/^["'\s]+|["'\s]+$/g, '').replace(/\s*\([^)]*\)\s*$/, '').replace(/\s+/g, ' ');
+  const flipped = /^([^,]+),\s*([^,]+)$/.exec(name);
+  if (flipped) name = `${flipped[2]} ${flipped[1]}`;
+  if (name.length > 60 || name.includes('@') || NOT_A_PERSON.test(name)) return null;
+  const words = name.split(' ');
+  if (words.length < 2 || words.length > 3 || !words.every((w) => NAME_WORD.test(w))) return null;
+  return name;
+}
+
+/** The people in one "From:" or "To:" line: a display name beside an address that is not a system's. */
+function mailPeople(line: string): string[] {
+  const out: string[] = [];
+  for (const m of line.matchAll(/(?:"([^"]+)"|([^,<"]+?))\s*<([^>\s]+)>/g)) {
+    const local = (m[3] ?? '').split('@')[0] ?? '';
+    const name = AUTOMATED.test(local) ? null : personName(m[1] ?? m[2] ?? '');
+    if (name) out.push(name);
+  }
+  return out;
+}
+
+/**
+ * People worth adding to the map from mail and the calendar: whoever wrote to the owner, whoever the owner
+ * wrote to, and whoever shares an event with them. Newsletters and system senders are left out, and so is
+ * anyone seen only once. Works on the stored text of the owner's own items; nothing is sent anywhere.
+ */
+export function peopleFromSources(items: { kind: string; text: string }[], options: { minSeen?: number; max?: number; ownerName?: string } = {}): string[] {
+  const owner = entityKey(options.ownerName ?? '');
+  const seen = new Map<string, { name: string; count: number }>();
+  for (const item of items) {
+    const head = item.text.slice(0, 1500);
+    let names: string[] = [];
+    if (item.kind === 'email') {
+      const sent = /^Sent by you\.$/m.test(head);
+      const line = new RegExp(`^${sent ? 'To' : 'From'}: (.*)$`, 'm').exec(head)?.[1] ?? '';
+      names = mailPeople(line);
+    } else if (item.kind === 'event') {
+      names = (/^With: (.*)$/m.exec(head)?.[1] ?? '').split(', ').map(personName).filter((n): n is string => n !== null);
+    }
+    for (const name of new Set(names)) {
+      const key = entityKey(name);
+      if (!usableName(name) || key === owner) continue;
+      const entry = seen.get(key) ?? { name, count: 0 };
+      entry.count += 1;
+      seen.set(key, entry);
+    }
+  }
+  return [...seen.values()]
+    .filter((p) => p.count >= (options.minSeen ?? 2))
+    .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name))
+    .slice(0, options.max ?? 40)
+    .map((p) => p.name);
+}
+
+/** True when two names share a whole word, so "Dana Reyes" from mail is not added beside an existing "Dana". */
+export function sameNameish(a: string, b: string): boolean {
+  const wa = entityKey(a).split(' ');
+  const wb = new Set(entityKey(b).split(' '));
+  return wa.some((w) => w.length >= 3 && wb.has(w));
 }
 
 export const EntityList = z.object({
