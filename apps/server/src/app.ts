@@ -10,6 +10,7 @@ import { createLimiter, hashPassword, hashToken, newSessionToken, verifyPassword
 import type { Db, Sql } from './db/index.ts';
 import { pushSubscriptions, sessions, users } from './db/schema.ts';
 import { createMockPush, createPush, loadVapidKeys } from './push.ts';
+import { actionRoutes } from './routes-actions.ts';
 import { pushRoutes } from './routes-push.ts';
 import type { Env } from './env.ts';
 import { HttpError, type Ctx } from './http.ts';
@@ -171,6 +172,7 @@ export async function buildApp({ db, sql, env }: { db: Db; sql: Sql; env: Env })
   const push = env.pushMode === 'mock' ? createMockPush((line) => app.log.info(line)) : createPush(await loadVapidKeys(env.filesDir), env.pushSubject);
 
   const ctx: Ctx = {
+    writer: null,
     push,
     async notify(userId, message) {
       let accepted = 0;
@@ -212,6 +214,7 @@ export async function buildApp({ db, sql, env }: { db: Db; sql: Sql; env: Env })
   atlasRoutes(app, ctx);
   proactiveRoutes(app, { ...ctx, internalToken });
   pushRoutes(app, ctx);
+  actionRoutes(app, ctx);
 
   return app;
 }

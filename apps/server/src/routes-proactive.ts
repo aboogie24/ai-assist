@@ -1,10 +1,13 @@
 import { ProactivePatch, type Nudge, type ProactiveSettings } from '@ai-assist/core';
 import { and, desc, eq, gt, inArray, isNotNull, isNull, lt, sql as dsql } from 'drizzle-orm';
+import { z } from 'zod';
 import type { FastifyInstance } from 'fastify';
-import { items, nudges, users } from './db/schema.ts';
+import { facts, items, nudges, users } from './db/schema.ts';
 import { HttpError, type Ctx, type UserRow } from './http.ts';
-import { DUE_LEAD_MIN, dueNudges, excerpt, isQuiet, isTime, isTimeOfDay, isTimezone, localTime, MAX_NUDGES_PER_DAY, readChatStream } from './proactive.ts';
-import { monthSpendUsd } from './store.ts';
+import { DUE_LEAD_MIN, dueNudges, excerpt, isQuiet, isTime, isTimeOfDay, isTimezone, localTime, MAX_NUDGES_PER_DAY, NOTICE_SYSTEM, noticePrompt, readChatStream } from './proactive.ts';
+import { logCall, monthSpendUsd } from './store.ts';
+
+const Noticed = z.object({ nudges: z.array(z.object({ title: z.string(), text: z.string() })) });
 
 const TICK_MS = 60_000;
 /** After a brief or review fails, it is not tried again for this long. */
@@ -24,6 +27,7 @@ export function proactiveRoutes(app: FastifyInstance, ctx: Ctx & { internalToken
     reviewAt: u.reviewAt,
     quietStart: u.quietStart,
     quietEnd: u.quietEnd,
+    noticeAt: u.noticeAt,
     maxPerDay: MAX_NUDGES_PER_DAY,
     modelReady: Boolean(ctx.provider),
   });
@@ -60,6 +64,53 @@ export function proactiveRoutes(app: FastifyInstance, ctx: Ctx & { internalToken
     return true;
   }
 
+  /**
+   * Her own look over the day: one model call that may raise up to two things the fixed rules would miss.
+   * It is shown only normal memories and normal items; private ones are never sent without the owner's say.
+   */
+  async function notice(user: UserRow, day: string, room: number, now: Date): Promise<number> {
+    // Marked first, so whatever happens it is tried once a day and never loops on a failure.
+    await db.update(users).set({ lastNoticeDay: day }).where(eq(users.id, user.id));
+    if (!ctx.provider || room <= 0) return 0;
+    if (env.monthlyBudgetUsd > 0 && (await monthSpendUsd(db, user.id)) >= env.monthlyBudgetUsd) return 0;
+    const told = await db.select({ id: facts.id, subject: facts.subject, text: facts.text }).from(facts).where(and(eq(facts.userId, user.id), isNull(facts.deletedAt), eq(facts.sensitivity, 'normal'))).orderBy(desc(facts.updatedAt)).limit(60);
+    const span = 3 * 86_400_000;
+    const stamp = (at: Date) => new Intl.DateTimeFormat('en-GB', { timeZone: user.timezone, weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(at);
+    const normal = and(eq(items.userId, user.id), eq(items.sensitivity, 'normal'));
+    const soon = await db.select({ kind: items.kind, title: items.title, place: items.place, dueAt: items.dueAt }).from(items).where(and(normal, eq(items.done, false), isNotNull(items.dueAt), gt(items.dueAt, new Date(now.getTime() - span)), lt(items.dueAt, new Date(now.getTime() + span)))).orderBy(items.dueAt).limit(40);
+    const changed = await db.select({ kind: items.kind, title: items.title, place: items.place }).from(items).where(and(normal, gt(items.sourceUpdatedAt, new Date(now.getTime() - 86_400_000)))).orderBy(desc(items.sourceUpdatedAt)).limit(25);
+    if (told.length + soon.length + changed.length === 0) return 0;
+    const raised = await db.select({ title: nudges.title }).from(nudges).where(and(eq(nudges.userId, user.id), eq(nudges.day, day)));
+    let found: z.infer<typeof Noticed>['nudges'] = [];
+    try {
+      const model = env.models.general;
+      const result = await ctx.provider.json({
+        purpose: 'nudge',
+        model: model.model,
+        effort: model.effort,
+        system: NOTICE_SYSTEM,
+        prompt: noticePrompt({ now: stamp(now), facts: told, soon: soon.map((i) => ({ kind: i.kind, title: i.title, place: i.place, when: `${i.kind === 'event' ? 'starts' : 'due'} ${stamp(i.dueAt!)}` })), changed, raised: raised.map((r) => r.title) }),
+        schema: Noticed,
+      });
+      await logCall(db, { userId: user.id, purpose: 'nudge', provider: ctx.provider.name, model: result.model, taskClass: 'general', usage: result.usage, factIds: told.map((f) => f.id), itemsSent: soon.length + changed.length });
+      found = result.value?.nudges ?? [];
+    } catch (err) {
+      app.log.warn({ err }, 'her look over the day failed');
+      return 0;
+    }
+    let added = 0;
+    for (const [i, n] of found.slice(0, Math.min(2, room)).entries()) {
+      const title = n.title.replace(/\s+/g, ' ').trim().slice(0, 120);
+      if (!title) continue;
+      const made = await db.insert(nudges).values({ userId: user.id, kind: 'notice', title, text: excerpt(n.text, 300), dedupeKey: `notice:${day}:${i}`, day }).onConflictDoNothing().returning({ id: nudges.id });
+      if (made.length) {
+        await ctx.notify(user.id, { title, tag: `notice:${day}:${i}` });
+        added += 1;
+      }
+    }
+    return added;
+  }
+
   /** One look at what is worth raising for one owner. Returns how many nudges it added. */
   async function check(user: UserRow, now = new Date()): Promise<number> {
     const local = localTime(now, user.timezone);
@@ -72,7 +123,7 @@ export function proactiveRoutes(app: FastifyInstance, ctx: Ctx & { internalToken
     const [{ today } = { today: 0 }] = await db
       .select({ today: dsql<number>`count(*)` })
       .from(nudges)
-      .where(and(eq(nudges.userId, user.id), eq(nudges.day, local.date), inArray(nudges.kind, ['due', 'event'])));
+      .where(and(eq(nudges.userId, user.id), eq(nudges.day, local.date), inArray(nudges.kind, ['due', 'event', 'notice'])));
     let room = MAX_NUDGES_PER_DAY - Number(today);
     if (room <= 0) return added;
 
@@ -91,6 +142,8 @@ export function proactiveRoutes(app: FastifyInstance, ctx: Ctx & { internalToken
         room -= 1;
       }
     }
+    // Last, so she knows what the rules already raised and does not say it again.
+    if (user.noticeAt && user.lastNoticeDay !== local.date && isTime(local.minutes, user.noticeAt)) added += await notice(user, local.date, room, now);
     return added;
   }
 
@@ -99,7 +152,7 @@ export function proactiveRoutes(app: FastifyInstance, ctx: Ctx & { internalToken
   app.put('/proactive', async (req): Promise<ProactiveSettings> => {
     const user = await ctx.requireUser(req);
     const patch = ProactivePatch.parse(req.body);
-    for (const t of [patch.briefAt, patch.reviewAt, patch.quietStart, patch.quietEnd]) if (t !== undefined && !isTimeOfDay(t)) throw new HttpError(400, 'invalid_input', 'Times are written as HH:MM, like 07:30.');
+    for (const t of [patch.briefAt, patch.reviewAt, patch.quietStart, patch.quietEnd, patch.noticeAt ?? undefined]) if (t !== undefined && !isTimeOfDay(t)) throw new HttpError(400, 'invalid_input', 'Times are written as HH:MM, like 07:30.');
     if (patch.timezone !== undefined && !isTimezone(patch.timezone)) throw new HttpError(400, 'invalid_input', 'That is not a time zone this server knows.');
     const set: Partial<typeof users.$inferInsert> = {};
     if (patch.enabled !== undefined) set.proactive = patch.enabled;
@@ -109,6 +162,7 @@ export function proactiveRoutes(app: FastifyInstance, ctx: Ctx & { internalToken
     if (patch.reviewAt !== undefined) set.reviewAt = patch.reviewAt;
     if (patch.quietStart !== undefined) set.quietStart = patch.quietStart;
     if (patch.quietEnd !== undefined) set.quietEnd = patch.quietEnd;
+    if (patch.noticeAt !== undefined) set.noticeAt = patch.noticeAt;
     if (!Object.keys(set).length) return settings(user);
     const [fresh] = await db.update(users).set(set).where(eq(users.id, user.id)).returning();
     return settings(fresh!);

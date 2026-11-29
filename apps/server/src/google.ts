@@ -8,6 +8,11 @@ export const GOOGLE_SCOPES: Record<GoogleKind, string> = {
   gcal: 'https://www.googleapis.com/auth/calendar.readonly',
   gmail: 'https://www.googleapis.com/auth/gmail.readonly',
 };
+/** Asked for only when the owner turns on write access: adding and changing events; creating drafts and sending mail. */
+export const GOOGLE_WRITE_SCOPES: Record<GoogleKind, string> = {
+  gcal: 'https://www.googleapis.com/auth/calendar.events',
+  gmail: 'https://www.googleapis.com/auth/gmail.compose',
+};
 
 /** How far the calendar is read, and how far back mail is read. */
 const CALENDAR_PAST_DAYS = 1;
@@ -20,13 +25,19 @@ const MAIL_BODY_MAX = 8000;
 
 export interface GoogleClient {
   /** Where to send the owner to approve read-only access. */
-  authUrl(kind: GoogleKind, state: string, redirectUri: string): string;
+  authUrl(kind: GoogleKind, state: string, redirectUri: string, write?: boolean): string;
   /** Trades the code Google sent back for a refresh token. */
   exchange(code: string, redirectUri: string): Promise<{ refreshToken: string }>;
   /** Upcoming and just-past events from every calendar ticked in Google Calendar. */
   events(refreshToken: string): Promise<RawItem[]>;
   /** Recent mail. `known` are message ids already stored, which are not fetched again. `listed` is everything still in the window. */
   mail(refreshToken: string, known: Set<string>): Promise<{ items: RawItem[]; listed: string[] }>;
+  /** Adds an event to the primary calendar. `event` is the body Google Calendar expects. */
+  createEvent(refreshToken: string, event: Record<string, unknown>): Promise<{ url: string | null }>;
+  /** Saves a draft. `raw` is the whole message, base64url. */
+  createDraft(refreshToken: string, raw: string): Promise<{ url: string | null }>;
+  /** Sends a message from the owner's address. */
+  sendMail(refreshToken: string, raw: string): Promise<{ url: string | null }>;
 }
 
 const b64url = (data: string) => Buffer.from(data.replace(/-/g, '+').replace(/_/g, '/'), 'base64').toString('utf8');
@@ -124,11 +135,19 @@ export function createGoogle(opts: { clientId: string; clientSecret: string; fet
     return json.access_token;
   }
 
-  async function get<T>(refreshToken: string, url: string): Promise<T> {
+  const get = <T>(refreshToken: string, url: string) => request<T>(refreshToken, url);
+  const post = <T>(refreshToken: string, url: string, body: unknown) => request<T>(refreshToken, url, body);
+
+  async function request<T>(refreshToken: string, url: string, body?: unknown): Promise<T> {
     const bearer = await accessToken(refreshToken);
     let res: Response;
     try {
-      res = await doFetch(url, { headers: { authorization: `Bearer ${bearer}`, accept: 'application/json' }, signal: AbortSignal.timeout(30_000) });
+      res = await doFetch(url, {
+        method: body === undefined ? 'GET' : 'POST',
+        headers: { authorization: `Bearer ${bearer}`, accept: 'application/json', ...(body === undefined ? {} : { 'content-type': 'application/json' }) },
+        body: body === undefined ? undefined : JSON.stringify(body),
+        signal: AbortSignal.timeout(30_000),
+      });
     } catch {
       throw new SourceError('Could not reach Google.');
     }
@@ -140,6 +159,7 @@ export function createGoogle(opts: { clientId: string; clientSecret: string; fet
       const body: any = await res.json().catch(() => null);
       const reason = String(body?.error?.message ?? '');
       if (/rate limit|quota/i.test(reason) || res.status === 429) throw new SourceError('Google is rate-limiting this account. It will be read again shortly.');
+      if (/insufficient.*scope|insufficient permission/i.test(reason)) throw new SourceError('Google has not been given permission for that. Turn on write access under Me → Connections.');
       throw new SourceError(`Google refused: ${reason.slice(0, 200) || 'access denied'}. The API may not be enabled in your Google Cloud project.`);
     }
     if (!res.ok) throw new SourceError(`Google answered ${res.status}.`);
@@ -147,12 +167,12 @@ export function createGoogle(opts: { clientId: string; clientSecret: string; fet
   }
 
   return {
-    authUrl(kind, state, redirectUri) {
+    authUrl(kind, state, redirectUri, write = false) {
       const query = new URLSearchParams({
         client_id: opts.clientId,
         redirect_uri: redirectUri,
         response_type: 'code',
-        scope: GOOGLE_SCOPES[kind],
+        scope: write ? `${GOOGLE_SCOPES[kind]} ${GOOGLE_WRITE_SCOPES[kind]}` : GOOGLE_SCOPES[kind],
         // offline + consent: Google returns a refresh token, so she can keep reading without you signed in.
         access_type: 'offline',
         prompt: 'consent',
@@ -246,8 +266,26 @@ export function createGoogle(opts: { clientId: string; clientSecret: string; fet
       }
       return { items, listed: listed.map((m) => m.id) };
     },
+
+    async createEvent(refreshToken, event) {
+      const made = await post<{ htmlLink?: string }>(refreshToken, 'https://www.googleapis.com/calendar/v3/calendars/primary/events?sendUpdates=none', event);
+      return { url: typeof made.htmlLink === 'string' && made.htmlLink.startsWith('https://') ? made.htmlLink : null };
+    },
+
+    async createDraft(refreshToken, raw) {
+      await post(refreshToken, 'https://gmail.googleapis.com/gmail/v1/users/me/drafts', { message: { raw } });
+      return { url: 'https://mail.google.com/mail/u/0/#drafts' };
+    },
+
+    async sendMail(refreshToken, raw) {
+      const sent = await post<{ threadId?: string }>(refreshToken, 'https://gmail.googleapis.com/gmail/v1/users/me/messages/send', { raw });
+      return { url: sent.threadId ? `https://mail.google.com/mail/u/0/#sent/${encodeURIComponent(sent.threadId)}` : 'https://mail.google.com/mail/u/0/#sent' };
+    },
   };
 }
+
+/** What the pretend Google account was asked to write, newest last. Tests read it. */
+export const mockGoogleWrites: { kind: 'event' | 'draft' | 'send'; body: unknown }[] = [];
 
 /** A pretend Google account for testing: no network, and "signing in" comes straight back. */
 export function createMockGoogle(): GoogleClient {
@@ -283,6 +321,21 @@ export function createMockGoogle(): GoogleClient {
         { externalId: 'm5', kind: 'email', title: 'More travel', text: 'From: Travel Weekly <newsletter@news.test>\nTo: you\n\nTen more.', url: null, place: 'Travel Weekly', dueAt: null, done: false, updatedAt: new Date(Date.now() - 6 * hour) },
       ];
       return { items: all.filter((m) => !known.has(m.externalId)), listed: all.map((m) => m.externalId) };
+    },
+    async createEvent(_token, event) {
+      mockGoogleWrites.push({ kind: 'event', body: event });
+      return { url: 'https://calendar.google.com/calendar/event?eid=mock' };
+    },
+    async createDraft(_token, raw) {
+      mockGoogleWrites.push({ kind: 'draft', body: Buffer.from(raw, 'base64url').toString('utf8') });
+      return { url: 'https://mail.google.com/mail/u/0/#drafts' };
+    },
+    async sendMail(_token, raw) {
+      const text = Buffer.from(raw, 'base64url').toString('utf8');
+      // A stand-in for a refusal, so the failure path can be tested.
+      if (/^To: .*bounce@/m.test(text)) throw new SourceError('Google answered 400.');
+      mockGoogleWrites.push({ kind: 'send', body: text });
+      return { url: 'https://mail.google.com/mail/u/0/#sent' };
     },
   };
 }

@@ -57,6 +57,13 @@
       "when": 1795966544272,
       "tag": "0007_aspiring_adam_warlock",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1795968532562,
+      "tag": "0008_curly_stark_industries",
+      "breakpoints": true
     }
   ]
 }

@@ -1,7 +1,7 @@
 # ai-assist
 Your own personal AI assistant. Any OS. Any Platform. The lobster way. 🦞
 
-> **Status: Phase 5 in progress.** Phases 0-3 are built: the Stream, the Presence bar (`⌘K`), file upload, memory, the Me page, the mobile app, voice on ElevenLabs, and read-only connections to an Obsidian vault, Trello, Google Calendar and Gmail. Phase 4 so far adds the Atlas (a map of the people, projects and topics in your memory), conversations scoped to one of them, and a weekly review; these were tested with sample data and the mock model only. See [PLAN.md](PLAN.md) for the architecture, phases, and open questions.
+> **Status: Phase 5 built.** Phases 0-3 are built: the Stream, the Presence bar (`⌘K`), file upload, memory, the Me page, the mobile app, voice on ElevenLabs, and read-only connections to an Obsidian vault, Trello, Google Calendar and Gmail. Phase 4 so far adds the Atlas (a map of the people, projects and topics in your memory), conversations scoped to one of them, and a weekly review; these were tested with sample data and the mock model only. See [PLAN.md](PLAN.md) for the architecture, phases, and open questions.
 
 ## What it is
 
@@ -95,6 +95,12 @@ To wipe everything, uploaded files included, and start unclaimed again: `docker 
 - **Talk about one thing.** "Talk about this" on the Atlas scopes the Stream to that person or project: what mentions it goes to her first, under the same privacy gate.
 - **Review my week.** On the Atlas. She is given the last seven days of memory changes and conversation openings, what changed in your sources, and the week ahead, and writes a short review on the deep model.
 - **On her own.** Off until you turn it on under Me → On her own. Then she writes a brief each morning and a review each week at the times you set, and raises a card that is due within a day or an event starting within 45 minutes. These appear at the top of the Stream and on the phone's Presence screen until you dismiss them. Briefs and reviews are ordinary model calls: they go through the same privacy gate, land in the Stream, and count against the budget (none are written once the monthly cap is reached). Reminders are worked out on your server and cost nothing. No reminders during quiet hours (22:00 to 07:00 unless you change it) and at most 10 a day. **Notifications in a browser:** under Me → On her own, "Notify me here" makes that browser show a notification for each brief and reminder, even when the tab is in the background or closed (the browser itself must be running). Only the title is sent, and it is encrypted for that browser, so the relay run by the browser's maker cannot read it; the relay does see that this server sent you something and when. Clicking the notification for a brief or review opens the app at that reply. In the Stream, a brief's card has "Read" to jump to the full text, and a reminder's card has "Ask" (she tells you what she knows about it) and "Open" when the card or event has a link. Each browser is turned on separately. It works on `localhost` now; it does not reach a phone until the app is served over HTTPS.
+- **Her own look over the day.** Part of On her own, and can be turned off separately. Once a day at the time you set (15:00 unless you change it) she looks over what is due, what changed and what you have told her, and raises at most two things the fixed reminders would miss. It is one model call on the general model and she is shown only what is tagged normal.
+- **Doing things, with your say-so.** She can add a calendar event, add a Trello card, save a Gmail draft, or send an email. She only ever proposes: the reply carries a card showing exactly what will happen and where it will go, and nothing happens until you press the confirm button on it. To change a proposal, tell her what to change. A proposal expires after a day, can be confirmed once, and is never retried by itself if it fails. She cannot invite people to events, and she is told to act only on what you ask in the conversation, never on text inside a note, card, event or email. Each kind of action is off until you allow it under Me → Connections:
+  - *Calendar:* "Let her add events" takes you to Google to grant permission to add and change events.
+  - *Gmail:* "Let her draft and send mail" takes you to Google to grant permission to create drafts and send. Sending cannot be taken back once confirmed; the card says so and its button is marked.
+  - *Trello:* "Let her add cards". Your Trello token must allow writing (`scope=read,write`). If yours is read-only, disconnect Trello and connect again with a new token.
+  - "Make read-only" on any of them turns it back off.
 - **Talk.** Replies stream as she writes. Each reply shows which model answered.
 - **Model routing.** A small model sorts each message into quick, general or deep, and the matching model answers: Haiku 5.5, Sonnet 5.5 or Fable 5.2 by default. The Model menu forces a class for one message. Override the models with `MODEL_QUICK`, `MODEL_GENERAL`, `MODEL_DEEP`.
 - **Budget.** Every call is costed and logged. At 80% of `MONTHLY_BUDGET_USD` deep work drops to the general model unless you force it; at 100% only the small model runs.
@@ -114,7 +120,7 @@ To wipe everything, uploaded files included, and start unclaimed again: `docker 
 - Embeddings for notes: matching is by keyword, so a note that uses different words from your question is missed.
 - Connected items in the JSON export (they can be re-read from the source).
 - Merging duplicate memories.
-- Notifications on the phone, and write actions (sending mail, creating events) with confirmation.
+- Notifications on the phone (planned with HTTPS in Phase 6). Editing a proposed action in place, changing or deleting existing events and cards, replying inside an email thread, and attachments.
 - Delete everything.
 
 ### Connecting Google
@@ -186,7 +192,7 @@ The app opens on **Presence**: the orb, one question, one answer. Swipe up (or t
 2. Stream and Presence on web and mobile, voice, file upload — **built**
 3. Connectors: calendar, email, Trello, Obsidian; privacy gate — **Obsidian, Trello, Google Calendar and Gmail built**; Apple Reminders and a scheduled brief next
 4. Atlas and weekly analysis — **Atlas, scoped conversations and an on-demand weekly review built**
-5. Proactive nudges and confirmed actions — **scheduled brief and review, and in-app reminders built**
+5. Proactive nudges and confirmed actions — **built** (phone notifications move to Phase 6)
 6. Hardening: Helm, backups, encryption, local-model slot
 
 Details in [PLAN.md](PLAN.md). 

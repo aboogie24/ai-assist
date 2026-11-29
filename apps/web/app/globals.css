@@ -284,3 +284,17 @@ a.chip { text-decoration: none; }
 @keyframes flash { 0%, 35% { background: color-mix(in srgb, var(--gold) 22%, transparent); } 100% { background: transparent; } }
 @media (prefers-reduced-motion: reduce) { .moment.flash .body { animation: none; outline: 2px solid var(--gold); } }
 .moment[data-mid] { scroll-margin-top: 10px; }
+
+/* Proposed actions */
+.action { border: 1px solid var(--gold); border-radius: 12px; background: var(--panel); padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; margin-top: 6px; }
+.action.sending { border-color: var(--clay); }
+.action.done, .action.cancelled, .action.failed { border-color: var(--line); }
+.action.cancelled dl { opacity: 0.55; }
+.action-head { display: flex; align-items: center; gap: 6px; font-size: 14px; }
+.action dl { margin: 0; display: flex; flex-direction: column; gap: 4px; font-size: 14px; }
+.action dl div { display: grid; grid-template-columns: 70px minmax(0, 1fr); gap: 8px; }
+.action dt { color: var(--muted); font-size: 12px; padding-top: 2px; }
+.action dd { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.tag.ok { border-color: var(--ok); color: var(--ok); }
+.nudge.notice { border-left-color: var(--ok); }
+.action a { color: var(--lapis); }

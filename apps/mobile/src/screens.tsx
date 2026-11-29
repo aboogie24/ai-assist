@@ -71,9 +71,72 @@ function ScopeChip({ talk }: { talk: Talk }) {
   );
 }
 
-function ReplyExtras({ row, busy, canRetry, onAllowPrivate }: { row: MessageRow; busy: boolean; canRetry: boolean; onAllowPrivate: (row: MessageRow) => void }) {
+const ACTION_TITLE = { create_event: 'Add to your calendar', create_card: 'Add a Trello card', draft_email: 'Save an email draft', send_email: 'Send an email' } as const;
+const ACTION_CONFIRM = { create_event: 'Add event', create_card: 'Add card', draft_email: 'Save draft', send_email: 'Send it' } as const;
+const ACTION_STATE = { proposed: 'Not done yet', running: 'Working…', done: 'Done', cancelled: 'Cancelled', failed: 'Did not go through' } as const;
+
+/** Something she proposed, with exactly what it will do. Nothing has happened until Confirm is pressed. */
+function ActionCard({ action, onDecide }: { action: MessageRow['actions'][number]; onDecide: (confirm: boolean) => void }) {
+  const [working, setWorking] = useState(false);
+  const p = action.payload;
+  const str = (v: unknown) => (typeof v === 'string' ? v : '');
+  const lines: [string, string][] =
+    action.kind === 'create_event'
+      ? [['What', str(p.title)], ['When', [str(p.start), str(p.end)].filter(Boolean).join(' to ').replace(/T/g, ' ')], ['Where', str(p.location)], ['Notes', str(p.notes)]]
+      : action.kind === 'create_card'
+        ? [['Card', str(p.title)], ['Due', str(p.due).replace('T', ' ')], ['Notes', str(p.notes)]]
+        : [['To', Array.isArray(p.to) ? p.to.join(', ') : ''], ['Subject', str(p.subject)], ['Message', str(p.body)]];
+  const sending = action.kind === 'send_email';
+  return (
+    <View style={[s.action, sending && action.status === 'proposed' && { borderColor: c.clay }, action.status !== 'proposed' && { borderColor: c.line }]} accessibilityLabel={ACTION_TITLE[action.kind]}>
+      <Text style={s.actionTitle}>
+        {ACTION_TITLE[action.kind]} <Text style={s.meta}> {ACTION_STATE[action.status]}</Text>
+      </Text>
+      {[...lines, ['Goes to', action.target] as [string, string]]
+        .filter(([, v]) => v)
+        .map(([label, value]) => (
+          <Text key={label} style={s.actionLine}>
+            <Text style={s.actionLabel}>{label}  </Text>
+            {value}
+          </Text>
+        ))}
+      {action.status === 'proposed' ? (
+        <>
+          {sending ? <Text style={s.gateText}>This sends from your address as soon as you confirm, and cannot be taken back.</Text> : null}
+          <View style={s.actionRow}>
+            <Pressable
+              style={[s.chipGold, sending && { backgroundColor: c.clay }, working && s.dim]}
+              disabled={working}
+              accessibilityRole="button"
+              onPress={() => {
+                setWorking(true);
+                onDecide(true);
+              }}
+            >
+              <Text style={[s.chipGoldText, sending && { color: '#fff' }]}>{working ? 'Working…' : ACTION_CONFIRM[action.kind]}</Text>
+            </Pressable>
+            <Pressable style={[s.ghost, working && s.dim]} disabled={working} accessibilityRole="button" onPress={() => onDecide(false)}>
+              <Text style={s.ghostText}>Cancel</Text>
+            </Pressable>
+          </View>
+        </>
+      ) : null}
+      {action.status === 'done' && action.resultUrl ? (
+        <Text style={[s.actionLine, { color: c.lapis }]} accessibilityRole="link" onPress={() => void Linking.openURL(action.resultUrl!)}>
+          Open it
+        </Text>
+      ) : null}
+      {action.error && action.status !== 'done' ? <Text style={s.actionLabel}>{action.error}</Text> : null}
+    </View>
+  );
+}
+
+function ReplyExtras({ row, busy, canRetry, onAllowPrivate, onDecide }: { row: MessageRow; busy: boolean; canRetry: boolean; onAllowPrivate: (row: MessageRow) => void; onDecide: (actionId: string, confirm: boolean) => void }) {
   return (
     <>
+      {row.actions.map((a) => (
+        <ActionCard key={a.id + a.status} action={a} onDecide={(confirm) => onDecide(a.id, confirm)} />
+      ))}
       {row.error ? <Text style={s.error}>{row.error}</Text> : null}
       {row.model && !row.pending ? (
         <Text style={s.meta}>
@@ -196,6 +259,7 @@ export function Presence({ talk, voice, nudges, userName, onOpenStream, onOpenAt
             row={reply}
             busy={talk.busy}
             canRetry
+            onDecide={(id, confirm) => void talk.decide(reply.key, id, confirm)}
             onAllowPrivate={(row) => {
               const key = talk.allowPrivate(row);
               if (key) setReplyKey(key);
@@ -304,7 +368,7 @@ export function Stream({ talk, onOpenPresence, onSignOut }: { talk: Talk; onOpen
                         <Text style={s.replySmall}>{row.content || (row.pending ? '…' : '')}</Text>
                       )}
                       {row.files.length > 0 ? <Text style={s.meta}>With {row.files.map((f) => f.name).join(', ')}</Text> : null}
-                      {row.role === 'assistant' ? <ReplyExtras row={row} busy={talk.busy} canRetry={row.key === lastMessageKey} onAllowPrivate={(r) => void talk.allowPrivate(r)} /> : null}
+                      {row.role === 'assistant' ? <ReplyExtras row={row} busy={talk.busy} canRetry={row.key === lastMessageKey} onDecide={(id, confirm) => void talk.decide(row.key, id, confirm)} onAllowPrivate={(r) => void talk.allowPrivate(r)} /> : null}
                     </>
                   ) : row.kind === 'memory' ? (
                     <View style={s.memchip}>
@@ -360,6 +424,11 @@ const s = StyleSheet.create({
   gateText: { color: c.text, fontSize: 13 },
   chipGold: { backgroundColor: c.gold, borderRadius: 999, paddingVertical: 6, paddingHorizontal: 12, alignSelf: 'flex-start' },
   chipGoldText: { color: '#1b1206', fontWeight: '600', fontSize: 12 },
+  action: { alignSelf: 'stretch', borderColor: c.gold, borderWidth: 1, borderRadius: 12, backgroundColor: c.panel, padding: 10, gap: 5 },
+  actionTitle: { color: c.text, fontSize: 14, fontWeight: '600' },
+  actionLine: { color: c.text, fontSize: 13.5, lineHeight: 19 },
+  actionLabel: { color: c.muted, fontSize: 12 },
+  actionRow: { flexDirection: 'row', gap: 8, alignItems: 'center', marginTop: 2 },
   memchip: { borderColor: c.line, borderWidth: 1, borderLeftWidth: 2, borderLeftColor: c.gold, borderRadius: 10, padding: 8, backgroundColor: c.panel, alignSelf: 'stretch' },
   memText: { color: c.text, fontSize: 13 },
   memVerb: { color: c.gold },

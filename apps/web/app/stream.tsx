@@ -1,7 +1,8 @@
 'use client';
 
-import type { ChatInput, FileInfo, FileRef, MemoryChange, StreamItem, TaskClass, User } from '@ai-assist/core';
+import type { Action, ChatInput, FileInfo, FileRef, MemoryChange, StreamItem, TaskClass, User } from '@ai-assist/core';
 import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState, type DragEvent, type FormEvent, type KeyboardEvent } from 'react';
+import { ActionCard } from './actions';
 import { Nudges } from './proactive';
 import { api, errorText } from './api';
 import { Presence } from './presence';
@@ -22,6 +23,8 @@ export interface MessageRow {
   notice: string | null;
   files: FileRef[];
   changes: MemoryChange[];
+  /** What this reply proposed to do. */
+  actions: Action[];
   /** Ids of changes the owner has undone from the chip. */
   undone: string[];
   pending: boolean;
@@ -37,6 +40,15 @@ interface About {
   excerpt: string;
 }
 
+/** This device's time zone, so "tomorrow at 3" means the owner's 3. */
+const deviceZone = () => {
+  try {
+    return Intl.DateTimeFormat().resolvedOptions().timeZone || undefined;
+  } catch {
+    return undefined;
+  }
+};
+
 const blank = (role: MessageRow['role'], content = '', files: FileRef[] = []): MessageRow => ({
   kind: 'message',
   key: crypto.randomUUID(),
@@ -51,6 +63,7 @@ const blank = (role: MessageRow['role'], content = '', files: FileRef[] = []): M
   notice: null,
   files,
   changes: [],
+  actions: [],
   undone: [],
   pending: role === 'assistant',
   error: null,
@@ -67,6 +80,7 @@ const fromServer = (item: StreamItem): Row =>
         model: item.message.model,
         taskClass: item.message.taskClass,
         withheldPrivate: item.message.withheldPrivate,
+        actions: item.message.actions ?? [],
         pending: false,
       }
     : { ...item, key: `${item.kind}-${item.id}` };
@@ -225,7 +239,7 @@ export function Stream({
           } else if (event.type === 'delta') {
             patch(replyKey, (r) => ({ ...r, content: r.content + event.text }));
           } else if (event.type === 'done') {
-            patch(replyKey, (r) => ({ ...r, id: event.message.id, at: event.message.createdAt, content: event.message.content, model: event.message.model, pending: false }));
+            patch(replyKey, (r) => ({ ...r, id: event.message.id, at: event.message.createdAt, content: event.message.content, model: event.message.model, actions: event.message.actions, pending: false }));
           } else if (event.type === 'memory') {
             patch(replyKey, (r) => ({ ...r, changes: event.changes }));
             memoryChanged();
@@ -253,7 +267,7 @@ export function Stream({
       const mine = blank('user', text, files.map((f) => ({ id: f.id, name: f.name })));
       const reply = blank('assistant');
       setRows((all) => [...all, mine, reply]);
-      void run({ conversationId: convRef.current ?? undefined, text, taskClass, fileIds: files.length ? files.map((f) => f.id) : undefined, brief: options.brief || undefined, review: options.review || undefined, entityId: options.brief || options.review ? undefined : scope?.id }, reply.key, mine.key);
+      void run({ conversationId: convRef.current ?? undefined, text, taskClass, timezone: deviceZone(), fileIds: files.length ? files.map((f) => f.id) : undefined, brief: options.brief || undefined, review: options.review || undefined, entityId: options.brief || options.review ? undefined : scope?.id }, reply.key, mine.key);
       return reply.key;
     },
     [busy, run, taskClass, scope],
@@ -431,7 +445,7 @@ export function Stream({
       }}
       onDrop={onDrop}
     >
-      <Nudges active={active} onFresh={() => void load()} onRead={(n) => n.messageId && void reveal(n.messageId)} onAsk={(n) => void say(`What should I know about “${n.title.replace(/^(?:Overdue|Due soon): /, '').replace(/ starts at .*$/, '')}”?`)} busy={busy} />
+      <Nudges active={active} onFresh={() => void load()} onRead={(n) => n.messageId && void reveal(n.messageId)} onAsk={(n) => void say(n.kind === 'notice' ? `You noticed: “${n.title}”. Tell me more and what you would do.` : `What should I know about “${n.title.replace(/^(?:Overdue|Due soon): /, '').replace(/ starts at .*$/, '')}”?`)} busy={busy} />
       <div
         className="thread"
         ref={threadRef}
@@ -507,6 +521,9 @@ export function Stream({
                           )}
                         </div>
                       )}
+                      {row.actions.map((action) => (
+                        <ActionCard key={action.id} action={action} onChange={(next) => patch(row.key, (r) => ({ ...r, actions: r.actions.map((a) => (a.id === next.id ? next : a)) }))} />
+                      ))}
                       {row.changes.map((change) => (
                         <div key={change.fact.id + change.action} className="memchip">
                           <span>

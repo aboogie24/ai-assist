@@ -1,12 +1,24 @@
-import type { ChatMessage, Fact, MemoryChange } from '@ai-assist/core';
+import type { Action, ChatMessage, Fact, MemoryChange } from '@ai-assist/core';
 import { costUsd, type TaskClass, type Usage } from '@ai-assist/router';
-import { and, desc, eq, gte, inArray, isNull, sql as dsql } from 'drizzle-orm';
+import { and, asc, desc, eq, gte, inArray, isNull, sql as dsql } from 'drizzle-orm';
 import type { Db } from './db/index.ts';
-import { factHistory, facts, files, messages, modelCalls } from './db/schema.ts';
+import { actions, factHistory, facts, files, messages, modelCalls } from './db/schema.ts';
 import { finalSensitivity, normalize, redact, type Extraction } from './memory.ts';
 
 export type FactRow = typeof facts.$inferSelect;
 export type MessageRow = typeof messages.$inferSelect;
+
+export const toAction = (a: typeof actions.$inferSelect): Action => ({
+  id: a.id,
+  kind: a.kind,
+  payload: a.payload,
+  target: a.target,
+  // An action left running by a crash was never finished; show it as failed rather than spinning forever.
+  status: a.status,
+  resultUrl: a.resultUrl?.startsWith('https://') ? a.resultUrl : null,
+  error: a.error,
+  createdAt: a.createdAt.toISOString(),
+});
 
 /** Converts messages to the API shape, with the names of any files attached to them. */
 export async function toMessages(db: Db, userId: string, rows: MessageRow[]): Promise<ChatMessage[]> {
@@ -15,6 +27,7 @@ export async function toMessages(db: Db, userId: string, rows: MessageRow[]): Pr
     ? await db.select({ id: files.id, name: files.name }).from(files).where(and(eq(files.userId, userId), inArray(files.id, ids)))
     : [];
   const names = new Map(named.map((f) => [f.id, f.name]));
+  const proposed = rows.length ? await db.select().from(actions).where(inArray(actions.messageId, rows.map((r) => r.id))).orderBy(asc(actions.createdAt)) : [];
   return rows.map((m) => ({
     id: m.id,
     role: m.role,
@@ -24,6 +37,7 @@ export async function toMessages(db: Db, userId: string, rows: MessageRow[]): Pr
     withheldPrivate: m.withheldPrivate,
     // A file deleted since then simply drops off the message.
     files: m.fileIds.filter((id) => names.has(id)).map((id) => ({ id, name: names.get(id)! })),
+    actions: proposed.filter((a) => a.messageId === m.id).map(toAction),
     createdAt: m.createdAt.toISOString(),
   }));
 }
@@ -70,7 +84,7 @@ export async function logCall(
   db: Db,
   call: {
     userId: string;
-    purpose: 'chat' | 'classify' | 'extract' | 'entities';
+    purpose: 'chat' | 'classify' | 'extract' | 'entities' | 'nudge';
     provider: string;
     model: string;
     taskClass: TaskClass | null;

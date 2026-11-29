@@ -20,6 +20,10 @@ export const users = pgTable('users', {
   reviewAt: text('review_at').notNull().default('18:00'),
   quietStart: text('quiet_start').notNull().default('22:00'),
   quietEnd: text('quiet_end').notNull().default('07:00'),
+  // When she looks over the day herself and raises what she noticed. Null: she does not.
+  noticeAt: text('notice_at').default('15:00'),
+  // The owner's local date she last did that, so it happens once a day even across restarts.
+  lastNoticeDay: text('last_notice_day'),
   createdAt: createdAt(),
 });
 
@@ -104,7 +108,7 @@ export const modelCalls = pgTable(
     userId: uuid('user_id')
       .notNull()
       .references(() => users.id, { onDelete: 'cascade' }),
-    purpose: text('purpose', { enum: ['chat', 'classify', 'extract', 'transcribe', 'speak', 'entities'] }).notNull(),
+    purpose: text('purpose', { enum: ['chat', 'classify', 'extract', 'transcribe', 'speak', 'entities', 'nudge'] }).notNull(),
     provider: text('provider').notNull(),
     model: text('model').notNull(),
     taskClass: text('task_class', { enum: ['deep', 'general', 'quick'] }),
@@ -146,7 +150,8 @@ export const connectors = pgTable('connectors', {
     .references(() => users.id, { onDelete: 'cascade' }),
   kind: text('kind', { enum: ['obsidian', 'trello', 'gcal', 'gmail'] }).notNull(),
   name: text('name').notNull(),
-  config: jsonb('config').$type<{ boards?: { id: string; name: string }[] }>().notNull().default({}),
+  // `write` is true once the owner has granted this connection permission to change things, not only read.
+  config: jsonb('config').$type<{ boards?: { id: string; name: string }[]; write?: boolean }>().notNull().default({}),
   // Keys and tokens, encrypted with the server's secrets key. Never returned by the API.
   secret: text('secret'),
   // What everything from this source is tagged unless the filter layer finds a reason to mark it private.
@@ -226,7 +231,7 @@ export const nudges = pgTable(
     userId: uuid('user_id')
       .notNull()
       .references(() => users.id, { onDelete: 'cascade' }),
-    kind: text('kind', { enum: ['brief', 'review', 'due', 'event'] }).notNull(),
+    kind: text('kind', { enum: ['brief', 'review', 'due', 'event', 'notice'] }).notNull(),
     title: text('title').notNull(),
     text: text('text').notNull().default(''),
     // Says what this nudge is about, so the same thing is never raised twice.
@@ -254,3 +259,30 @@ export const pushSubscriptions = pgTable('push_subscriptions', {
   userAgent: text('user_agent'),
   createdAt: createdAt(),
 });
+
+// Something she proposed to do in the outside world. It does nothing until the owner confirms it.
+export const actions = pgTable(
+  'actions',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    // The reply that proposed it.
+    messageId: uuid('message_id')
+      .notNull()
+      .references(() => messages.id, { onDelete: 'cascade' }),
+    kind: text('kind', { enum: ['create_event', 'create_card', 'draft_email', 'send_email'] }).notNull(),
+    payload: jsonb('payload').$type<Record<string, unknown>>().notNull(),
+    // Where it will go, in words the owner can check: "Work › Doing", "Your calendar".
+    target: text('target').notNull().default(''),
+    // For a card: the list it was resolved to when proposed.
+    targetId: text('target_id'),
+    status: text('status', { enum: ['proposed', 'running', 'done', 'cancelled', 'failed'] }).notNull().default('proposed'),
+    resultUrl: text('result_url'),
+    error: text('error'),
+    createdAt: createdAt(),
+    decidedAt: timestamp('decided_at', { withTimezone: true }),
+  },
+  (t) => [index('actions_message').on(t.messageId)],
+);
