@@ -6,3 +6,6 @@ dist/
 .env.local
 *.tsbuildinfo
 .DS_Store
+
+# Uploaded files when the server runs outside Docker
+apps/server/data/

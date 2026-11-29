@@ -32,6 +32,9 @@ services:
       MODEL_DEEP: ${MODEL_DEEP:-}
       MODEL_GENERAL: ${MODEL_GENERAL:-}
       MODEL_QUICK: ${MODEL_QUICK:-}
+      FILES_DIR: /data/files
+    volumes:
+      - files:/data/files
     depends_on:
       db:
         condition: service_healthy
@@ -58,3 +61,4 @@ services:
 
 volumes:
   pgdata:
+  files:

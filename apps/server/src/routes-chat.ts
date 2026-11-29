@@ -1,24 +1,16 @@
-import { ChatInput, type ChatEvent, type ChatMessage } from '@ai-assist/core';
+import { ChatInput, type ChatEvent } from '@ai-assist/core';
 import { decide, describeProviderError, type TaskClass } from '@ai-assist/router';
 import { and, asc, desc, eq } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
 import { conversations, messages } from './db/schema.ts';
+import { fileBlock, MAX_PROMPT_FILE_TEXT } from './files.ts';
 import { HttpError, type Ctx } from './http.ts';
 import { CLASSIFY_SYSTEM, Classification, EXTRACT_SYSTEM, Extraction, extractionPrompt, redact, selectFacts } from './memory.ts';
 import { PERSONA, memoryBlock } from './persona.ts';
-import { activeFacts, applyExtraction, logCall, monthSpendUsd } from './store.ts';
+import { filesByIds } from './routes-stream.ts';
+import { activeFacts, applyExtraction, logCall, monthSpendUsd, toMessages } from './store.ts';
 
 const HISTORY_LIMIT = 40;
-
-const toMessage = (m: typeof messages.$inferSelect): ChatMessage => ({
-  id: m.id,
-  role: m.role,
-  content: m.content,
-  model: m.model,
-  taskClass: m.taskClass,
-  withheldPrivate: m.withheldPrivate,
-  createdAt: m.createdAt.toISOString(),
-});
 
 export function chatRoutes(app: FastifyInstance, ctx: Ctx) {
   const { db, env } = ctx;
@@ -38,7 +30,7 @@ export function chatRoutes(app: FastifyInstance, ctx: Ctx) {
       .limit(1);
     if (!conv) throw new HttpError(404, 'not_found', 'No such conversation.');
     const rows = await db.select().from(messages).where(eq(messages.conversationId, conv.id)).orderBy(asc(messages.createdAt));
-    return rows.map(toMessage);
+    return toMessages(db, user.id, rows);
   });
 
   app.post('/chat', async (req, reply) => {
@@ -69,6 +61,8 @@ export function chatRoutes(app: FastifyInstance, ctx: Ctx) {
     } else {
       // The filter layer runs before anything is stored or sent to a model.
       const text = redact(input.text!);
+      const attached = await filesByIds(db, user.id, input.fileIds ?? []);
+      if (attached.length !== (input.fileIds?.length ?? 0)) throw new HttpError(404, 'not_found', 'One of those files no longer exists.');
       if (conversationId) {
         const [conv] = await db
           .select()
@@ -81,7 +75,10 @@ export function chatRoutes(app: FastifyInstance, ctx: Ctx) {
         const [conv] = await db.insert(conversations).values({ userId: user.id, title }).returning();
         conversationId = conv!.id;
       }
-      const [saved] = await db.insert(messages).values({ conversationId, role: 'user', content: text }).returning();
+      const [saved] = await db
+        .insert(messages)
+        .values({ conversationId, role: 'user', content: text, fileIds: attached.map((f) => f.id) })
+        .returning();
       userMessageId = saved!.id;
     }
 
@@ -122,6 +119,23 @@ export function chatRoutes(app: FastifyInstance, ctx: Ctx) {
     const privateSent = sentFacts.filter((f) => f.sensitivity === 'private').length;
     const system = `${PERSONA}\n\n${memoryBlock({ facts: sentFacts, withheldPrivate: withheld.length, ownerName: user.name, now: new Date() })}`;
 
+    // ----- files: the text of anything attached goes in front of the message it came with, newest first for the budget -----
+    const attachedIds = [...new Set(recent.flatMap((m) => m.fileIds))];
+    const attachedRows = new Map((await filesByIds(db, user.id, attachedIds)).map((f) => [f.id, f]));
+    const fileText = new Map<string, string>();
+    let fileBudget = MAX_PROMPT_FILE_TEXT;
+    for (const m of [...recent].reverse()) {
+      const rows = m.fileIds.map((id) => attachedRows.get(id)).filter((f) => f !== undefined);
+      if (rows.length === 0) continue;
+      const { block, used } = fileBlock(rows, fileBudget);
+      fileBudget -= used;
+      fileText.set(m.id, block);
+    }
+    const modelMessages = recent.map((m) => ({
+      role: m.role,
+      content: fileText.has(m.id) ? `${fileText.get(m.id)}\n\n${m.content}` : m.content,
+    }));
+
     // ----- from here on the response is a stream -----
     reply.hijack();
     const raw = reply.raw;
@@ -154,7 +168,7 @@ export function chatRoutes(app: FastifyInstance, ctx: Ctx) {
         model: choice.model,
         effort: choice.effort,
         system,
-        messages: recent.map((m) => ({ role: m.role, content: m.content })),
+        messages: modelMessages,
         signal: abort.signal,
         onText: (text) => send({ type: 'delta', text }),
       });
@@ -180,7 +194,7 @@ export function chatRoutes(app: FastifyInstance, ctx: Ctx) {
         factIds: sentFacts.map((f) => f.id),
         privateSent,
       });
-      send({ type: 'done', message: toMessage(saved!), costUsd: cost });
+      send({ type: 'done', message: (await toMessages(db, user.id, [saved!]))[0]!, costUsd: cost });
 
       // ----- after the reply: see whether anything she was told should be remembered -----
       const overBudget = env.monthlyBudgetUsd > 0 && spent >= env.monthlyBudgetUsd * 1.05;

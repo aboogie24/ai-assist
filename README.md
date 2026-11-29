@@ -1,7 +1,7 @@
 # ai-assist
 Your own personal AI assistant. Any OS. Any Platform. The lobster way. 🦞
 
-> **Status: Phase 1 (talk + remember).** You can talk to Nefertiti on the web, she remembers what you tell her, and you can see and change all of it under Me. Mobile lenses, voice and connectors come next. See [PLAN.md](PLAN.md) for the architecture, phases, and open questions.
+> **Status: Phase 2 in progress.** On the web you have the Stream (your day as a timeline you talk into), the Presence bar (`⌘K`), file upload, memory and the Me page. Voice, the mobile lenses and connectors come next. See [PLAN.md](PLAN.md) for the architecture, phases, and open questions.
 
 ## What it is
 
@@ -75,10 +75,13 @@ Open http://localhost:3000. The first visit asks for your name and a password; t
 | API | http://localhost:4000 | `GET /health` reports server and database status. The mobile app talks to this port. |
 | Postgres | localhost:5433 | This machine only. User and database `nefertiti`. |
 
-To wipe everything and start unclaimed again: `docker compose down -v`.
+To wipe everything, uploaded files included, and start unclaimed again: `docker compose down -v`.
 
 ### What works today
 
+- **Stream.** The web app opens on your day as a timeline: what you said, what she answered, what she remembered or changed, and the files you gave her, grouped by day. Type at the bottom to talk into now, or use "Talk into this" on any moment to ask about it. "New thread" starts a fresh conversation; she picks a thread back up on her own if its last message is under six hours old.
+- **Presence.** `⌘K` (or `Ctrl+K`, or the orb) opens a one-question bar from anywhere. What you say there lands on the Stream.
+- **Files.** "Add file" or drag a file onto the Stream (up to 25 MB, `MAX_UPLOAD_MB`). She reads PDF, Word (`.docx`) and text files and can answer about a file attached to your message. Images and other types are stored but not read yet. The filter layer runs on the text she reads; the original file is kept unchanged on the server and can be downloaded or deleted.
 - **Talk.** Replies stream as she writes. Each reply shows which model answered.
 - **Model routing.** A small model sorts each message into quick, general or deep, and the matching model answers: Haiku 5.5, Sonnet 5.5 or Fable 5.2 by default. The Model menu forces a class for one message. Override the models with `MODEL_QUICK`, `MODEL_GENERAL`, `MODEL_DEEP`.
 - **Budget.** Every call is costed and logged. At 80% of `MONTHLY_BUDGET_USD` deep work drops to the general model unless you force it; at 100% only the small model runs.
@@ -92,7 +95,9 @@ To wipe everything and start unclaimed again: `docker compose down -v`.
 - Embeddings and semantic search. Recall is keyword and recency based, which is fine for hundreds of facts but not thousands.
 - OpenAI, Gemini and local models. The provider interface is there; only Claude is implemented.
 - Correcting or forgetting a private fact by talking. The extraction model never sees private facts, so change those under Me.
-- Delete everything, voice, the Stream and Atlas lenses, the mobile chat, and connectors.
+- Voice in and out. It needs a speech provider to be chosen first.
+- Reading images, and learning facts from a file on her own (today she uses a file only when you attach it to a message).
+- Delete everything, the Atlas lens, the mobile chat, and connectors.
 
 ### Testing without an API key
 
@@ -136,7 +141,7 @@ Open it in Expo Go or a simulator, enter `http://<this-machine-ip>:4000` as the 
 
 0. Skeleton: monorepo, compose stack, auth — **done**
 1. Talk + remember: chat, model router, memory, Me page — **done** (embeddings deferred)
-2. Stream and Presence on web and mobile, voice, file upload
+2. Stream and Presence on web and mobile, voice, file upload — **web Stream, Presence bar and file upload done**; voice and mobile to do
 3. Connectors: calendar, email, Trello, Obsidian; privacy gate
 4. Atlas and weekly analysis
 5. Proactive nudges and confirmed actions

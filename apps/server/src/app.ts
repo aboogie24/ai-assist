@@ -1,4 +1,5 @@
 import cookie from '@fastify/cookie';
+import multipart from '@fastify/multipart';
 import { LoginInput, SESSION_COOKIE, SetupInput, type Health, type Session, type User } from '@ai-assist/core';
 import { createAnthropicProvider, createMockProvider, type Provider } from '@ai-assist/router';
 import { and, eq, gt } from 'drizzle-orm';
@@ -11,6 +12,7 @@ import type { Env } from './env.ts';
 import { HttpError, type Ctx } from './http.ts';
 import { chatRoutes } from './routes-chat.ts';
 import { memoryRoutes } from './routes-memory.ts';
+import { streamRoutes } from './routes-stream.ts';
 
 function pickProvider(env: Env): Provider | null {
   if (env.modelProvider === 'mock') return createMockProvider();
@@ -21,6 +23,7 @@ function pickProvider(env: Env): Provider | null {
 export async function buildApp({ db, sql, env }: { db: Db; sql: Sql; env: Env }) {
   const app = Fastify({ logger: true, trustProxy: true });
   await app.register(cookie);
+  await app.register(multipart, { limits: { fileSize: env.maxUploadMb * 1024 * 1024, files: 1 } });
 
   app.setErrorHandler((err, _req, reply) => {
     if (err instanceof HttpError) {
@@ -154,6 +157,7 @@ export async function buildApp({ db, sql, env }: { db: Db; sql: Sql; env: Env })
 
   chatRoutes(app, ctx);
   memoryRoutes(app, ctx);
+  streamRoutes(app, ctx);
 
   return app;
 }

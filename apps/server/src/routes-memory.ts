@@ -1,7 +1,7 @@
 import { FactInput, FactPatch, type UsageSummary } from '@ai-assist/core';
 import { and, asc, desc, eq, inArray } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
-import { conversations, factHistory, facts, messages, modelCalls } from './db/schema.ts';
+import { conversations, factHistory, facts, messages, files, modelCalls } from './db/schema.ts';
 import { HttpError, type Ctx } from './http.ts';
 import { finalSensitivity, redact } from './memory.ts';
 import { activeFacts, monthSpendUsd, toFacts } from './store.ts';
@@ -119,6 +119,7 @@ export function memoryRoutes(app: FastifyInstance, ctx: Ctx) {
       ? await db.select().from(messages).where(inArray(messages.conversationId, convs.map((c) => c.id))).orderBy(asc(messages.createdAt))
       : [];
     const calls = await db.select().from(modelCalls).where(eq(modelCalls.userId, user.id)).orderBy(asc(modelCalls.createdAt));
+    const uploads = await db.select().from(files).where(eq(files.userId, user.id)).orderBy(asc(files.createdAt));
 
     reply.header('content-disposition', `attachment; filename="nefertiti-export-${new Date().toISOString().slice(0, 10)}.json"`);
     return {
@@ -127,6 +128,8 @@ export function memoryRoutes(app: FastifyInstance, ctx: Ctx) {
       facts: allFacts.map((f) => ({ ...f, userId: undefined, history: history.filter((h) => h.factId === f.id) })),
       conversations: convs.map((c) => ({ ...c, userId: undefined, messages: msgs.filter((m) => m.conversationId === c.id) })),
       modelCalls: calls.map((c) => ({ ...c, userId: undefined })),
+      // The text she read from each file. The original files are downloaded one by one from the Stream.
+      files: uploads.map((f) => ({ ...f, userId: undefined })),
     };
   });
 }
