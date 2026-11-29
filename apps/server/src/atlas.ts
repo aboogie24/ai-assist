@@ -73,10 +73,14 @@ export function coOccurrence(links: { entityId: string; targetId: string }[]): {
 export const ME_ID = 'me';
 export const isAboutOwner = (subject: string) => subject.trim().toLowerCase() === 'you';
 
-/** Lines from the owner to each entity that one of their own memories mentions, weighted by how many do. */
-export function ownerEdges(links: { entityId: string; targetId: string }[], ownerFactIds: Set<string>): { a: string; b: string; weight: number }[] {
+/**
+ * Lines from the owner to each entity that any memory names, weighted by how many do. Every memory is
+ * something the owner told her, whoever it is about, so "Dana is my manager" joins the owner to Dana.
+ * Entities known only from connected sources (a name in an email) get no line.
+ */
+export function ownerEdges(links: { entityId: string; targetKind: 'fact' | 'item' }[]): { a: string; b: string; weight: number }[] {
   const weight = new Map<string, number>();
-  for (const l of links) if (ownerFactIds.has(l.targetId)) weight.set(l.entityId, (weight.get(l.entityId) ?? 0) + 1);
+  for (const l of links) if (l.targetKind === 'fact') weight.set(l.entityId, (weight.get(l.entityId) ?? 0) + 1);
   return [...weight].map(([id, w]) => ({ a: ME_ID, b: id, weight: w })).sort((x, y) => y.weight - x.weight);
 }
 

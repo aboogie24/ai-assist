@@ -104,13 +104,14 @@ export function atlasRoutes(app: FastifyInstance, ctx: Ctx) {
     if (Date.now() - (linkedAt.get(userId) ?? 0) > RELINK_AFTER_MS) await relink(userId);
     const shown = await nodes(userId);
     const ids = new Set(shown.map((n) => n.id));
-    const links = shown.length ? await db.select({ entityId: entityLinks.entityId, targetId: entityLinks.targetId }).from(entityLinks).where(inArray(entityLinks.entityId, [...ids])) : [];
+    const links = shown.length ? await db.select({ entityId: entityLinks.entityId, targetId: entityLinks.targetId, targetKind: entityLinks.targetKind }).from(entityLinks).where(inArray(entityLinks.entityId, [...ids])) : [];
     const edges = coOccurrence(links);
-    // The owner sits in the middle, joined to whoever and whatever their own memories name.
+    // The owner sits in the middle, joined to whoever and whatever their memories name.
     const mine = await ownerFacts(db, userId);
-    if (mine.length === 0) return { nodes: shown, edges: edges.slice(0, 400) };
+    const mineTo = ownerEdges(links);
+    if (mine.length === 0 && mineTo.length === 0) return { nodes: shown, edges: edges.slice(0, 400) };
     const me: AtlasNode = { id: ME_ID, name: 'Me', kind: 'person', factCount: mine.length, itemCount: 0, me: true };
-    return { nodes: [me, ...shown], edges: [...ownerEdges(links, new Set(mine.map((f) => f.id))), ...edges].slice(0, 400) };
+    return { nodes: [me, ...shown], edges: [...mineTo, ...edges].slice(0, 400) };
   }
 
   app.get('/atlas', async (req): Promise<Atlas> => atlas((await ctx.requireUser(req)).id));

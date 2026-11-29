@@ -52,18 +52,19 @@ test('coOccurrence counts shared mentions and ignores crowds', () => {
   assert.ok(!edges.some((e) => e.a.startsWith('crowd')));
 });
 
-test('ownerEdges joins the owner to what their own memories mention', () => {
+test('ownerEdges joins the owner to everything a memory names, but not to names found only in sources', () => {
   const links = [
-    { entityId: 'dana', targetId: 'mine1' },
-    { entityId: 'dana', targetId: 'mine2' },
-    { entityId: 'falcon', targetId: 'mine2' },
-    { entityId: 'marcus', targetId: 'aboutMarcus' },
+    { entityId: 'dana', targetKind: 'fact' as const },
+    { entityId: 'dana', targetKind: 'fact' as const },
+    { entityId: 'dana', targetKind: 'item' as const },
+    { entityId: 'falcon', targetKind: 'fact' as const },
+    { entityId: 'recruiter', targetKind: 'item' as const },
   ];
-  assert.deepEqual(ownerEdges(links, new Set(['mine1', 'mine2'])), [
+  assert.deepEqual(ownerEdges(links), [
     { a: 'me', b: 'dana', weight: 2 },
     { a: 'me', b: 'falcon', weight: 1 },
   ]);
-  assert.deepEqual(ownerEdges(links, new Set()), []);
+  assert.deepEqual(ownerEdges([]), []);
   assert.ok(isAboutOwner(' you ') && isAboutOwner('You') && !isAboutOwner('Your sister'));
 });
 

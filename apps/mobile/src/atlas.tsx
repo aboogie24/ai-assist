@@ -326,7 +326,7 @@ export function Atlas({
                   <Text style={s.chipText}>✕</Text>
                 </Pressable>
               </View>
-              {detail.node.me ? <Text style={s.hint}>You, in the middle of your map. The lines go to the people, projects and topics your own memories mention.</Text> : null}
+              {detail.node.me ? <Text style={s.hint}>You, in the middle of your map. The lines go to the people, projects and topics in what you have told me.</Text> : null}
               <View style={s.row}>
                 {(detail.node.me ? [] : KINDS).map((k) => {
                   const on = detail.node.kind === k;

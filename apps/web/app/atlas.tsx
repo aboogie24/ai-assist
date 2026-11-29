@@ -178,7 +178,7 @@ export function Atlas({ active, onTalk, onReview }: { active: boolean; onTalk: (
                 {detail.node.me ? (
                   <>
                     <h2 className="atlas-me">Me</h2>
-                    <p className="hint">You, in the middle of your map. The lines go to the people, projects and topics your own memories mention.</p>
+                    <p className="hint">You, in the middle of your map. The lines go to the people, projects and topics in what you have told me.</p>
                   </>
                 ) : (
                 <form onSubmit={rename} className="atlas-name">
