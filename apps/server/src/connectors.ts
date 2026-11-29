@@ -184,6 +184,13 @@ export function createTrello(opts: { key: string; token: string; fetch?: typeof 
       return out;
     },
 
+    /** Adds a list to the end of a board. */
+    async createList(boardId: string, name: string): Promise<{ id: string }> {
+      const made = await get<{ id?: string }>('/lists', { idBoard: boardId, name, pos: 'bottom' });
+      if (typeof made.id !== 'string') throw new SourceError('Trello did not say which list it made.');
+      return { id: made.id };
+    },
+
     /** Adds a card to the top of a list. */
     async createCard(card: { listId: string; title: string; notes?: string; due?: string | null }): Promise<{ url: string | null }> {
       const made = await get<{ shortUrl?: string }>('/cards', { idList: card.listId, name: card.title, desc: card.notes ?? '', due: card.due ?? null, pos: 'top' });
@@ -233,6 +240,8 @@ export function createMockTrello(): ReturnType<typeof createTrello> {
   const boards: TrelloBoard[] = [
     { id: 'mockboard1', name: 'Home', url: null },
     { id: 'mockboard2', name: 'Work', url: null },
+    // A board with no lists on it, as a new Trello board can be.
+    { id: 'mockboard3', name: 'Fresh', url: null },
   ];
   const card = (id: string, title: string, text: string, place: string, dueInDays: number | null, done = false): RawItem => ({
     externalId: id,
@@ -250,7 +259,10 @@ export function createMockTrello(): ReturnType<typeof createTrello> {
       return boards;
     },
     async lists(chosen) {
-      return chosen.map((b) => ({ id: b.id, name: b.name, lists: b.id === 'mockboard1' ? [{ id: 'ml1', name: 'To do' }, { id: 'ml2', name: 'Done' }] : [{ id: 'ml3', name: 'Doing' }, { id: 'ml4', name: 'Done' }] }));
+      return chosen.map((b) => ({ id: b.id, name: b.name, lists: b.id === 'mockboard3' ? [] : b.id === 'mockboard1' ? [{ id: 'ml1', name: 'To do' }, { id: 'ml2', name: 'Done' }] : [{ id: 'ml3', name: 'Doing' }, { id: 'ml4', name: 'Done' }] }));
+    },
+    async createList(boardId, name) {
+      return { id: `mocklist-${boardId}-${name}` };
     },
     async createCard(card) {
       mockTrelloWrites.push(card);

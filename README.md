@@ -144,7 +144,7 @@ Email is written by other people, and some of it is written to manipulate. She i
 
 Set `MODEL_PROVIDER=mock` in `.env` and restart. Replies become canned test text that echoes what she was given, and "Remember that …" / "Forget that …" drive memory. Nothing is sent anywhere and nothing is spent.
 
-Set `TRELLO_MODE=mock` to connect a pretend Trello account with two boards (any well-formed key and token are accepted), and `GOOGLE_MODE=mock` for a pretend Google account where "Connect with Google" comes straight back.
+Set `TRELLO_MODE=mock` to connect a pretend Trello account with three boards, one of them with no lists (any well-formed key and token are accepted), and `GOOGLE_MODE=mock` for a pretend Google account where "Connect with Google" comes straight back.
 
 Set `SPEECH_PROVIDER=mock` the same way to test voice: every recording becomes one fixed sentence and every spoken reply is a short tone.
 
