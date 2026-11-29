@@ -1,0 +1,72 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "nefertiti.name" . }}-db
+  labels: {{- include "nefertiti.labels" . | nindent 4 }}
+spec:
+  clusterIP: None
+  selector: {{- include "nefertiti.selector" . | nindent 4 }}
+    app.kubernetes.io/component: db
+  ports:
+    - name: postgres
+      port: 5432
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ include "nefertiti.name" . }}-db
+  labels: {{- include "nefertiti.labels" . | nindent 4 }}
+    app.kubernetes.io/component: db
+spec:
+  serviceName: {{ include "nefertiti.name" . }}-db
+  replicas: 1
+  selector:
+    matchLabels: {{- include "nefertiti.selector" . | nindent 6 }}
+      app.kubernetes.io/component: db
+  template:
+    metadata:
+      labels: {{- include "nefertiti.labels" . | nindent 8 }}
+        app.kubernetes.io/component: db
+    spec:
+      automountServiceAccountToken: false
+      {{- include "nefertiti.placement" . | nindent 6 }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 999
+        runAsGroup: 999
+        fsGroup: 999
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: postgres
+          image: {{ .Values.postgres.image }}
+          securityContext: {{- include "nefertiti.containerSecurity" . | nindent 12 }}
+          env:
+            - { name: POSTGRES_USER, value: nefertiti }
+            - { name: POSTGRES_DB, value: nefertiti }
+            # A subfolder, because the top of a fresh volume often holds a lost+found folder that Postgres refuses.
+            - { name: PGDATA, value: /var/lib/postgresql/data/pgdata }
+            {{- include "nefertiti.secretEnv" (dict "root" . "key" "POSTGRES_PASSWORD") | nindent 12 }}
+          ports:
+            - { name: postgres, containerPort: 5432 }
+          readinessProbe:
+            exec: { command: ["pg_isready", "-U", "nefertiti", "-d", "nefertiti"] }
+            periodSeconds: 5
+          livenessProbe:
+            exec: { command: ["pg_isready", "-U", "nefertiti", "-d", "nefertiti"] }
+            initialDelaySeconds: 30
+            periodSeconds: 20
+            failureThreshold: 6
+          resources: {{- toYaml .Values.postgres.resources | nindent 12 }}
+          volumeMounts:
+            - { name: data, mountPath: /var/lib/postgresql/data }
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        {{- with .Values.postgres.storageClass }}
+        storageClassName: {{ . }}
+        {{- end }}
+        resources:
+          requests:
+            storage: {{ .Values.postgres.size }}

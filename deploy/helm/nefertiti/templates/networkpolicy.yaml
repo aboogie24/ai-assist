@@ -1,0 +1,39 @@
+{{- if .Values.networkPolicy.enabled }}
+# Only the server may reach the database.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "nefertiti.name" . }}-db
+  labels: {{- include "nefertiti.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels: {{- include "nefertiti.selector" . | nindent 6 }}
+      app.kubernetes.io/component: db
+  policyTypes: ["Ingress"]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels: {{- include "nefertiti.selector" . | nindent 14 }}
+              app.kubernetes.io/component: server
+      ports:
+        - { port: 5432 }
+---
+# Only the web app may reach the server. Everything from outside comes through the web app.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "nefertiti.name" . }}-server
+  labels: {{- include "nefertiti.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels: {{- include "nefertiti.selector" . | nindent 6 }}
+      app.kubernetes.io/component: server
+  policyTypes: ["Ingress"]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels: {{- include "nefertiti.selector" . | nindent 14 }}
+              app.kubernetes.io/component: web
+      ports:
+        - { port: 4000 }
+{{- end }}

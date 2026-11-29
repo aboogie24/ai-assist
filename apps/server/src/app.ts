@@ -38,7 +38,11 @@ function pickSpeech(env: Env): SpeechProvider | null {
 }
 
 export async function buildApp({ db, sql, env }: { db: Db; sql: Sql; env: Env }) {
-  const app = Fastify({ logger: true, trustProxy: true });
+  // Only the last `trustProxyHops` addresses in X-Forwarded-For are believed, so a caller cannot invent their own
+  // address to get round the sign-in limit.
+  const hops = Math.max(0, Math.floor(env.trustProxyHops) || 0);
+  // Hop 0 is whoever connected to this server directly (the web app); each further hop is one address back in the header.
+  const app = Fastify({ logger: true, trustProxy: hops > 0 ? (_address: string, hop: number) => hop < hops : false });
   await app.register(cookie);
   await app.register(multipart, { limits: { fileSize: env.maxUploadMb * 1024 * 1024, files: 1 } });
 
@@ -131,12 +135,18 @@ export async function buildApp({ db, sql, env }: { db: Db; sql: Sql; env: Env })
 
   app.get('/auth/status', async () => {
     const rows = await db.select({ id: users.id }).from(users).limit(1);
-    return { setupRequired: rows.length === 0 };
+    return { setupRequired: rows.length === 0, setupCode: rows.length === 0 && Boolean(env.setupToken) };
   });
 
   // First run only: whoever reaches the server first claims it as the owner.
   app.post('/auth/setup', async (req, reply) => {
     const input = SetupInput.parse(req.body);
+    if (env.setupToken) {
+      if (!loginLimiter.allow(req.ip)) throw new HttpError(429, 'too_many_attempts', 'Too many attempts. Wait a few minutes and try again.');
+      const given = Buffer.from(input.token ?? '');
+      const real = Buffer.from(env.setupToken);
+      if (given.length !== real.length || !timingSafeEqual(given, real)) throw new HttpError(403, 'wrong_setup_code', 'That setup code is not right. It is the SETUP_TOKEN this server was started with.');
+    }
     const passwordHash = await hashPassword(input.password);
     const user = await db.transaction(async (tx) => {
       await tx.execute('select pg_advisory_xact_lock(4242)');

@@ -26,6 +26,8 @@ services:
       DATABASE_URL: postgres://nefertiti:${POSTGRES_PASSWORD:-nefertiti-dev}@db:5432/nefertiti
       PORT: "4000"
       COOKIE_SECURE: ${COOKIE_SECURE:-false}
+      TRUST_PROXY_HOPS: ${TRUST_PROXY_HOPS:-1}
+      SETUP_TOKEN: ${SETUP_TOKEN:-}
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
       MODEL_PROVIDER: ${MODEL_PROVIDER:-anthropic}
       MONTHLY_BUDGET_USD: ${MONTHLY_BUDGET_USD:-250}

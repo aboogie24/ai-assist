@@ -13,9 +13,14 @@ export const env = {
   port: Number(process.env.PORT ?? 4000),
   host: process.env.HOST ?? '0.0.0.0',
   databaseUrl: process.env.DATABASE_URL ?? 'postgres://nefertiti:nefertiti-dev@localhost:5433/nefertiti',
+  // How many proxies stand between the internet and this server that add the caller's address (X-Forwarded-For).
+  // The web app in front counts as one. Behind your HTTPS proxy plus the web app, that is 1 for the proxy's entry to be believed.
+  trustProxyHops: Number(process.env.TRUST_PROXY_HOPS ?? 1),
+  // If set, claiming a server that has no owner needs this code. Set it whenever a fresh server is reachable by others.
+  setupToken: process.env.SETUP_TOKEN || '',
   cookieSecure: process.env.COOKIE_SECURE === 'true',
   sessionDays: Number(process.env.SESSION_DAYS ?? 30),
-  version: process.env.APP_VERSION ?? '0.9.0',
+  version: process.env.APP_VERSION ?? '0.10.0',
   // Where uploaded files are kept. In Docker this is a named volume.
   filesDir: process.env.FILES_DIR ?? './data/files',
   maxUploadMb: Number(process.env.MAX_UPLOAD_MB ?? 25),
