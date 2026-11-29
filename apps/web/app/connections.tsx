@@ -3,6 +3,7 @@
 import type { ConnectorInfo, ConnectorsPage, ItemInfo, Sensitivity, TrelloBoardChoice } from '@ai-assist/core';
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { api, errorText } from './api';
+import { useEscape } from './escape';
 
 const CONNECTED: Record<string, string> = { gcal: 'Google Calendar is connected.', gmail: 'Gmail is connected.' };
 const CONNECT_ERROR: Record<string, string> = {
@@ -31,6 +32,23 @@ export function Connections({ active }: { active: boolean }) {
   const [items, setItems] = useState<ItemInfo[] | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [googleHelp, setGoogleHelp] = useState(false);
+  /** The connection whose settings are open. Each row shows only its name and state until then. */
+  const [managing, setManaging] = useState<string | null>(null);
+
+  const closeResults = () => {
+    setItems(null);
+    setQuery('');
+  };
+  // Escape closes the innermost thing that is open, one press at a time.
+  const closeOne = () => {
+    if (boards) return setBoards(null);
+    if (confirmRemove) return setConfirmRemove(null);
+    if (managing) return setManaging(null);
+    if (addingTrello) return setAddingTrello(false);
+    if (googleHelp) return setGoogleHelp(false);
+    if (items) return closeResults();
+  };
+  useEscape(active && Boolean(boards || confirmRemove || managing || addingTrello || googleHelp || items), closeOne);
 
   // Coming back from Google's sign-in screen: say how it went, then tidy the address bar.
   useEffect(() => {
@@ -91,6 +109,8 @@ export function Connections({ active }: { active: boolean }) {
       const made = await api.addConnector({ kind: 'trello', key, token });
       setAddingTrello(false);
       setBoards(await api.trelloBoards(made.id));
+      // Open the new connection so the board list it needs next is on screen.
+      setManaging(made.id);
     });
   }
 
@@ -128,8 +148,8 @@ export function Connections({ active }: { active: boolean }) {
     <>
       <h2>Connections</h2>
       <p className="hint">
-        Sources I can read but never change. Everything is copied to your server, passed through the filter, and re-read every 15 minutes. Only the few notes or cards that match what you ask go to the model; private ones wait for your
-        approval, like private memories.
+        Sources I read, re-read every 15 minutes and keep on your server. Only the few notes or cards that match what you ask go to the model; private ones wait for your approval. I change nothing in them unless you allow it under Manage, and then
+        only when you confirm each time.
       </p>
       {notice && <p className="banner ok">{notice}</p>}
       {error && <p className="error" role="alert">{error}</p>}
@@ -145,6 +165,26 @@ export function Connections({ active }: { active: boolean }) {
                   {c.name} <span className={`tag ${c.defaultSensitivity}`}>{c.defaultSensitivity} by default</span>
                   {c.kind !== 'obsidian' && <span className={`tag${c.canWrite ? ' ok' : ''}`}>{c.canWrite ? WRITE[c.kind].on : 'read-only'}</span>}
                 </span>
+                <button
+                  className={`chip${managing === c.id ? ' on' : ''}`}
+                  aria-expanded={managing === c.id}
+                  onClick={() => {
+                    setManaging(managing === c.id ? null : c.id);
+                    setConfirmRemove(null);
+                    setBoards(null);
+                  }}
+                >
+                  {managing === c.id ? 'Close' : 'Manage'}
+                </button>
+              </div>
+              <div className="src">
+                {c.itemCount} {NOUN[c.kind][c.itemCount === 1 ? 0 : 1]} · {c.privateCount} private ·{' '}
+                {c.lastSyncAt ? `read ${when(c.lastSyncAt)}` : 'not read yet'}
+                {c.kind === 'trello' && ` · ${c.boards.length ? c.boards.map((b) => b.name).join(', ') : 'no boards chosen yet'}`}
+              </div>
+              {c.lastError && <p className="error">{c.lastError}</p>}
+              {managing === c.id && (
+              <div className="manage">
                 <div className="chips">
                   <button className="chip" disabled={busy} onClick={() => void act(c.id, () => api.syncConnector(c.id))}>
                     {busy ? 'Reading…' : 'Read again now'}
@@ -190,14 +230,12 @@ export function Connections({ active }: { active: boolean }) {
                       Disconnect
                     </button>
                   )}
+                  {confirmRemove === c.id && (
+                    <button className="chip" disabled={busy} onClick={() => setConfirmRemove(null)}>
+                      Keep it
+                    </button>
+                  )}
                 </div>
-              </div>
-              <div className="src">
-                {c.itemCount} {NOUN[c.kind][c.itemCount === 1 ? 0 : 1]} · {c.privateCount} private ·{' '}
-                {c.lastSyncAt ? `read ${when(c.lastSyncAt)}` : 'not read yet'}
-                {c.kind === 'trello' && ` · ${c.boards.length ? c.boards.map((b) => b.name).join(', ') : 'no boards chosen yet'}`}
-              </div>
-              {c.lastError && <p className="error">{c.lastError}</p>}
               {c.kind === 'trello' && boards && (
                 <div className="boards">
                   {boards.length === 0 && <p className="hint">This Trello account has no open boards.</p>}
@@ -215,6 +253,8 @@ export function Connections({ active }: { active: boolean }) {
                     </button>
                   </div>
                 </div>
+              )}
+              </div>
               )}
             </li>
           );
@@ -256,8 +296,7 @@ export function Connections({ active }: { active: boolean }) {
                   At <code>trello.com/apps/admin</code>, create a Power-Up (any name), open it, and under “API key” generate a key.
                 </li>
                 <li>
-                  Open <code>https://trello.com/1/authorize?expiration=never&amp;scope=read&amp;response_type=token&amp;key=YOUR_KEY</code> with your key in place of YOUR_KEY, and allow it. To let her add cards later, use <code>scope=read,write</code> instead; a read-only token will be refused when she tries. <code>scope=read</code> makes the token
-                  read-only.
+                  Open <code>https://trello.com/1/authorize?expiration=never&amp;scope=read&amp;response_type=token&amp;key=YOUR_KEY</code> with your key in place of YOUR_KEY, and allow it. <code>scope=read</code> makes the token read-only. To let her add cards later, use <code>scope=read,write</code> instead; a read-only token will be refused when she tries.
                 </li>
                 <li>Paste both here. The token is stored encrypted on your server and sent only to Trello.</li>
               </ol>
@@ -327,8 +366,15 @@ export function Connections({ active }: { active: boolean }) {
             <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Check what I have: a word from a note, card, event or email…" aria-label="Search connected items" />
             <button className="chip">{query.trim() ? 'Search' : 'Show newest'}</button>
           </form>
-          {items && items.length === 0 && <p className="hint pad">Nothing matches.</p>}
           {items && (
+            <div className="panel-head">
+              <span className="hint">{items.length === 0 ? 'Nothing matches.' : `${items.length} ${items.length === 1 ? 'item' : 'items'}${query.trim() ? ` matching “${query.trim()}”` : ', newest first'}`}</span>
+              <button type="button" className="chip" onClick={closeResults} title="Close the results (Esc)">
+                Close results
+              </button>
+            </div>
+          )}
+          {items && items.length > 0 && (
             <ul className="facts">
               {items.map((it) => (
                 <li key={it.id} className="fact">
