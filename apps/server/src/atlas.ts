@@ -93,6 +93,79 @@ export function ownerEdges(links: { entityId: string; targetKind: 'fact' | 'item
   ];
 }
 
+// ---------- people found in mail and on the calendar ----------
+
+/** Mailbox names that belong to a system, not a person. */
+const AUTOMATED = /^(?:no[-_.]?reply|do[-_.]?not[-_.]?reply|noreply|notifications?|newsletters?|news|mailer(?:-daemon)?|bounces?|info|hello|hi|support|help|team|billing|receipts?|orders?|updates?|alerts?|marketing|promo(?:tions)?|digest|account|accounts|security|service|admin|postmaster|calendar(?:-notification)?|invites?|jobs?|careers?)(?:[+\-_.].*)?$/i;
+/** Words that show a display name is an organisation or a product, not a person. */
+const NOT_A_PERSON = /\b(?:team|support|notifications?|newsletter|digest|via|from|at|the|inc|llc|ltd|corp|co|bank|airlines?|store|shop|club|group|service|services|news|daily|weekly|alerts?|billing|sales|careers|jobs|security|account|customer|app|hq)\b/i;
+const NAME_WORD = /^\p{Lu}[\p{L}'’-]+$/u;
+
+/**
+ * A display name that reads as a person: two or three capitalised words ("Dana Reyes"), or "Reyes, Dana"
+ * turned the right way round. One word alone is rejected: it is as likely to be a shop as a first name.
+ */
+export function personName(raw: string): string | null {
+  let name = raw.replace(/^["'\s]+|["'\s]+$/g, '').replace(/\s*\([^)]*\)\s*$/, '').replace(/\s+/g, ' ');
+  const flipped = /^([^,]+),\s*([^,]+)$/.exec(name);
+  if (flipped) name = `${flipped[2]} ${flipped[1]}`;
+  if (name.length > 60 || name.includes('@') || NOT_A_PERSON.test(name)) return null;
+  const words = name.split(' ');
+  if (words.length < 2 || words.length > 3 || !words.every((w) => NAME_WORD.test(w))) return null;
+  return name;
+}
+
+/** The people in one "From:" or "To:" line: a display name beside an address that is not a system's. */
+function mailPeople(line: string): string[] {
+  const out: string[] = [];
+  for (const m of line.matchAll(/(?:"([^"]+)"|([^,<"]+?))\s*<([^>\s]+)>/g)) {
+    const local = (m[3] ?? '').split('@')[0] ?? '';
+    const name = AUTOMATED.test(local) ? null : personName(m[1] ?? m[2] ?? '');
+    if (name) out.push(name);
+  }
+  return out;
+}
+
+/**
+ * People worth adding to the map from mail and the calendar: whoever wrote to the owner, whoever the owner
+ * wrote to, and whoever shares an event with them. Newsletters and system senders are left out, and so is
+ * anyone seen only once. Works on the stored text of the owner's own items; nothing is sent anywhere.
+ */
+export function peopleFromSources(items: { kind: string; text: string }[], options: { minSeen?: number; max?: number; ownerName?: string } = {}): string[] {
+  const owner = entityKey(options.ownerName ?? '');
+  const seen = new Map<string, { name: string; count: number }>();
+  for (const item of items) {
+    const head = item.text.slice(0, 1500);
+    let names: string[] = [];
+    if (item.kind === 'email') {
+      const sent = /^Sent by you\.$/m.test(head);
+      const line = new RegExp(`^${sent ? 'To' : 'From'}: (.*)$`, 'm').exec(head)?.[1] ?? '';
+      names = mailPeople(line);
+    } else if (item.kind === 'event') {
+      names = (/^With: (.*)$/m.exec(head)?.[1] ?? '').split(', ').map(personName).filter((n): n is string => n !== null);
+    }
+    for (const name of new Set(names)) {
+      const key = entityKey(name);
+      if (!usableName(name) || key === owner) continue;
+      const entry = seen.get(key) ?? { name, count: 0 };
+      entry.count += 1;
+      seen.set(key, entry);
+    }
+  }
+  return [...seen.values()]
+    .filter((p) => p.count >= (options.minSeen ?? 2))
+    .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name))
+    .slice(0, options.max ?? 40)
+    .map((p) => p.name);
+}
+
+/** True when two names share a whole word, so "Dana Reyes" from mail is not added beside an existing "Dana". */
+export function sameNameish(a: string, b: string): boolean {
+  const wa = entityKey(a).split(' ');
+  const wb = new Set(entityKey(b).split(' '));
+  return wa.some((w) => w.length >= 3 && wb.has(w));
+}
+
 export const EntityList = z.object({
   entities: z.array(z.object({ name: z.string(), kind: z.enum(ENTITY_KINDS), aliases: z.array(z.string()) })),
 });

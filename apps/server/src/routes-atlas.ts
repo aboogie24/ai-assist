@@ -1,9 +1,9 @@
 import { EntityPatch, type Atlas, type AtlasNode, type EntityDetail } from '@ai-assist/core';
 import { and, desc, eq, inArray, isNull, sql as dsql } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
-import { buildMatcher, coOccurrence, ENTITIES_SYSTEM, entitiesPrompt, entityKey, EntityList, guessKind, isAboutOwner, ME_ID, ownerEdges, usableName, type EntityKind } from './atlas.ts';
+import { buildMatcher, coOccurrence, ENTITIES_SYSTEM, entitiesPrompt, entityKey, EntityList, guessKind, isAboutOwner, ME_ID, ownerEdges, peopleFromSources, sameNameish, usableName, type EntityKind } from './atlas.ts';
 import type { Db } from './db/index.ts';
-import { connectors, entities, entityLinks, facts, items } from './db/schema.ts';
+import { connectors, entities, entityLinks, facts, items, users } from './db/schema.ts';
 import { HttpError, type Ctx } from './http.ts';
 import { logCall, monthSpendUsd } from './store.ts';
 
@@ -59,6 +59,33 @@ export function atlasRoutes(app: FastifyInstance, ctx: Ctx) {
     for (const { subject } of subjects) if (!isAboutOwner(subject)) await add(userId, subject, guessKind(subject), 'memory');
     const sources = await db.select({ config: connectors.config }).from(connectors).where(and(eq(connectors.userId, userId), eq(connectors.kind, 'trello')));
     for (const s of sources) for (const board of s.config.boards ?? []) await add(userId, board.name, 'project', 'source');
+    await seedPeople(userId);
+  }
+
+  /**
+   * People the owner exchanges mail or shares events with, seen more than once. Read from the stored items
+   * on this server with no model call, so private mail adds names to the map without leaving the machine.
+   */
+  async function seedPeople(userId: string) {
+    const rows = await db
+      .select({ kind: items.kind, text: dsql<string>`left(${items.text}, 1500)` })
+      .from(items)
+      .where(and(eq(items.userId, userId), inArray(items.kind, ['email', 'event'])))
+      .orderBy(desc(items.sourceUpdatedAt))
+      .limit(3000);
+    if (rows.length === 0) return;
+    const [owner] = await db.select({ name: users.name }).from(users).where(eq(users.id, userId)).limit(1);
+    const known = await db.select({ name: entities.name, aliases: entities.aliases }).from(entities).where(eq(entities.userId, userId));
+    const taken = known.flatMap((e) => [e.name, ...e.aliases]);
+    let room = MAX_ENTITIES - known.length;
+    for (const name of peopleFromSources(rows, { ownerName: owner?.name })) {
+      if (room <= 0) break;
+      // Someone already on the map under part of this name (a "Dana" from memory, a renamed or hidden entry) is left as they are.
+      if ((owner?.name && sameNameish(name, owner.name)) || taken.some((t) => sameNameish(name, t))) continue;
+      await add(userId, name, 'person', 'source');
+      taken.push(name);
+      room -= 1;
+    }
   }
 
   /** Finds every mention of every entity in memories and connected items. All on this server. */

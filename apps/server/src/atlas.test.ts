@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { buildMatcher, coOccurrence, entitiesPrompt, entityKey, guessKind, isAboutOwner, ownerEdges, usableName } from './atlas.ts';
+import { buildMatcher, coOccurrence, entitiesPrompt, entityKey, guessKind, isAboutOwner, ownerEdges, peopleFromSources, personName, sameNameish, usableName } from './atlas.ts';
 
 test('entityKey ignores case and punctuation; usableName rejects short and generic names', () => {
   assert.equal(entityKey('  Dana  Reyes! '), 'dana reyes');
@@ -67,6 +67,41 @@ test('ownerEdges joins the owner to everything a memory names, and marks what is
   ]);
   assert.deepEqual(ownerEdges([]), []);
   assert.ok(isAboutOwner(' you ') && isAboutOwner('You') && !isAboutOwner('Your sister'));
+});
+
+test('personName accepts people and rejects shops, systems and single words', () => {
+  assert.equal(personName('Dana Reyes'), 'Dana Reyes');
+  assert.equal(personName('"Reyes, Dana"'), 'Dana Reyes');
+  assert.equal(personName('Mary-Jane O’Neil'), 'Mary-Jane O’Neil');
+  assert.equal(personName('Dana Reyes (Acme)'), 'Dana Reyes');
+  for (const no of ['Airline', 'Dana', 'Acme Support', 'Dana via LinkedIn', 'The Daily Brief', 'dana@work.test', 'ACME BILLING', 'First National Bank']) assert.equal(personName(no), null, no);
+});
+
+test('peopleFromSources finds repeat correspondents and attendees, not newsletters or one-offs', () => {
+  const items = [
+    { kind: 'email', text: 'From: Sam Okafor <sam@work.test>\nTo: you\n\nLunch?' },
+    { kind: 'email', text: 'From: "Okafor, Sam" <sam@work.test>\nTo: you\n\nMoved to 1pm.' },
+    { kind: 'event', text: 'When: 2026-12-01T10:00\nWith: Sam Okafor, Priya Nair, room-4@resource.calendar.test' },
+    { kind: 'email', text: 'From: you@me.test\nTo: Priya Nair <priya@work.test>, Jo Bloggs <jo@x.test>\nSent by you.\n\nSee attached.' },
+    { kind: 'email', text: 'From: Weekly Digest <newsletter@news.test>\nTo: you\n\nTop stories' },
+    { kind: 'email', text: 'From: Weekly Digest <newsletter@news.test>\nTo: you\n\nMore stories' },
+    { kind: 'email', text: 'From: Riley Chen <no-reply@tickets.test>\nTo: you\n\nYour ticket' },
+    { kind: 'email', text: 'From: Riley Chen <no-reply@tickets.test>\nTo: you\n\nYour ticket again' },
+    { kind: 'email', text: 'From: Alex Tester <alex@me.test>\nTo: you\n\nNote to self' },
+    { kind: 'email', text: 'From: Alex Tester <alex@me.test>\nTo: you\n\nAnother' },
+    { kind: 'note', text: 'From: Nora Field <nora@x.test>\nFrom: Nora Field <nora@x.test>' },
+    { kind: 'email', text: 'From: Someone Else <s@x.test>\nTo: you\n\nI met Sam Okafor and Sam Okafor again' },
+  ];
+  assert.deepEqual(peopleFromSources(items, { ownerName: 'Alex Tester' }), ['Sam Okafor', 'Priya Nair']);
+  assert.deepEqual(peopleFromSources(items, { ownerName: 'Alex Tester', minSeen: 1 }).includes('Jo Bloggs'), true);
+  assert.deepEqual(peopleFromSources([]), []);
+});
+
+test('sameNameish spots a full name that an existing entry already covers', () => {
+  assert.ok(sameNameish('Dana Reyes', 'Dana'));
+  assert.ok(sameNameish('dana reyes', 'Reyes Family'));
+  assert.ok(!sameNameish('Dana Reyes', 'Daniel Rey'));
+  assert.ok(!sameNameish('Jo Li', 'Jo Ann'));
 });
 
 test('entitiesPrompt lists facts and titles', () => {
