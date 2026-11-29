@@ -33,6 +33,9 @@ services:
       MODEL_GENERAL: ${MODEL_GENERAL:-}
       MODEL_QUICK: ${MODEL_QUICK:-}
       FILES_DIR: /data/files
+      ELEVENLABS_API_KEY: ${ELEVENLABS_API_KEY:-}
+      ELEVENLABS_VOICE_ID: ${ELEVENLABS_VOICE_ID:-}
+      SPEECH_PROVIDER: ${SPEECH_PROVIDER:-elevenlabs}
     volumes:
       - files:/data/files
     depends_on:

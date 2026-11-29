@@ -190,6 +190,29 @@ export const UsageSummary = z.object({
 });
 export type UsageSummary = z.infer<typeof UsageSummary>;
 
+export const Voice = z.object({
+  id: z.string(),
+  name: z.string(),
+  description: z.string().nullable(),
+  /** Provider labels such as gender, accent, age. */
+  labels: z.record(z.string(), z.string()),
+  /** A short sample to listen to, hosted by the speech provider. */
+  previewUrl: z.string().nullable(),
+});
+export type Voice = z.infer<typeof Voice>;
+
+export const VoiceStatus = z.object({
+  /** "elevenlabs", "mock", or null when voice is not set up. */
+  provider: z.string().nullable(),
+  /** The voice she speaks in, or null if none is chosen yet. */
+  voiceId: z.string().nullable(),
+});
+export type VoiceStatus = z.infer<typeof VoiceStatus>;
+
+export const VoiceChoice = z.object({ voiceId: z.string().trim().min(1).max(100).regex(/^[A-Za-z0-9_-]+$/) });
+export const Transcript = z.object({ text: z.string() });
+export type Transcript = z.infer<typeof Transcript>;
+
 export class ApiError extends Error {
   constructor(
     public status: number,
@@ -237,6 +260,8 @@ export function createClient(opts: ClientOptions) {
   }
 
   return {
+    /** The server address this client talks to, without a trailing slash. */
+    baseUrl: base,
     health: () => call(Health, 'GET', '/health'),
     authStatus: () => call(AuthStatus, 'GET', '/auth/status'),
     setup: (input: SetupInput) => call(Session, 'POST', '/auth/setup', input),
@@ -278,6 +303,30 @@ export function createClient(opts: ClientOptions) {
       return FileInfo.parse(json);
     },
     exportUrl: () => base + '/export',
+
+    voice: () => call(VoiceStatus, 'GET', '/voice'),
+    voices: () => call(z.array(Voice), 'GET', '/voice/voices'),
+    setVoice: (voiceId: string) => call(VoiceStatus, 'PUT', '/voice/voice', { voiceId }),
+    /** Where one of her replies can be heard. Needs the session cookie or bearer token like any other call. */
+    speakUrl: (messageId: string) => `${base}/voice/speak/${messageId}`,
+    /** Speech to text. `audio` is a Blob on the web, or `{ uri, name, type }` in React Native. */
+    async transcribe(audio: unknown, name?: string): Promise<Transcript> {
+      const form = new FormData();
+      if (name) form.append('file', audio as Blob, name);
+      else form.append('file', audio as Blob);
+      const headers: Record<string, string> = {};
+      const token = await opts.getToken?.();
+      if (token) headers.authorization = `Bearer ${token}`;
+      let res: Response;
+      try {
+        res = await doFetch(base + '/voice/transcribe', { method: 'POST', headers, body: form, credentials: 'include' });
+      } catch {
+        throw new ApiError(0, 'network', 'Could not reach the server.');
+      }
+      const json: any = await res.json().catch(() => null);
+      if (!res.ok) throw new ApiError(res.status, json?.error?.code ?? 'error', json?.error?.message ?? `Request failed (${res.status}).`);
+      return Transcript.parse(json);
+    },
 
     /** Sends a message and calls `onEvent` for each event on the reply stream. Resolves when the stream ends. */
     async chat(input: ChatInput, onEvent: (event: ChatEvent) => void, signal?: AbortSignal): Promise<void> {

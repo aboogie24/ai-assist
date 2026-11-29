@@ -1,11 +1,18 @@
-import { ApiError, createClient, type Health, type User } from '@ai-assist/core';
+import { ApiError, createClient, type Client, type User } from '@ai-assist/core';
+import { fetch as expoFetch } from 'expo/fetch';
 import * as SecureStore from 'expo-secure-store';
 import { StatusBar } from 'expo-status-bar';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, KeyboardAvoidingView, Platform, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Presence, Stream } from './src/screens';
+import { useTalk } from './src/talk';
+import { useVoice } from './src/voice';
 
-// Phase 0 shell: point the app at your server on the same Wi-Fi, sign in, see that it is healthy.
+// Point the app at your server on the same Wi-Fi and sign in; it then opens to Presence, with the Stream a swipe up.
 // The owner account is created in the web app first.
+
+// React Native's own fetch cannot read a reply as it streams; Expo's can.
+const streamingFetch = expoFetch as unknown as typeof fetch;
 
 const URL_KEY = 'nef_server_url';
 const TOKEN_KEY = 'nef_token';
@@ -16,13 +23,12 @@ export default function App() {
   const [serverUrl, setServerUrl] = useState('');
   const [password, setPassword] = useState('');
   const [user, setUser] = useState<User | null>(null);
-  const [health, setHealth] = useState<Health | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const token = useRef<string | null>(null);
 
   const api = useMemo(
-    () => createClient({ baseUrl: serverUrl.trim() || 'http://localhost:4000', getToken: () => token.current }),
+    () => createClient({ baseUrl: serverUrl.trim() || 'http://localhost:4000', getToken: () => token.current, fetch: streamingFetch }),
     [serverUrl],
   );
 
@@ -34,7 +40,7 @@ export default function App() {
       if (savedUrl && savedToken) {
         token.current = savedToken;
         try {
-          setUser(await createClient({ baseUrl: savedUrl, getToken: () => savedToken }).me());
+          setUser(await createClient({ baseUrl: savedUrl, getToken: () => savedToken, fetch: streamingFetch }).me());
         } catch {
           token.current = null;
         }
@@ -43,24 +49,37 @@ export default function App() {
     })();
   }, []);
 
-  useEffect(() => {
-    if (!user) return;
-    api.health().then(setHealth).catch(() => setHealth(null));
-  }, [user, api]);
-
   async function signIn() {
     setError(null);
     setBusy(true);
     try {
-      const status = await api.authStatus();
+      const typed = serverUrl.trim().replace(/\/+$/, '');
+      let base = /^https?:\/\//i.test(typed) ? typed : `http://${typed}`;
+      const connect = (baseUrl: string) => createClient({ baseUrl, getToken: () => token.current, fetch: streamingFetch });
+      let client = connect(base);
+      let status;
+      try {
+        status = await client.authStatus();
+      } catch (err) {
+        // The web app's address (port 3000) works too: it forwards /api to the server.
+        if (!(err instanceof ApiError) || err.status !== 404) throw err;
+        base = `${base}/api`;
+        client = connect(base);
+        try {
+          status = await client.authStatus();
+        } catch {
+          throw new ApiError(404, 'not_found', 'No Nefertiti server answered at that address. Try the API address, which ends in :4000.');
+        }
+      }
       if (status.setupRequired) {
         setError('This server has no owner yet. Open the web app and set it up first.');
         return;
       }
-      const session = await api.login({ password });
+      const session = await client.login({ password });
       token.current = session.token;
-      await SecureStore.setItemAsync(URL_KEY, serverUrl.trim());
+      await SecureStore.setItemAsync(URL_KEY, base);
       await SecureStore.setItemAsync(TOKEN_KEY, session.token);
+      setServerUrl(base);
       setPassword('');
       setUser(session.user);
     } catch (err) {
@@ -75,8 +94,9 @@ export default function App() {
     token.current = null;
     await SecureStore.deleteItemAsync(TOKEN_KEY);
     setUser(null);
-    setHealth(null);
   }
+
+  if (ready && user) return <Home api={api} getToken={() => token.current} user={user} onSignOut={signOut} />;
 
   return (
     <KeyboardAvoidingView style={s.shell} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
@@ -86,18 +106,6 @@ export default function App() {
 
       {!ready ? (
         <ActivityIndicator color={c.gold} />
-      ) : user ? (
-        <>
-          <Text style={s.h1}>Hello, {user.name}.</Text>
-          <View style={s.card}>
-            <Row label="API server" value={health ? (health.ok ? 'Healthy' : 'Unhealthy') : 'Checking…'} good={health?.ok} />
-            <Row label="Database" value={health ? (health.db ? 'Connected' : 'Unreachable') : 'Checking…'} good={health?.db} />
-            <Row label="Version" value={health?.version ?? '…'} />
-          </View>
-          <Pressable style={s.ghost} onPress={signOut}>
-            <Text style={s.ghostText}>Sign out</Text>
-          </Pressable>
-        </>
       ) : (
         <>
           <Text style={s.h1}>Welcome back.</Text>
@@ -126,12 +134,21 @@ export default function App() {
   );
 }
 
-function Row({ label, value, good }: { label: string; value: string; good?: boolean }) {
+function Home({ api, getToken, user, onSignOut }: { api: Client; getToken: () => string | null; user: User; onSignOut: () => void }) {
+  const talk = useTalk(api);
+  const getTokenRef = useRef(getToken);
+  getTokenRef.current = getToken;
+  const voice = useVoice(api, useCallback(() => getTokenRef.current(), []));
+  const [lens, setLens] = useState<'presence' | 'stream'>('presence');
   return (
-    <View style={s.row}>
-      <Text style={s.label}>{label}</Text>
-      <Text style={[s.value, good === true && { color: c.ok }, good === false && { color: c.clay }]}>{value}</Text>
-    </View>
+    <>
+      <StatusBar style="light" />
+      {lens === 'presence' ? (
+        <Presence talk={talk} voice={voice} userName={user.name} onOpenStream={() => setLens('stream')} />
+      ) : (
+        <Stream talk={talk} onOpenPresence={() => setLens('presence')} onSignOut={onSignOut} />
+      )}
+    </>
   );
 }
 

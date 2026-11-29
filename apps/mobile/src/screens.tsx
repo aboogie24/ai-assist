@@ -1,0 +1,333 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { Animated, Easing, FlatList, KeyboardAvoidingView, PanResponder, Platform, Pressable, ScrollView, StatusBar as RNStatusBar, StyleSheet, Text, TextInput, View } from 'react-native';
+import type { MessageRow, Row, Talk } from './talk';
+import type { VoiceControls } from './voice';
+
+export const c = { bg: '#0c0913', panel: '#17111f', panel2: '#201829', line: '#32273f', text: '#f1e9dd', muted: '#a093ad', gold: '#dba94a', lapis: '#6f8cff', clay: '#d2644a', ok: '#6fcf97' };
+export const serif = Platform.select({ ios: 'Palatino', default: 'serif' });
+const TOP = Platform.OS === 'ios' ? 56 : (RNStatusBar.currentHeight ?? 24) + 10;
+
+const shortModel = (model: string) => model.replace(/^claude-/, '').replace(/-\d.*$/, '');
+const timeOf = (at: string) => new Date(at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+const dayKey = (at: string) => new Date(at).toDateString();
+function dayTitle(at: string): string {
+  const d = new Date(at);
+  if (d.toDateString() === new Date().toDateString()) return 'Today';
+  if (d.toDateString() === new Date(Date.now() - 86_400_000).toDateString()) return 'Yesterday';
+  return d.toLocaleDateString([], { weekday: 'long', month: 'long', day: 'numeric' });
+}
+const VERB = { add: 'Remembered', update: 'Updated', forget: 'Forgot' } as const;
+
+function Orb({ size, thinking, listening = false }: { size: number; thinking: boolean; listening?: boolean }) {
+  const scale = useRef(new Animated.Value(1)).current;
+  useEffect(() => {
+    const loop = Animated.loop(
+      Animated.sequence([
+        Animated.timing(scale, { toValue: 1.06, duration: thinking ? 550 : 2000, easing: Easing.inOut(Easing.ease), useNativeDriver: true }),
+        Animated.timing(scale, { toValue: 1, duration: thinking ? 550 : 2000, easing: Easing.inOut(Easing.ease), useNativeDriver: true }),
+      ]),
+    );
+    loop.start();
+    return () => loop.stop();
+  }, [scale, thinking]);
+  return (
+    <Animated.View style={[s.orb, listening && s.orbListening, { width: size, height: size, borderRadius: size / 2, transform: [{ scale }] }]}>
+      <View style={[s.orbCore, { width: size * 0.42, height: size * 0.42, borderRadius: size * 0.21, top: size * 0.14, left: size * 0.16 }]} />
+    </Animated.View>
+  );
+}
+
+function Composer({ placeholder, busy, onSend }: { placeholder: string; busy: boolean; onSend: (text: string) => boolean }) {
+  const [draft, setDraft] = useState('');
+  const send = () => {
+    if (onSend(draft)) setDraft('');
+  };
+  return (
+    <View style={s.composer}>
+      <TextInput
+        style={s.input}
+        value={draft}
+        onChangeText={setDraft}
+        placeholder={placeholder}
+        placeholderTextColor={c.muted}
+        multiline
+        accessibilityLabel="Message"
+      />
+      <Pressable style={[s.send, (busy || !draft.trim()) && s.dim]} onPress={send} disabled={busy || !draft.trim()} accessibilityRole="button" accessibilityLabel="Send">
+        <Text style={s.sendText}>{busy ? '…' : 'Send'}</Text>
+      </Pressable>
+    </View>
+  );
+}
+
+function ReplyExtras({ row, busy, canRetry, onAllowPrivate }: { row: MessageRow; busy: boolean; canRetry: boolean; onAllowPrivate: (row: MessageRow) => void }) {
+  return (
+    <>
+      {row.error ? <Text style={s.error}>{row.error}</Text> : null}
+      {row.model && !row.pending ? (
+        <Text style={s.meta}>
+          {shortModel(row.model)}
+          {row.taskClass ? ` · ${row.taskClass}` : ''}
+          {row.notice ? ` · ${row.notice}` : ''}
+        </Text>
+      ) : null}
+      {row.withheldPrivate > 0 && !row.pending ? (
+        <View style={s.gate}>
+          <Text style={s.gateText}>
+            I held back {row.withheldPrivate} private {row.withheldPrivate === 1 ? 'memory' : 'memories'}.
+          </Text>
+          {canRetry && row.id ? (
+            <Pressable style={[s.chipGold, busy && s.dim]} disabled={busy} onPress={() => onAllowPrivate(row)}>
+              <Text style={s.chipGoldText}>Use {row.withheldPrivate === 1 ? 'it' : 'them'} this once</Text>
+            </Pressable>
+          ) : null}
+        </View>
+      ) : null}
+      {row.changes.map((ch) => (
+        <View key={ch.fact.id + ch.action} style={s.memchip}>
+          <Text style={s.memText}>
+            <Text style={s.memVerb}>{VERB[ch.action]}: </Text>
+            {ch.fact.text}
+            {ch.fact.sensitivity === 'private' ? '  · private' : ''}
+          </Text>
+        </View>
+      ))}
+    </>
+  );
+}
+
+/** Presence: where the phone opens. One question, one answer; swipe up for the day. */
+export function Presence({ talk, voice, userName, onOpenStream }: { talk: Talk; voice: VoiceControls; userName: string; onOpenStream: () => void }) {
+  const [asked, setAsked] = useState<string | null>(null);
+  const [replyKey, setReplyKey] = useState<string | null>(null);
+  const reply = talk.rows.find((r): r is MessageRow => r.kind === 'message' && r.key === replyKey) ?? null;
+  /** Set when the question was spoken, so the answer is spoken too. */
+  const speakNext = useRef(false);
+  const spokenId = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (!reply || reply.pending || reply.error || !reply.id || !reply.content) return;
+    if (!speakNext.current || spokenId.current === reply.id) return;
+    speakNext.current = false;
+    spokenId.current = reply.id;
+    if (voice.hasVoice) void voice.play(reply.id);
+  }, [reply, voice]);
+
+  const heard = (text: string) => {
+    const key = talk.say(text);
+    if (!key) return;
+    setAsked(text);
+    setReplyKey(key);
+    speakNext.current = true;
+  };
+  const speaking = Boolean(reply?.id && voice.playing === reply.id);
+  const canHear = voice.available && voice.hasVoice && reply?.id && !reply.pending && !reply.error && reply.content;
+
+  const swipe = useMemo(
+    () =>
+      PanResponder.create({
+        onMoveShouldSetPanResponder: (_e, g) => g.dy < -24 && Math.abs(g.dy) > Math.abs(g.dx) * 1.5,
+        onPanResponderRelease: (_e, g) => {
+          if (g.dy < -60) onOpenStream();
+        },
+      }),
+    [onOpenStream],
+  );
+
+  return (
+    <KeyboardAvoidingView style={s.screen} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+      <View style={s.presenceTop} {...swipe.panHandlers}>
+        <Text style={s.mark}>NEFERTITI</Text>
+        <Pressable
+          disabled={!voice.available || voice.transcribing || (talk.busy && !voice.recording)}
+          onPressIn={() => void voice.start()}
+          onPressOut={() => void voice.stop(heard)}
+          accessibilityRole="button"
+          accessibilityLabel="Hold to talk"
+        >
+          <Orb size={reply ? 96 : 150} thinking={talk.busy || voice.transcribing} listening={voice.recording} />
+        </Pressable>
+        {voice.recording ? (
+          <Text style={s.h1}>I’m listening…</Text>
+        ) : !asked ? (
+          <Text style={s.h1}>Go ahead, {userName}.</Text>
+        ) : (
+          <Text style={s.asked}>{asked}</Text>
+        )}
+        {voice.available && !voice.recording ? <Text style={s.meta}>{voice.transcribing ? 'Hearing you…' : 'Hold the orb to talk'}</Text> : null}
+      </View>
+      {reply ? (
+        <ScrollView style={s.replyScroll} contentContainerStyle={s.replyBody}>
+          <Text style={s.reply}>{reply.content || (reply.pending ? '…' : '')}</Text>
+          {canHear ? (
+            <Pressable style={s.hear} onPress={() => (speaking ? voice.stopPlaying() : void voice.play(reply.id!))} accessibilityRole="button">
+              <Text style={s.hearText}>{speaking ? 'Stop' : 'Hear it'}</Text>
+            </Pressable>
+          ) : null}
+          <ReplyExtras
+            row={reply}
+            busy={talk.busy}
+            canRetry
+            onAllowPrivate={(row) => {
+              const key = talk.allowPrivate(row);
+              if (key) setReplyKey(key);
+            }}
+          />
+        </ScrollView>
+      ) : (
+        <View style={s.grow} {...swipe.panHandlers} />
+      )}
+      {talk.error ? <Text style={[s.error, s.center]}>{talk.error}</Text> : null}
+      {voice.error ? <Text style={[s.error, s.center]}>{voice.error}</Text> : null}
+      <Pressable style={s.dayLink} onPress={onOpenStream} accessibilityRole="button">
+        <Text style={s.dayLinkText}>⌃ Your day</Text>
+      </Pressable>
+      <Composer
+        placeholder={asked ? 'Ask something else…' : 'Ask, or tell me something to keep…'}
+        busy={talk.busy}
+        onSend={(text) => {
+          const key = talk.say(text);
+          if (!key) return false;
+          setAsked(text.trim());
+          setReplyKey(key);
+          return true;
+        }}
+      />
+    </KeyboardAvoidingView>
+  );
+}
+
+/** Stream: the day as a timeline, with the composer talking into now. */
+export function Stream({ talk, onOpenPresence, onSignOut }: { talk: Talk; onOpenPresence: () => void; onSignOut: () => void }) {
+  const list = useRef<FlatList<Row>>(null);
+  const lastMessageKey = [...talk.rows].reverse().find((r) => r.kind === 'message')?.key;
+
+  return (
+    <KeyboardAvoidingView style={s.screen} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+      <View style={s.bar}>
+        <Pressable onPress={onOpenPresence} style={s.barOrb} accessibilityRole="button" accessibilityLabel="Back to Presence">
+          <Orb size={30} thinking={talk.busy} />
+        </Pressable>
+        <Text style={s.barTitle}>Your day</Text>
+        <Pressable onPress={onSignOut} style={s.ghost} accessibilityRole="button">
+          <Text style={s.ghostText}>Sign out</Text>
+        </Pressable>
+      </View>
+      <FlatList
+        ref={list}
+        data={talk.rows}
+        keyExtractor={(r) => r.key}
+        contentContainerStyle={s.listBody}
+        onContentSizeChange={() => list.current?.scrollToEnd({ animated: false })}
+        ListHeaderComponent={
+          talk.hasMore ? (
+            <Pressable style={s.earlier} onPress={() => void talk.loadEarlier()}>
+              <Text style={s.ghostText}>Show earlier</Text>
+            </Pressable>
+          ) : undefined
+        }
+        ListEmptyComponent={talk.loaded ? <Text style={[s.asked, s.empty]}>Nothing here yet. Tell me about your day.</Text> : undefined}
+        renderItem={({ item: row, index }) => {
+          const newDay = index === 0 || dayKey(talk.rows[index - 1]!.at) !== dayKey(row.at);
+          const tone = row.kind === 'memory' ? c.gold : row.kind === 'file' ? c.lapis : row.role === 'assistant' ? c.clay : c.muted;
+          return (
+            <View>
+              {newDay ? <Text style={s.day}>{dayTitle(row.at)}</Text> : null}
+              <View style={s.moment}>
+                <Text style={s.time}>{timeOf(row.at)}</Text>
+                <View style={s.rail}>
+                  <View style={[s.dot, { backgroundColor: tone }]} />
+                </View>
+                <View style={s.body}>
+                  {row.kind === 'message' ? (
+                    <>
+                      <Text style={[s.who, { color: tone }]}>{row.role === 'user' ? 'YOU' : 'NEFERTITI'}</Text>
+                      {row.role === 'user' ? (
+                        <View style={s.bubble}>
+                          <Text style={s.mine}>{row.content}</Text>
+                        </View>
+                      ) : (
+                        <Text style={s.replySmall}>{row.content || (row.pending ? '…' : '')}</Text>
+                      )}
+                      {row.files.length > 0 ? <Text style={s.meta}>With {row.files.map((f) => f.name).join(', ')}</Text> : null}
+                      {row.role === 'assistant' ? <ReplyExtras row={row} busy={talk.busy} canRetry={row.key === lastMessageKey} onAllowPrivate={(r) => void talk.allowPrivate(r)} /> : null}
+                    </>
+                  ) : row.kind === 'memory' ? (
+                    <View style={s.memchip}>
+                      <Text style={s.memText}>
+                        <Text style={s.memVerb}>{row.change}: </Text>
+                        {row.text}
+                        {row.sensitivity === 'private' ? '  · private' : ''}
+                      </Text>
+                    </View>
+                  ) : (
+                    <View style={[s.memchip, { borderLeftColor: c.lapis }]}>
+                      <Text style={s.memText}>
+                        <Text style={[s.memVerb, { color: c.lapis }]}>File: </Text>
+                        {row.file.name}
+                      </Text>
+                    </View>
+                  )}
+                </View>
+              </View>
+            </View>
+          );
+        }}
+      />
+      {talk.error ? <Text style={[s.error, s.center]}>{talk.error}</Text> : null}
+      <Composer placeholder="Talk into now…" busy={talk.busy} onSend={(text) => Boolean(talk.say(text))} />
+    </KeyboardAvoidingView>
+  );
+}
+
+const s = StyleSheet.create({
+  screen: { flex: 1, backgroundColor: c.bg, paddingTop: TOP },
+  grow: { flex: 1 },
+  dim: { opacity: 0.5 },
+  center: { textAlign: 'center', paddingHorizontal: 16 },
+  mark: { color: c.gold, letterSpacing: 3, fontSize: 12 },
+  h1: { color: c.text, fontSize: 26, fontFamily: serif, textAlign: 'center' },
+  asked: { color: c.muted, fontSize: 15, textAlign: 'center', paddingHorizontal: 24 },
+  empty: { marginTop: 80 },
+  orb: { backgroundColor: c.gold, shadowColor: c.gold, shadowOpacity: 0.55, shadowRadius: 28, shadowOffset: { width: 0, height: 0 }, elevation: 12, overflow: 'hidden' },
+  orbCore: { position: 'absolute', backgroundColor: '#ffe2a6', opacity: 0.55 },
+  orbListening: { backgroundColor: c.clay, shadowColor: c.clay, shadowOpacity: 0.9 },
+  hear: { alignSelf: 'flex-start', borderWidth: 1, borderColor: c.line, borderRadius: 999, paddingVertical: 6, paddingHorizontal: 14, marginTop: 10 },
+  hearText: { color: c.text, fontSize: 13 },
+  presenceTop: { alignItems: 'center', gap: 18, paddingVertical: 18 },
+  replyScroll: { flex: 1 },
+  replyBody: { paddingHorizontal: 22, paddingBottom: 12, gap: 8 },
+  reply: { color: c.text, fontFamily: serif, fontSize: 21, lineHeight: 30 },
+  replySmall: { color: c.text, fontFamily: serif, fontSize: 17, lineHeight: 25 },
+  meta: { color: c.muted, fontSize: 10.5, letterSpacing: 0.8, textTransform: 'uppercase' },
+  error: { color: c.clay, fontSize: 13 },
+  gate: { borderColor: c.clay, borderWidth: 1, borderRadius: 10, padding: 9, gap: 8, backgroundColor: c.panel },
+  gateText: { color: c.text, fontSize: 13 },
+  chipGold: { backgroundColor: c.gold, borderRadius: 999, paddingVertical: 6, paddingHorizontal: 12, alignSelf: 'flex-start' },
+  chipGoldText: { color: '#1b1206', fontWeight: '600', fontSize: 12 },
+  memchip: { borderColor: c.line, borderWidth: 1, borderLeftWidth: 2, borderLeftColor: c.gold, borderRadius: 10, padding: 8, backgroundColor: c.panel, alignSelf: 'stretch' },
+  memText: { color: c.text, fontSize: 13 },
+  memVerb: { color: c.gold },
+  dayLink: { alignSelf: 'center', paddingVertical: 8, paddingHorizontal: 16 },
+  dayLinkText: { color: c.muted, fontSize: 13 },
+  composer: { flexDirection: 'row', alignItems: 'flex-end', gap: 8, paddingHorizontal: 14, paddingTop: 10, paddingBottom: Platform.OS === 'ios' ? 28 : 14, borderTopColor: c.line, borderTopWidth: 1 },
+  input: { flex: 1, backgroundColor: c.panel2, borderColor: c.line, borderWidth: 1, borderRadius: 20, paddingHorizontal: 14, paddingTop: 10, paddingBottom: 10, color: c.text, fontSize: 16, maxHeight: 120 },
+  send: { backgroundColor: c.gold, borderRadius: 999, paddingVertical: 11, paddingHorizontal: 16 },
+  sendText: { color: '#1b1206', fontWeight: '600' },
+  bar: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 14, paddingBottom: 10, borderBottomColor: c.line, borderBottomWidth: 1 },
+  barOrb: { padding: 4 },
+  barTitle: { color: c.text, fontFamily: serif, fontSize: 20, flex: 1 },
+  ghost: { borderColor: c.line, borderWidth: 1, borderRadius: 999, paddingVertical: 6, paddingHorizontal: 12 },
+  ghostText: { color: c.muted, fontSize: 13 },
+  earlier: { alignSelf: 'center', borderColor: c.line, borderWidth: 1, borderRadius: 999, paddingVertical: 6, paddingHorizontal: 14, marginBottom: 6 },
+  listBody: { paddingHorizontal: 12, paddingTop: 8, paddingBottom: 16 },
+  day: { color: c.text, fontFamily: serif, fontSize: 21, marginTop: 14, marginBottom: 8 },
+  moment: { flexDirection: 'row', gap: 6 },
+  time: { width: 54, textAlign: 'right', color: c.muted, fontSize: 11, paddingTop: 3 },
+  rail: { width: 12, alignItems: 'center', borderLeftColor: c.line },
+  dot: { width: 8, height: 8, borderRadius: 4, marginTop: 6 },
+  body: { flex: 1, paddingBottom: 14, gap: 5, alignItems: 'flex-start' },
+  who: { fontSize: 10, letterSpacing: 1.2 },
+  bubble: { backgroundColor: c.panel2, borderColor: c.line, borderWidth: 1, borderRadius: 12, paddingVertical: 8, paddingHorizontal: 12 },
+  mine: { color: c.text, fontSize: 15 },
+});

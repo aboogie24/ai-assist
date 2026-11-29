@@ -1,0 +1,169 @@
+import type { ChatInput, Client, MemoryChange, StreamItem, TaskClass } from '@ai-assist/core';
+import { useCallback, useEffect, useRef, useState } from 'react';
+
+/** A message on the timeline, loaded from the server or being written right now. */
+export interface MessageRow {
+  kind: 'message';
+  key: string;
+  at: string;
+  id: string | null;
+  conversationId: string | null;
+  role: 'user' | 'assistant';
+  content: string;
+  model: string | null;
+  taskClass: TaskClass | null;
+  withheldPrivate: number;
+  notice: string | null;
+  files: { id: string; name: string }[];
+  changes: MemoryChange[];
+  pending: boolean;
+  error: string | null;
+}
+export type MemoryRow = Extract<StreamItem, { kind: 'memory' }> & { key: string };
+export type FileRow = Extract<StreamItem, { kind: 'file' }> & { key: string };
+export type Row = MessageRow | MemoryRow | FileRow;
+
+let counter = 0;
+const blank = (role: MessageRow['role'], content = ''): MessageRow => ({
+  kind: 'message',
+  key: `local-${Date.now()}-${counter++}`,
+  at: new Date().toISOString(),
+  id: null,
+  conversationId: null,
+  role,
+  content,
+  model: null,
+  taskClass: null,
+  withheldPrivate: 0,
+  notice: null,
+  files: [],
+  changes: [],
+  pending: role === 'assistant',
+  error: null,
+});
+
+const fromServer = (item: StreamItem): Row =>
+  item.kind === 'message'
+    ? {
+        ...blank(item.message.role, item.message.content),
+        key: item.id,
+        at: item.at,
+        id: item.id,
+        conversationId: item.conversationId,
+        model: item.message.model,
+        taskClass: item.message.taskClass,
+        withheldPrivate: item.message.withheldPrivate,
+        files: item.message.files,
+        pending: false,
+      }
+    : { ...item, key: `${item.kind}-${item.id}` };
+
+/** Same rule as the web app: a thread is picked up again if its last message is newer than this. */
+const CONTINUE_WITHIN_MS = 6 * 3_600_000;
+const errorText = (err: unknown) => (err instanceof Error ? err.message : 'Something went wrong.');
+
+/** The timeline and the conversation, shared by the Presence and Stream screens. */
+export function useTalk(api: Client) {
+  const [rows, setRows] = useState<Row[]>([]);
+  const [hasMore, setHasMore] = useState(false);
+  const [loaded, setLoaded] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const conv = useRef<string | null>(null);
+
+  const load = useCallback(async () => {
+    try {
+      const page = await api.stream();
+      const next = page.items.map(fromServer);
+      setRows(next);
+      setHasMore(page.hasMore);
+      const last = [...next].reverse().find((r): r is MessageRow => r.kind === 'message');
+      conv.current = last && Date.now() - new Date(last.at).getTime() < CONTINUE_WITHIN_MS ? last.conversationId : null;
+      setError(null);
+    } catch (err) {
+      setError(errorText(err));
+    } finally {
+      setLoaded(true);
+    }
+  }, [api]);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  const patch = useCallback((key: string, change: (row: MessageRow) => MessageRow) => {
+    setRows((all) => all.map((r) => (r.key === key && r.kind === 'message' ? change(r) : r)));
+  }, []);
+
+  const run = useCallback(
+    async (input: ChatInput, replyKey: string, userKey: string | null) => {
+      setBusy(true);
+      setError(null);
+      try {
+        await api.chat(input, (event) => {
+          if (event.type === 'meta') {
+            conv.current = event.conversationId;
+            if (userKey && event.userMessageId) patch(userKey, (r) => ({ ...r, id: event.userMessageId, conversationId: event.conversationId }));
+            patch(replyKey, (r) => ({ ...r, conversationId: event.conversationId, model: event.model, taskClass: event.taskClass, withheldPrivate: event.withheldPrivate, notice: event.notice }));
+          } else if (event.type === 'delta') {
+            patch(replyKey, (r) => ({ ...r, content: r.content + event.text }));
+          } else if (event.type === 'done') {
+            patch(replyKey, (r) => ({ ...r, id: event.message.id, at: event.message.createdAt, content: event.message.content, model: event.message.model, pending: false }));
+          } else if (event.type === 'memory') {
+            patch(replyKey, (r) => ({ ...r, changes: event.changes }));
+          } else if (event.type === 'error') {
+            patch(replyKey, (r) => ({ ...r, pending: false, error: event.message }));
+          }
+        });
+      } catch (err) {
+        patch(replyKey, (r) => ({ ...r, pending: false, error: errorText(err) }));
+      } finally {
+        patch(replyKey, (r) => (r.pending ? { ...r, pending: false, error: r.error ?? (r.content ? null : 'The reply was cut off.') } : r));
+        setBusy(false);
+      }
+    },
+    [api, patch],
+  );
+
+  /** Says something into now. Returns the key of the reply row, or null if nothing was sent. */
+  const say = useCallback(
+    (raw: string): string | null => {
+      const text = raw.trim();
+      if (!text || busy) return null;
+      const mine = blank('user', text);
+      const reply = blank('assistant');
+      setRows((all) => [...all, mine, reply]);
+      void run({ conversationId: conv.current ?? undefined, text }, reply.key, mine.key);
+      return reply.key;
+    },
+    [busy, run],
+  );
+
+  /** Regenerates a reply with the private memories it held back. Returns the new reply's key. */
+  const allowPrivate = useCallback(
+    (row: MessageRow): string | null => {
+      if (!row.id || busy) return null;
+      const reply = blank('assistant');
+      setRows((all) => all.map((r) => (r.key === row.key ? reply : r)));
+      void run({ retryOf: row.id, allowPrivate: true }, reply.key, null);
+      return reply.key;
+    },
+    [busy, run],
+  );
+
+  const loadEarlier = useCallback(async () => {
+    const first = rows[0];
+    if (!first) return;
+    try {
+      const page = await api.stream(first.at);
+      const have = new Set(rows.map((r) => r.key));
+      setRows((all) => [...page.items.map(fromServer).filter((r) => !have.has(r.key)), ...all]);
+      setHasMore(page.hasMore);
+    } catch (err) {
+      setError(errorText(err));
+    }
+  }, [api, rows]);
+
+  return { rows, hasMore, loaded, busy, error, say, allowPrivate, loadEarlier, reload: load };
+}
+export type Talk = ReturnType<typeof useTalk>;

@@ -7,6 +7,8 @@ export const users = pgTable('users', {
   id: uuid('id').primaryKey().defaultRandom(),
   name: text('name').notNull(),
   passwordHash: text('password_hash').notNull(),
+  // The stock voice she speaks in. Null until one is chosen under Me.
+  voiceId: text('voice_id'),
   createdAt: createdAt(),
 });
 
@@ -83,7 +85,7 @@ export const factHistory = pgTable('fact_history', {
   createdAt: createdAt(),
 });
 
-// Ledger of every model call: what it cost and which memories left the server.
+// Ledger of every model and speech call: what it cost and which memories left the server.
 export const modelCalls = pgTable(
   'model_calls',
   {
@@ -91,7 +93,7 @@ export const modelCalls = pgTable(
     userId: uuid('user_id')
       .notNull()
       .references(() => users.id, { onDelete: 'cascade' }),
-    purpose: text('purpose', { enum: ['chat', 'classify', 'extract'] }).notNull(),
+    purpose: text('purpose', { enum: ['chat', 'classify', 'extract', 'transcribe', 'speak'] }).notNull(),
     provider: text('provider').notNull(),
     model: text('model').notNull(),
     taskClass: text('task_class', { enum: ['deep', 'general', 'quick'] }),

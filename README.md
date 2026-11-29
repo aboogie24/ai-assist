@@ -1,7 +1,7 @@
 # ai-assist
 Your own personal AI assistant. Any OS. Any Platform. The lobster way. 🦞
 
-> **Status: Phase 2 in progress.** On the web you have the Stream (your day as a timeline you talk into), the Presence bar (`⌘K`), file upload, memory and the Me page. Voice, the mobile lenses and connectors come next. See [PLAN.md](PLAN.md) for the architecture, phases, and open questions.
+> **Status: Phase 2 built.** On the web you have the Stream (your day as a timeline you talk into), the Presence bar (`⌘K`), file upload, memory and the Me page. The mobile app has Presence and the Stream. Voice in and out runs on ElevenLabs; the ElevenLabs calls have been checked with a real key, and the full flow in the apps against a mock speech provider. Connectors come next. See [PLAN.md](PLAN.md) for the architecture, phases, and open questions.
 
 ## What it is
 
@@ -61,7 +61,7 @@ You need Docker and an Anthropic API key. Then:
 cp .env.example .env
 ```
 
-Open `.env` and set `ANTHROPIC_API_KEY`. Without a key the app still runs and stores memories you type, but she cannot reply.
+Open `.env` and set `ANTHROPIC_API_KEY`. Without a key the app still runs and stores memories you type, but she cannot reply. For voice, also set `ELEVENLABS_API_KEY`; without it she is text only.
 
 ```bash
 docker compose up --build
@@ -82,6 +82,7 @@ To wipe everything, uploaded files included, and start unclaimed again: `docker 
 - **Stream.** The web app opens on your day as a timeline: what you said, what she answered, what she remembered or changed, and the files you gave her, grouped by day. Type at the bottom to talk into now, or use "Talk into this" on any moment to ask about it. "New thread" starts a fresh conversation; she picks a thread back up on her own if its last message is under six hours old.
 - **Presence.** `⌘K` (or `Ctrl+K`, or the orb) opens a one-question bar from anywhere. What you say there lands on the Stream.
 - **Files.** "Add file" or drag a file onto the Stream (up to 25 MB, `MAX_UPLOAD_MB`). She reads PDF, Word (`.docx`) and text files and can answer about a file attached to your message. Images and other types are stored but not read yet. The filter layer runs on the text she reads; the original file is kept unchanged on the server and can be downloaded or deleted.
+- **Voice.** With `ELEVENLABS_API_KEY` set, Presence has a Talk button on the web and hold-the-orb on the phone. Your speech is transcribed (ElevenLabs Scribe), passed through the filter layer, and sent as a normal message; a spoken question gets a spoken answer, and "Hear it" plays any Presence reply. Choose her voice under **Me → My voice**: it lists the stock voices on your ElevenLabs account with a sample of each (ElevenLabs' own voices and ones you added from its Voice Library; clones made on your account and celebrity voices are left out). Until one is chosen she does not speak. Each transcription and spoken reply is costed, counted against the monthly budget and listed under Me; at 100% of the budget voice turns off. Long replies are read up to about 2,500 characters. Optional settings: `ELEVENLABS_VOICE_ID`, `ELEVENLABS_STT_MODEL` (default `scribe_v3`), `ELEVENLABS_TTS_MODEL` (default `eleven_flash_v2_5`).
 - **Talk.** Replies stream as she writes. Each reply shows which model answered.
 - **Model routing.** A small model sorts each message into quick, general or deep, and the matching model answers: Haiku 5.5, Sonnet 5.5 or Fable 5.2 by default. The Model menu forces a class for one message. Override the models with `MODEL_QUICK`, `MODEL_GENERAL`, `MODEL_DEEP`.
 - **Budget.** Every call is costed and logged. At 80% of `MONTHLY_BUDGET_USD` deep work drops to the general model unless you force it; at 100% only the small model runs.
@@ -95,13 +96,19 @@ To wipe everything, uploaded files included, and start unclaimed again: `docker 
 - Embeddings and semantic search. Recall is keyword and recency based, which is fine for hundreds of facts but not thousands.
 - OpenAI, Gemini and local models. The provider interface is there; only Claude is implemented.
 - Correcting or forgetting a private fact by talking. The extraction model never sees private facts, so change those under Me.
-- Voice in and out. It needs a speech provider to be chosen first.
+- Voice outside Presence (the Stream has no microphone or speaker button yet), and live back-and-forth conversation: today it is one recording, one reply.
 - Reading images, and learning facts from a file on her own (today she uses a file only when you attach it to a message).
-- Delete everything, the Atlas lens, the mobile chat, and connectors.
+- Delete everything, the Atlas lens, and connectors.
 
 ### Testing without an API key
 
 Set `MODEL_PROVIDER=mock` in `.env` and restart. Replies become canned test text that echoes what she was given, and "Remember that …" / "Forget that …" drive memory. Nothing is sent anywhere and nothing is spent.
+
+Set `SPEECH_PROVIDER=mock` the same way to test voice: every recording becomes one fixed sentence and every spoken reply is a short tone.
+
+### What voice sends out
+
+What you say aloud goes to ElevenLabs as audio, before the filter layer can see it. The text of each reply she speaks goes there too, and that includes anything from a private memory you allowed for that answer. Audio is not stored on your server; spoken replies are held in memory for ten minutes and then dropped. ElevenLabs keeps request logs by default, and its zero-retention mode is for enterprise accounts only. Replies are only spoken when you ask by voice or press "Hear it".
 
 ### Sign-in
 
@@ -135,13 +142,15 @@ Create the owner in the web app first. Then:
 pnpm dev:mobile
 ```
 
-Open it in Expo Go or a simulator, enter `http://<this-machine-ip>:4000` as the server address, and sign in with the same password. The mobile app type-checks but has not been run on a device or simulator yet.
+Open it in Expo Go or a simulator and sign in with the same password. For the server address use `http://localhost:4000` in a simulator on this machine, or `http://<this-machine-ip>:4000` on a phone on the same Wi-Fi. The web address (port 3000) works too.
+
+The app opens on **Presence**: the orb, one question, one answer. Swipe up (or tap "Your day") for the **Stream**, the same timeline as the web; tap the orb to go back. Both were run in the iOS simulator against the mock model. Hold the orb to talk; the reply is spoken if a voice is chosen. Voice was run in the simulator against the mock speech provider. Not done on mobile yet: choosing the voice (do it on the web under Me), adding files, "Talk into this", and the Me page. Android has not been run.
 
 ## Roadmap
 
 0. Skeleton: monorepo, compose stack, auth — **done**
 1. Talk + remember: chat, model router, memory, Me page — **done** (embeddings deferred)
-2. Stream and Presence on web and mobile, voice, file upload — **web Stream, Presence bar and file upload done**; voice and mobile to do
+2. Stream and Presence on web and mobile, voice, file upload — **built**
 3. Connectors: calendar, email, Trello, Obsidian; privacy gate
 4. Atlas and weekly analysis
 5. Proactive nudges and confirmed actions
