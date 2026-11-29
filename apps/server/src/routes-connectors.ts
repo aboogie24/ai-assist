@@ -3,7 +3,7 @@ import { and, desc, eq, notInArray, sql as dsql } from 'drizzle-orm';
 import { randomBytes } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import { calendarEvent, newListTarget, pickList, rawEmail, readNewListTarget, zonedInstant, type ActionKind, type CardPayload, type EmailPayload, type EventPayload } from './actions.ts';
+import { calendarEvent, eventPatch, newListTarget, pickEvent, pickList, rawEmail, readNewListTarget, zonedInstant, type ActionKind, type CardPayload, type EmailPayload, type EventChangePayload, type EventPayload } from './actions.ts';
 import { createTrello, loadSecretsKey, readVault, seal, SourceError, trelloFromEnv, unseal, vaultAvailable, type RawItem } from './connectors.ts';
 import type { Db } from './db/index.ts';
 import { connectors, items, users } from './db/schema.ts';
@@ -348,7 +348,7 @@ export async function connectorRoutes(app: FastifyInstance, ctx: Ctx) {
       let boards: string[] = [];
       for (const r of rows) {
         if (!r.config.write) continue;
-        if (r.kind === 'gcal' && ctx.google) kinds.push('create_event');
+        if (r.kind === 'gcal' && ctx.google) kinds.push('create_event', 'update_event');
         if (r.kind === 'gmail' && ctx.google) kinds.push('draft_email', 'send_email');
         if (r.kind === 'trello' && (r.config.boards ?? []).length) {
           kinds.push('create_card');
@@ -363,6 +363,16 @@ export async function connectorRoutes(app: FastifyInstance, ctx: Ctx) {
       if (kind === 'create_event') {
         need(rows, 'gcal', 'Adding events');
         return { target: 'Your Google Calendar', targetId: null };
+      }
+      if (kind === 'update_event') {
+        const row = need(rows, 'gcal', 'Changing events');
+        const change = payload as EventChangePayload;
+        const [owner] = await db.select({ timezone: users.timezone }).from(users).where(eq(users.id, userId)).limit(1);
+        // Found among the events already read from their calendar, by title. The title is compared here, not in SQL.
+        const known = await db.select({ externalId: items.externalId, title: items.title, startsAt: items.dueAt }).from(items).where(and(eq(items.userId, userId), eq(items.connectorId, row.id), eq(items.kind, 'event'))).limit(2000);
+        const which = pickEvent(known, change, owner?.timezone ?? 'UTC');
+        if (!which.ok) throw new SourceError(which.problem);
+        return { target: which.label, targetId: which.externalId };
       }
       if (kind === 'create_card') {
         const row = need(rows, 'trello', 'Adding cards');
@@ -397,6 +407,20 @@ export async function connectorRoutes(app: FastifyInstance, ctx: Ctx) {
         return trelloFor(row).createCard({ listId: targetId, title: card.title, notes: card.notes, due: due ? zonedInstant(due, timezone) : null });
       }
       if (!ctx.google) throw new SourceError('Google is not set up on this server.');
+      if (kind === 'update_event') {
+        const row = need(rows, 'gcal', 'Changing events');
+        // Stored as "calendar:event". A calendar's id can hold a colon; an event's cannot.
+        const cut = targetId ? targetId.lastIndexOf(':') : -1;
+        if (!targetId || cut < 1) throw new SourceError('Which event this was for is no longer known. Ask me again.');
+        const calendarId = targetId.slice(0, cut);
+        const eventId = targetId.slice(cut + 1);
+        const token = googleToken(row);
+        const change = payload as EventChangePayload;
+        const done = await ctx.google.patchEvent(token, calendarId, eventId, eventPatch(change, await ctx.google.getEvent(token, calendarId, eventId), timezone));
+        // Read the calendar again now, so what she knows about the event matches what it says.
+        void sync(row).catch(() => {});
+        return done;
+      }
       if (kind === 'create_event') return ctx.google.createEvent(googleToken(need(rows, 'gcal', 'Adding events')), calendarEvent(payload as EventPayload, timezone));
       const token = googleToken(need(rows, 'gmail', kind === 'send_email' ? 'Sending mail' : 'Drafting mail'));
       return kind === 'send_email' ? ctx.google.sendMail(token, rawEmail(payload as EmailPayload)) : ctx.google.createDraft(token, rawEmail(payload as EmailPayload));

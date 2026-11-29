@@ -34,6 +34,10 @@ export interface GoogleClient {
   mail(refreshToken: string, known: Set<string>): Promise<{ items: RawItem[]; listed: string[] }>;
   /** Adds an event to the primary calendar. `event` is the body Google Calendar expects. */
   createEvent(refreshToken: string, event: Record<string, unknown>): Promise<{ url: string | null }>;
+  /** Reads one event as Google holds it now: its times and its link. */
+  getEvent(refreshToken: string, calendarId: string, eventId: string): Promise<{ start?: { date?: string; dateTime?: string }; end?: { date?: string; dateTime?: string }; url: string | null }>;
+  /** Changes the given fields of one event. Guests are not notified. */
+  patchEvent(refreshToken: string, calendarId: string, eventId: string, body: Record<string, unknown>): Promise<{ url: string | null }>;
   /** Saves a draft. `raw` is the whole message, base64url. */
   createDraft(refreshToken: string, raw: string): Promise<{ url: string | null }>;
   /** Sends a message from the owner's address. */
@@ -136,14 +140,16 @@ export function createGoogle(opts: { clientId: string; clientSecret: string; fet
   }
 
   const get = <T>(refreshToken: string, url: string) => request<T>(refreshToken, url);
+  const eventUrl = (calendarId: string, eventId: string) => `https://www.googleapis.com/calendar/v3/calendars/${encodeURIComponent(calendarId)}/events/${encodeURIComponent(eventId)}`;
+  const link = (url: unknown) => (typeof url === 'string' && url.startsWith('https://') ? url : null);
   const post = <T>(refreshToken: string, url: string, body: unknown) => request<T>(refreshToken, url, body);
 
-  async function request<T>(refreshToken: string, url: string, body?: unknown): Promise<T> {
+  async function request<T>(refreshToken: string, url: string, body?: unknown, method?: 'PATCH'): Promise<T> {
     const bearer = await accessToken(refreshToken);
     let res: Response;
     try {
       res = await doFetch(url, {
-        method: body === undefined ? 'GET' : 'POST',
+        method: method ?? (body === undefined ? 'GET' : 'POST'),
         headers: { authorization: `Bearer ${bearer}`, accept: 'application/json', ...(body === undefined ? {} : { 'content-type': 'application/json' }) },
         body: body === undefined ? undefined : JSON.stringify(body),
         signal: AbortSignal.timeout(30_000),
@@ -162,6 +168,7 @@ export function createGoogle(opts: { clientId: string; clientSecret: string; fet
       if (/insufficient.*scope|insufficient permission/i.test(reason)) throw new SourceError('Google has not been given permission for that. Turn on write access under Me → Connections.');
       throw new SourceError(`Google refused: ${reason.slice(0, 200) || 'access denied'}. The API may not be enabled in your Google Cloud project.`);
     }
+    if (res.status === 404 || res.status === 410) throw new SourceError('Google no longer has that. It may have been deleted or moved.');
     if (!res.ok) throw new SourceError(`Google answered ${res.status}.`);
     return (await res.json()) as T;
   }
@@ -267,6 +274,14 @@ export function createGoogle(opts: { clientId: string; clientSecret: string; fet
       return { items, listed: listed.map((m) => m.id) };
     },
 
+    async getEvent(refreshToken, calendarId, eventId) {
+      const e = await get<{ start?: { date?: string; dateTime?: string }; end?: { date?: string; dateTime?: string }; htmlLink?: string }>(refreshToken, eventUrl(calendarId, eventId));
+      return { start: e.start, end: e.end, url: link(e.htmlLink) };
+    },
+    async patchEvent(refreshToken, calendarId, eventId, body) {
+      const made = await request<{ htmlLink?: string }>(refreshToken, `${eventUrl(calendarId, eventId)}?sendUpdates=none`, body, 'PATCH');
+      return { url: link(made.htmlLink) };
+    },
     async createEvent(refreshToken, event) {
       const made = await post<{ htmlLink?: string }>(refreshToken, 'https://www.googleapis.com/calendar/v3/calendars/primary/events?sendUpdates=none', event);
       return { url: typeof made.htmlLink === 'string' && made.htmlLink.startsWith('https://') ? made.htmlLink : null };
@@ -285,7 +300,7 @@ export function createGoogle(opts: { clientId: string; clientSecret: string; fet
 }
 
 /** What the pretend Google account was asked to write, newest last. Tests read it. */
-export const mockGoogleWrites: { kind: 'event' | 'draft' | 'send'; body: unknown }[] = [];
+export const mockGoogleWrites: { kind: 'event' | 'change' | 'draft' | 'send'; body: unknown }[] = [];
 
 /** A pretend Google account for testing: no network, and "signing in" comes straight back. */
 export function createMockGoogle(): GoogleClient {
@@ -321,6 +336,15 @@ export function createMockGoogle(): GoogleClient {
         { externalId: 'm5', kind: 'email', title: 'More travel', text: 'From: Travel Weekly <newsletter@news.test>\nTo: you\n\nTen more.', url: null, place: 'Travel Weekly', dueAt: null, done: false, updatedAt: new Date(Date.now() - 6 * hour) },
       ];
       return { items: all.filter((m) => !known.has(m.externalId)), listed: all.map((m) => m.externalId) };
+    },
+    async getEvent(_token, _calendarId, eventId) {
+      if (eventId === 'gone') throw new SourceError('Google no longer has that. It may have been deleted or moved.');
+      const start = new Date('2026-12-06T15:00:00Z');
+      return { start: { dateTime: start.toISOString() }, end: { dateTime: new Date(start.getTime() + 90 * 60_000).toISOString() }, url: 'https://calendar.google.com/calendar/event?eid=mock' };
+    },
+    async patchEvent(_token, calendarId, eventId, body) {
+      mockGoogleWrites.push({ kind: 'change', body: { calendarId, eventId, ...body } });
+      return { url: 'https://calendar.google.com/calendar/event?eid=mock' };
     },
     async createEvent(_token, event) {
       mockGoogleWrites.push({ kind: 'event', body: event });

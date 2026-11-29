@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { actionsPrompt, addMinutes, calendarEvent, extractProposal, newListTarget, pickList, proposalNote, readNewListTarget, rawEmail, withoutProposal, zonedInstant, type ActionKind } from './actions.ts';
+import { actionsPrompt, addMinutes, calendarEvent, eventPatch, extractProposal, newListTarget, pickEvent, pickList, proposalNote, readNewListTarget, rawEmail, withoutProposal, zonedInstant, type ActionKind } from './actions.ts';
 
 const all = new Set<ActionKind>(['create_event', 'create_card', 'draft_email', 'send_email']);
 const block = (json: string) => `Sure, I can add that.\n\n<propose_action>\n${json}\n</propose_action>`;
@@ -83,4 +83,61 @@ test('calendar events, card placement, email and time zones', () => {
   assert.equal(zonedInstant('2026-12-02T15:00:00', 'America/New_York'), '2026-12-02T20:00:00.000Z');
   assert.equal(zonedInstant('2026-07-02T15:00:00', 'America/New_York'), '2026-07-02T19:00:00.000Z');
   assert.equal(zonedInstant('2026-12-02T15:00:00', 'UTC'), '2026-12-02T15:00:00.000Z');
+});
+
+test('a change to an event must say what changes, and is found by title and day', () => {
+  const all2 = new Set<ActionKind>(['update_event']);
+  const read = (json: string) => extractProposal(`Ok.\n<propose_action>\n${json}\n</propose_action>`, all2);
+  assert.deepEqual(read('{"kind":"update_event","event":"Weekly review","notes":"New text"}').proposal, { kind: 'update_event', payload: { event: 'Weekly review', notes: 'New text' } });
+  assert.match(read('{"kind":"update_event","event":"Weekly review"}').problem ?? '', /Say what to change/);
+  assert.match(read('{"kind":"update_event","event":"Weekly review","end":"2026-12-06T12:00"}').problem ?? '', /Say what to change|give the start too/);
+  assert.match(read('{"kind":"update_event","event":"Weekly review","title":"x","end":"2026-12-06T12:00"}').problem ?? '', /give the start too/);
+  assert.match(read('{"kind":"update_event","event":"Weekly review","notes":"x","guests":["a@b.co"]}').problem ?? '', /incomplete/);
+  // Clearing the notes is a change.
+  assert.equal(read('{"kind":"update_event","event":"Weekly review","notes":""}').problem, null);
+  assert.equal(proposalNote('update_event', { event: 'Weekly review', notes: 'x' }, 'done'), '[You proposed update_event: Weekly review. Status: done.]');
+
+  const now = new Date('2026-11-29T20:00:00Z');
+  const at = (iso: string) => new Date(iso);
+  const found = [
+    { externalId: 'primary:w1', title: 'Groceries, prep + weekly review', startsAt: at('2026-11-29T15:00:00Z') },
+    { externalId: 'primary:w2', title: 'Groceries, prep + weekly review', startsAt: at('2026-12-06T15:00:00Z') },
+    { externalId: 'primary:w3', title: 'Groceries, prep + weekly review', startsAt: at('2026-12-13T15:00:00Z') },
+    { externalId: 'primary:d1', title: 'Dentist', startsAt: at('2026-12-02T14:00:00Z') },
+    { externalId: 'primary:d2', title: 'Dentist follow-up', startsAt: at('2026-12-09T14:00:00Z') },
+  ];
+  const zone = 'America/New_York';
+  // No day given: the next one to come, and it says there are more.
+  const next = pickEvent(found, { event: 'groceries, prep + weekly review' }, zone, now);
+  assert.ok(next.ok && next.externalId === 'primary:w2');
+  assert.match(next.ok ? next.label : '', /Sun,? 6 Dec.*10:00.*2 more/);
+  // A day picks that one. The day is the owner's, not UTC's.
+  const that = pickEvent(found, { event: 'Groceries, prep + weekly review', on: '2026-12-13' }, zone, now);
+  assert.ok(that.ok && that.externalId === 'primary:w3');
+  assert.match((pickEvent(found, { event: 'Groceries, prep + weekly review', on: '2026-12-07' }, zone, now) as { problem: string }).problem, /is not on 2026-12-07/);
+  // Part of a title is enough when only one event has it; an exact title wins over a longer one.
+  const part = pickEvent(found, { event: 'weekly review' }, zone, now);
+  assert.ok(part.ok && part.externalId === 'primary:w2');
+  const exact = pickEvent(found, { event: 'Dentist' }, zone, now);
+  assert.ok(exact.ok && exact.externalId === 'primary:d1');
+  assert.match((pickEvent(found, { event: 'Dent' }, zone, now) as { problem: string }).problem, /More than one event matches/);
+  assert.match((pickEvent(found, { event: 'Yoga' }, zone, now) as { problem: string }).problem, /could not find an event called/);
+});
+
+test('a change sends Google only what was asked for, and a moved event keeps its length', () => {
+  const timed = { start: { dateTime: '2026-12-06T10:00:00-05:00' }, end: { dateTime: '2026-12-06T11:30:00-05:00' } };
+  assert.deepEqual(eventPatch({ event: 'x', notes: 'New' }, timed, 'America/New_York'), { description: 'New' });
+  assert.deepEqual(eventPatch({ event: 'x', notes: '' }, timed, 'America/New_York'), { description: '' });
+  assert.deepEqual(eventPatch({ event: 'x', title: 'T', location: 'Home' }, timed, 'America/New_York'), { summary: 'T', location: 'Home' });
+  assert.deepEqual(eventPatch({ event: 'x', start: '2026-12-07T14:00' }, timed, 'America/New_York'), {
+    start: { dateTime: '2026-12-07T14:00:00', timeZone: 'America/New_York', date: null },
+    end: { dateTime: '2026-12-07T15:30:00', timeZone: 'America/New_York', date: null },
+  });
+  assert.deepEqual(eventPatch({ event: 'x', start: '2026-12-07T14:00', end: '2026-12-07T14:15' }, timed, 'UTC').end, { dateTime: '2026-12-07T14:15:00', timeZone: 'UTC', date: null });
+  // Whole-day events: Google's end is the day after the last day.
+  const days = { start: { date: '2026-12-06' }, end: { date: '2026-12-08' } };
+  assert.deepEqual(eventPatch({ event: 'x', start: '2026-12-10' }, days, 'UTC'), { start: { date: '2026-12-10', dateTime: null }, end: { date: '2026-12-12', dateTime: null } });
+  assert.deepEqual(eventPatch({ event: 'x', start: '2026-12-10', end: '2026-12-10' }, days, 'UTC').end, { date: '2026-12-11', dateTime: null });
+  // A timed event made whole-day lasts one day.
+  assert.deepEqual(eventPatch({ event: 'x', start: '2026-12-10' }, timed, 'UTC').end, { date: '2026-12-11', dateTime: null });
 });

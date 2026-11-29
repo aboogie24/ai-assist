@@ -3,7 +3,7 @@ import { z } from 'zod';
 // Write actions with no database in them: what she may propose, how a proposal is read out of her reply,
 // and what she is told about proposing. Nothing here does anything; an action only runs after the owner confirms it.
 
-export const ACTION_KINDS = ['create_event', 'create_card', 'draft_email', 'send_email'] as const;
+export const ACTION_KINDS = ['create_event', 'update_event', 'create_card', 'draft_email', 'send_email'] as const;
 export type ActionKind = (typeof ACTION_KINDS)[number];
 
 /** A local date and time with no zone: the owner's own clock. */
@@ -26,6 +26,26 @@ export const EventPayload = z
   .refine((e) => !e.end || (e.end.length === e.start.length && e.end >= e.start), { message: 'The end must be after the start, and both must be dates or both times.' });
 export type EventPayload = z.infer<typeof EventPayload>;
 
+/** A change to an event already on the calendar. Only the fields given are changed. */
+export const EventChangePayload = z
+  .object({
+    /** The event's current title, to find it by. */
+    event: line(200),
+    /** The day it is on, for an event that repeats or whose title is not unique. */
+    on: LocalDate.optional(),
+    title: line(200).optional(),
+    start: z.union([LocalDateTime, LocalDate]).optional(),
+    /** Missing when the start moves: the event keeps its length. */
+    end: z.union([LocalDateTime, LocalDate]).optional(),
+    location: line(300).optional(),
+    /** Replaces the whole description. Empty clears it. */
+    notes: z.string().trim().max(4000).optional(),
+  })
+  .strict()
+  .refine((e) => e.title !== undefined || e.start !== undefined || e.location !== undefined || e.notes !== undefined, { message: 'Say what to change: the title, the time, the place or the notes.' })
+  .refine((e) => !e.end || (e.start !== undefined && e.end.length === e.start.length && e.end >= e.start), { message: 'To change the end, give the start too; the end must be after it, and both must be dates or both times.' });
+export type EventChangePayload = z.infer<typeof EventChangePayload>;
+
 export const CardPayload = z
   .object({
     title: line(300),
@@ -47,8 +67,8 @@ export const EmailPayload = z
   .strict();
 export type EmailPayload = z.infer<typeof EmailPayload>;
 
-export const PAYLOADS = { create_event: EventPayload, create_card: CardPayload, draft_email: EmailPayload, send_email: EmailPayload } as const;
-export type ActionPayload = EventPayload | CardPayload | EmailPayload;
+export const PAYLOADS = { create_event: EventPayload, update_event: EventChangePayload, create_card: CardPayload, draft_email: EmailPayload, send_email: EmailPayload } as const;
+export type ActionPayload = EventPayload | EventChangePayload | CardPayload | EmailPayload;
 
 export interface Proposal {
   kind: ActionKind;
@@ -114,6 +134,7 @@ export function withoutProposal(onText: (text: string) => void): (delta: string)
 
 const HOW: Record<ActionKind, string> = {
   create_event: `{"kind":"create_event","title":"…","start":"YYYY-MM-DDTHH:MM","end":"YYYY-MM-DDTHH:MM","location":"…","notes":"…"} adds an event to their calendar. For a whole-day event use dates without times. "end", "location" and "notes" are optional. You cannot invite other people.`,
+  update_event: `{"kind":"update_event","event":"the event's current title","on":"YYYY-MM-DD","title":"…","start":"YYYY-MM-DDTHH:MM","end":"YYYY-MM-DDTHH:MM","location":"…","notes":"…"} changes an event that is already on their calendar. "event" is its current title as you see it; "on" is the day it is on, and is needed when it repeats or another event shares the title. Include only what changes. "notes" replaces the whole description: to add to a description, write out the full new one, keeping what should stay. If you were not shown the event and are asked to add to its description, say you will replace it, as you cannot see the current wording. You cannot delete events or change who is invited. Change an existing event rather than making a second one.`,
   create_card: `{"kind":"create_card","title":"…","notes":"…","due":"YYYY-MM-DD","board":"…","list":"…"} adds a card to Trello. Everything but the title is optional; name a board and list only if they did or it is obvious.`,
   draft_email: `{"kind":"draft_email","to":["name@example.com"],"subject":"…","body":"…"} saves a draft in their Gmail for them to read and send themselves. Prefer this over sending unless they clearly said to send.`,
   send_email: `{"kind":"send_email","to":["name@example.com"],"subject":"…","body":"…"} sends an email from their address once they confirm. It cannot be taken back.`,
@@ -137,7 +158,7 @@ export function actionsPrompt(input: { allowed: ActionKind[]; now: string; timez
 
 /** A line added to her own earlier reply when it is shown back to her, so she knows what became of a proposal. */
 export function proposalNote(kind: ActionKind, payload: ActionPayload, status: string): string {
-  const what = 'title' in payload ? payload.title : `"${payload.subject}" to ${payload.to.join(', ')}`;
+  const what = 'event' in payload ? payload.event : 'title' in payload ? payload.title : `"${payload.subject}" to ${payload.to.join(', ')}`;
   return `[You proposed ${kind}: ${what}. Status: ${status}.]`;
 }
 
@@ -166,6 +187,78 @@ export function calendarEvent(e: EventPayload, timezone: string): Record<string,
     start: allDay ? { date: e.start } : { dateTime: `${e.start}:00`, timeZone: timezone },
     end: allDay ? { date: addDays(e.end ?? e.start, 1) } : { dateTime: `${e.end ?? addMinutes(e.start, 60)}:00`, timeZone: timezone },
   };
+}
+
+export interface EventCandidate {
+  externalId: string;
+  title: string;
+  startsAt: Date | null;
+}
+
+/** The owner's local date ("2026-12-06") of an instant. */
+export function localDay(at: Date, timezone: string): string {
+  try {
+    return new Intl.DateTimeFormat('en-CA', { timeZone: timezone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(at);
+  } catch {
+    return at.toISOString().slice(0, 10);
+  }
+}
+
+/**
+ * Which event a change is for. An exact title beats one that merely contains the words. With a day given, the
+ * event on that day; without one, the next to come (a weekly event has several ahead). Says so when it had to choose.
+ */
+export function pickEvent(found: EventCandidate[], want: { event: string; on?: string }, timezone: string, now = new Date()): { ok: true; externalId: string; label: string } | { ok: false; problem: string } {
+  const norm = (s: string) => s.trim().toLowerCase().replace(/\s+/g, ' ');
+  const wanted = norm(want.event);
+  const exact = found.filter((f) => norm(f.title) === wanted);
+  const named = exact.length ? exact : found.filter((f) => norm(f.title).includes(wanted));
+  if (named.length === 0) return { ok: false, problem: `I could not find an event called “${want.event}” on your calendar. I only know events from yesterday to 30 days ahead.` };
+  const say = (at: Date | null) => {
+    if (!at) return 'no date';
+    try {
+      return new Intl.DateTimeFormat('en-GB', { timeZone: timezone, weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(at);
+    } catch {
+      return at.toISOString().slice(0, 16);
+    }
+  };
+  const byTime = [...named].sort((a, b) => (a.startsAt?.getTime() ?? 0) - (b.startsAt?.getTime() ?? 0));
+  if (want.on) {
+    const that = byTime.filter((f) => f.startsAt && localDay(f.startsAt, timezone) === want.on);
+    if (that.length === 0) return { ok: false, problem: `“${byTime[0]!.title}” is not on ${want.on}. I see it on: ${byTime.slice(0, 5).map((f) => say(f.startsAt)).join('; ')}.` };
+    if (that.length > 1 && new Set(that.map((f) => norm(f.title))).size > 1) return { ok: false, problem: `More than one event on ${want.on} matches “${want.event}”: ${that.map((f) => f.title).join('; ')}. Use the full title.` };
+    return { ok: true, externalId: that[0]!.externalId, label: `“${that[0]!.title}” on ${say(that[0]!.startsAt)}` };
+  }
+  if (new Set(named.map((f) => norm(f.title))).size > 1) return { ok: false, problem: `More than one event matches “${want.event}”: ${[...new Set(named.map((f) => f.title))].slice(0, 5).join('; ')}. Use the full title.` };
+  // Still running or yet to come; failing that, the most recent.
+  const next = byTime.find((f) => f.startsAt && f.startsAt.getTime() > now.getTime() - 3 * 3_600_000) ?? byTime[byTime.length - 1]!;
+  const others = byTime.length - 1;
+  return { ok: true, externalId: next.externalId, label: `“${next.title}” on ${say(next.startsAt)}${others > 0 ? ` (this one only; ${others} more with this title are on your calendar)` : ''}` };
+}
+
+/**
+ * The body Google Calendar wants to change an event: only what was asked for. When the start moves and no end
+ * is given, the event keeps the length it has now.
+ */
+export function eventPatch(change: EventChangePayload, current: { start?: { date?: string; dateTime?: string }; end?: { date?: string; dateTime?: string } }, timezone: string): Record<string, unknown> {
+  const body: Record<string, unknown> = {};
+  if (change.title !== undefined) body.summary = change.title;
+  if (change.location !== undefined) body.location = change.location;
+  if (change.notes !== undefined) body.description = change.notes;
+  if (change.start !== undefined) {
+    const allDay = change.start.length === 10;
+    if (allDay) {
+      // Google's end date is the day after the last day.
+      const days = current.start?.date && current.end?.date ? Math.max(1, Math.round((Date.parse(current.end.date) - Date.parse(current.start.date)) / 86_400_000)) : 1;
+      body.start = { date: change.start, dateTime: null };
+      body.end = { date: change.end ? addDays(change.end, 1) : addDays(change.start, days), dateTime: null };
+    } else {
+      const minutes = current.start?.dateTime && current.end?.dateTime ? Math.max(5, Math.round((Date.parse(current.end.dateTime) - Date.parse(current.start.dateTime)) / 60_000)) : 60;
+      body.start = { dateTime: `${change.start}:00`, timeZone: timezone, date: null };
+      body.end = { dateTime: `${change.end ?? addMinutes(change.start, minutes)}:00`, timeZone: timezone, date: null };
+    }
+  }
+  return body;
 }
 
 /** Header values must be one line; a subject with other alphabets is encoded so mail servers accept it. */
