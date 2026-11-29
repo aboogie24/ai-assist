@@ -10,6 +10,7 @@ adjust `release.yaml`, and commit.
 | `source.yaml` | Where the chart is: `oci://ghcr.io/aboogie24/charts/nefertiti`, and which versions to follow |
 | `release.yaml` | The install itself, with the settings for this deployment |
 | `kustomization.yaml` | Lists the three files, so one path can be pointed at |
+| `secrets.example.yaml` | The two Secrets it needs, with placeholders. Not applied by Flux; see step 1 |
 
 Written for Flux 2.5 (`HelmRelease` v2, `OCIRepository` v1beta2). On Flux 2.6 or later, `OCIRepository` is also
 served as `v1`; either works.
@@ -37,8 +38,20 @@ kubectl -n nefertiti create secret generic nefertiti \
   --from-literal=GOOGLE_CLIENT_SECRET=YOUR_SECRET
 ```
 
-Only `POSTGRES_PASSWORD` is required; what each key does is in [the Helm guide](../../deploy/helm/README.md).
-If you keep secrets in git with SOPS or Sealed Secrets, add them to this folder that way instead.
+Only `POSTGRES_PASSWORD` is required.
+
+**Or from a file.** [`secrets.example.yaml`](secrets.example.yaml) has both Secrets with a placeholder and a note
+for every key. Copy it, fill it in, apply it, and remove the copy:
+
+```bash
+cp secrets.example.yaml secrets.yaml     # git-ignored here
+$EDITOR secrets.yaml                     # replace every REPLACE_… value
+kubectl apply -f secrets.yaml
+rm secrets.yaml
+```
+
+Whichever way, do not commit real values, in this repository or in your Flux one. If you keep secrets in git
+with SOPS or Sealed Secrets, encrypt the filled-in file and add that instead.
 
 ## 2. Add the folder to your Flux repository
 
