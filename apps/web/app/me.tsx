@@ -9,7 +9,7 @@ const when = (iso: string) => new Date(iso).toLocaleString(undefined, { month: '
 const SOURCE: Record<string, string> = { chat: 'From conversation', typed: 'Typed by you' };
 const PURPOSE: Record<string, string> = { chat: 'Answer', classify: 'Choosing a model', extract: 'Checking what to remember' };
 
-export function Me({ user, version, active }: { user: User; version: number; active: boolean }) {
+export function Me({ user, version, active, onChanged }: { user: User; version: number; active: boolean; onChanged: () => void }) {
   const [facts, setFacts] = useState<Fact[]>([]);
   const [usage, setUsage] = useState<UsageSummary | null>(null);
   const [health, setHealth] = useState<Health | null>(null);
@@ -43,7 +43,8 @@ export function Me({ user, version, active }: { user: User; version: number; act
   const act = async (fn: () => Promise<unknown>) => {
     try {
       await fn();
-      await load();
+      // Bumps the shared version: this page reloads, and the Stream picks the change up too.
+      onChanged();
     } catch (err) {
       setError(errorText(err));
     }

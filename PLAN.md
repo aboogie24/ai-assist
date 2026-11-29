@@ -159,7 +159,7 @@ Next design step: build clickable prototypes of each lens (web and mobile) befor
 |---|---|---|
 | 0. Skeleton (**done**) | Monorepo, compose stack, owner password auth, health checks. Passkeys moved to Phase 6: they need HTTPS, which same-Wi-Fi testing does not have. | `docker compose up`, sign in on web |
 | 1. Talk + remember (**done**) | Chat with streaming, model router with budget rules, episode + fact memory, filter layer, privacy gate (allow once), Me page v1. Deferred to later phases: embeddings (recall is keyword + recency for now), entities as their own table, OpenAI/Gemini providers, "always allow for this topic". | Tell it things, see them appear in Me, ask about them later |
-| 2. Design lenses | Stream and Presence on web and mobile, voice in/out, file upload | Use it from your phone over Tailscale/VPN |
+| 2. Design lenses (**web part done**) | Done: Stream lens and Presence command bar (`⌘K`) on web, file upload (PDF, Word, text; images are stored but not read yet). Still to do: voice in/out (needs a speech provider chosen), Stream and Presence in the mobile app, reading images, learning facts from files. | Use it from your phone over Tailscale/VPN |
 | 3. Connectors | Calendar, Gmail, Trello, Obsidian (read-only), privacy gate + approvals | Morning brief built from real data |
 | 4. Atlas + analysis | Entity graph, Atlas view, weekly analysis, consolidation job | Explore your memory map |
 | 5. Proactive | Nudges, push notifications, scheduled briefs, confirmed write actions | It reminds you before you ask |
@@ -167,7 +167,7 @@ Next design step: build clickable prototypes of each lens (web and mobile) befor
 
 ## 6. Open questions
 
-1. **Voice.** Pick Nefertiti's spoken voice from a shortlist (Phase 2).
+1. **Voice.** Choose the speech provider (speech-to-text and text-to-speech), then pick Nefertiti's spoken voice from a shortlist. This blocks the voice part of Phase 2. Note: browsers only allow the microphone on `localhost` or HTTPS, so voice from a phone on plain-HTTP Wi-Fi works in the mobile app but not in the phone's browser.
 2. **Lens design.** Review the clickable prototype in `prototypes/lenses/` and decide what carries into production UI.
 
 Closed: Apple Notes is not a source. Quiet hours are 22:00-07:00.

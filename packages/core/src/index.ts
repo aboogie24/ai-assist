@@ -85,9 +85,25 @@ export const ChatInput = z
     allowPrivate: z.boolean().optional(),
     /** Regenerate this assistant message instead of sending a new one. */
     retryOf: z.string().uuid().optional(),
+    /** Uploaded files to read alongside this message. */
+    fileIds: z.array(z.string().uuid()).max(5).optional(),
   })
   .refine((v) => Boolean(v.text) !== Boolean(v.retryOf), { message: 'Send either text or retryOf.' });
 export type ChatInput = z.infer<typeof ChatInput>;
+
+export const FileRef = z.object({ id: z.string(), name: z.string() });
+export type FileRef = z.infer<typeof FileRef>;
+
+export const FileInfo = z.object({
+  id: z.string(),
+  name: z.string(),
+  mime: z.string(),
+  size: z.number(),
+  /** How many characters of text she could read from it. 0 means it is stored but she cannot read it yet. */
+  textChars: z.number(),
+  createdAt: z.string(),
+});
+export type FileInfo = z.infer<typeof FileInfo>;
 
 export const ChatMessage = z.object({
   id: z.string(),
@@ -97,6 +113,7 @@ export const ChatMessage = z.object({
   taskClass: TaskClass.nullable(),
   /** How many relevant private memories were held back from this answer. */
   withheldPrivate: z.number(),
+  files: z.array(FileRef).default([]),
   createdAt: z.string(),
 });
 export type ChatMessage = z.infer<typeof ChatMessage>;
@@ -124,6 +141,30 @@ export const ChatEvent = z.discriminatedUnion('type', [
   z.object({ type: z.literal('error'), message: z.string() }),
 ]);
 export type ChatEvent = z.infer<typeof ChatEvent>;
+
+// ---------- Phase 2: the Stream ----------
+
+/** One moment on the timeline. `at` is when it happened. */
+export const StreamItem = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('message'), id: z.string(), at: z.string(), conversationId: z.string(), message: ChatMessage }),
+  z.object({
+    kind: z.literal('memory'),
+    id: z.string(),
+    at: z.string(),
+    /** What happened, in words: "Learned in conversation", "Edited by you", ... */
+    change: z.string(),
+    factId: z.string(),
+    text: z.string(),
+    subject: z.string(),
+    sensitivity: Sensitivity,
+    previousText: z.string().nullable(),
+  }),
+  z.object({ kind: z.literal('file'), id: z.string(), at: z.string(), file: FileInfo }),
+]);
+export type StreamItem = z.infer<typeof StreamItem>;
+
+export const StreamPage = z.object({ items: z.array(StreamItem), hasMore: z.boolean() });
+export type StreamPage = z.infer<typeof StreamPage>;
 
 export const ModelCall = z.object({
   id: z.string(),
@@ -212,6 +253,30 @@ export function createClient(opts: ClientOptions) {
     deleteFact: (id: string) => call(z.object({ ok: z.boolean() }), 'DELETE', `/facts/${id}`),
     restoreFact: (id: string) => call(Fact, 'POST', `/facts/${id}/restore`),
     usage: () => call(UsageSummary, 'GET', '/usage'),
+
+    /** The newest moments before `before` (an ISO time), oldest first. */
+    stream: (before?: string) => call(StreamPage, 'GET', `/stream${before ? `?before=${encodeURIComponent(before)}` : ''}`),
+    files: () => call(z.array(FileInfo), 'GET', '/files'),
+    deleteFile: (id: string) => call(z.object({ ok: z.boolean() }), 'DELETE', `/files/${id}`),
+    fileUrl: (id: string) => `${base}/files/${id}/content`,
+    /** `file` is a Blob/File on the web, or `{ uri, name, type }` in React Native. */
+    async uploadFile(file: unknown, name?: string): Promise<FileInfo> {
+      const form = new FormData();
+      if (name) form.append('file', file as Blob, name);
+      else form.append('file', file as Blob);
+      const headers: Record<string, string> = {};
+      const token = await opts.getToken?.();
+      if (token) headers.authorization = `Bearer ${token}`;
+      let res: Response;
+      try {
+        res = await doFetch(base + '/files', { method: 'POST', headers, body: form, credentials: 'include' });
+      } catch {
+        throw new ApiError(0, 'network', 'Could not reach the server.');
+      }
+      const json: any = await res.json().catch(() => null);
+      if (!res.ok) throw new ApiError(res.status, json?.error?.code ?? 'error', json?.error?.message ?? `Upload failed (${res.status}).`);
+      return FileInfo.parse(json);
+    },
     exportUrl: () => base + '/export',
 
     /** Sends a message and calls `onEvent` for each event on the reply stream. Resolves when the stream ends. */

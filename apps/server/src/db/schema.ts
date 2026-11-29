@@ -45,6 +45,8 @@ export const messages = pgTable(
     model: text('model'),
     taskClass: text('task_class', { enum: ['deep', 'general', 'quick'] }),
     withheldPrivate: integer('withheld_private').notNull().default(0),
+    // Uploaded files the owner attached to this message.
+    fileIds: jsonb('file_ids').$type<string[]>().notNull().default([]),
     createdAt: createdAt(),
   },
   (t) => [index('messages_conversation_idx').on(t.conversationId, t.createdAt)],
@@ -101,4 +103,22 @@ export const modelCalls = pgTable(
     createdAt: createdAt(),
   },
   (t) => [index('model_calls_user_idx').on(t.userId, t.createdAt)],
+);
+
+// Uploaded files. The bytes live on disk under FILES_DIR; the text she could read from them lives here.
+export const files = pgTable(
+  'files',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    name: text('name').notNull(),
+    mime: text('mime').notNull(),
+    size: integer('size').notNull(),
+    // Extracted text, after the filter layer. Null when the file type cannot be read yet (images, for example).
+    text: text('text'),
+    createdAt: createdAt(),
+  },
+  (t) => [index('files_user_idx').on(t.userId, t.createdAt)],
 );

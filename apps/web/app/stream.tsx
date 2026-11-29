@@ -1,0 +1,606 @@
+'use client';
+
+import type { ChatInput, FileInfo, FileRef, MemoryChange, StreamItem, TaskClass, User } from '@ai-assist/core';
+import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState, type DragEvent, type FormEvent, type KeyboardEvent } from 'react';
+import { api, errorText } from './api';
+import { Presence } from './presence';
+
+/** A message on the timeline, either loaded from the server or being written right now. */
+export interface MessageRow {
+  kind: 'message';
+  key: string;
+  at: string;
+  /** Server id, once known. */
+  id: string | null;
+  conversationId: string | null;
+  role: 'user' | 'assistant';
+  content: string;
+  model: string | null;
+  taskClass: TaskClass | null;
+  withheldPrivate: number;
+  notice: string | null;
+  files: FileRef[];
+  changes: MemoryChange[];
+  /** Ids of changes the owner has undone from the chip. */
+  undone: string[];
+  pending: boolean;
+  error: string | null;
+}
+type MemoryRow = Extract<StreamItem, { kind: 'memory' }> & { key: string };
+type FileRow = Extract<StreamItem, { kind: 'file' }> & { key: string };
+type Row = MessageRow | MemoryRow | FileRow;
+
+/** The moment the owner is talking into, shown above the composer. */
+interface About {
+  when: string;
+  excerpt: string;
+}
+
+const blank = (role: MessageRow['role'], content = '', files: FileRef[] = []): MessageRow => ({
+  kind: 'message',
+  key: crypto.randomUUID(),
+  at: new Date().toISOString(),
+  id: null,
+  conversationId: null,
+  role,
+  content,
+  model: null,
+  taskClass: null,
+  withheldPrivate: 0,
+  notice: null,
+  files,
+  changes: [],
+  undone: [],
+  pending: role === 'assistant',
+  error: null,
+});
+
+const fromServer = (item: StreamItem): Row =>
+  item.kind === 'message'
+    ? {
+        ...blank(item.message.role, item.message.content, item.message.files),
+        key: item.id,
+        at: item.at,
+        id: item.id,
+        conversationId: item.conversationId,
+        model: item.message.model,
+        taskClass: item.message.taskClass,
+        withheldPrivate: item.message.withheldPrivate,
+        pending: false,
+      }
+    : { ...item, key: `${item.kind}-${item.id}` };
+
+/** A conversation is picked up again if its last message is newer than this; otherwise a new one starts. */
+const CONTINUE_WITHIN_MS = 6 * 3_600_000;
+
+export const shortModel = (model: string) => model.replace(/^claude-/, '').replace(/-\d.*$/, '');
+const CLASSES: { value: NonNullable<ChatInput['taskClass']>; label: string }[] = [
+  { value: 'auto', label: 'Auto' },
+  { value: 'quick', label: 'Quick' },
+  { value: 'general', label: 'General' },
+  { value: 'deep', label: 'Think hard' },
+];
+const VERB = { add: 'Remembered', update: 'Updated', forget: 'Forgot' } as const;
+
+const dayKey = (at: string) => new Date(at).toDateString();
+const timeOf = (at: string) => new Date(at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+function dayLabel(at: string): { title: string; sub: string } {
+  const d = new Date(at);
+  const today = new Date();
+  const yesterday = new Date(Date.now() - 86_400_000);
+  const date = d.toLocaleDateString([], { month: 'long', day: 'numeric', year: d.getFullYear() === today.getFullYear() ? undefined : 'numeric' });
+  if (d.toDateString() === today.toDateString()) return { title: 'Today', sub: `${d.toLocaleDateString([], { weekday: 'long' })}, ${date}` };
+  if (d.toDateString() === yesterday.toDateString()) return { title: 'Yesterday', sub: `${d.toLocaleDateString([], { weekday: 'long' })}, ${date}` };
+  return { title: d.toLocaleDateString([], { weekday: 'long' }), sub: date };
+}
+const sizeOf = (bytes: number) => (bytes < 1024 ? `${bytes} B` : bytes < 1_048_576 ? `${Math.round(bytes / 1024)} KB` : `${(bytes / 1_048_576).toFixed(1)} MB`);
+const excerptOf = (text: string) => {
+  const flat = text.replace(/\s+/g, ' ').trim();
+  return flat.length > 220 ? `${flat.slice(0, 220)}…` : flat;
+};
+
+export function Stream({
+  user,
+  active,
+  memoryVersion,
+  onMemoryChanged,
+  presenceOpen,
+  onPresenceClose,
+}: {
+  user: User;
+  active: boolean;
+  /** Bumped when memory changes anywhere, so the timeline can pick up changes made under Me. */
+  memoryVersion: number;
+  onMemoryChanged: () => void;
+  presenceOpen: boolean;
+  onPresenceClose: () => void;
+}) {
+  const [rows, setRows] = useState<Row[]>([]);
+  const [hasMore, setHasMore] = useState(false);
+  const [loaded, setLoaded] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [draft, setDraft] = useState('');
+  const [taskClass, setTaskClass] = useState<NonNullable<ChatInput['taskClass']>>('auto');
+  const [attached, setAttached] = useState<FileInfo[]>([]);
+  const [about, setAbout] = useState<About | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [uploading, setUploading] = useState(0);
+  const [dragging, setDragging] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState<string | null>(null);
+  const [topError, setTopError] = useState<string | null>(null);
+  /** The reply the Presence bar is showing, if it started one. */
+  const [presenceKey, setPresenceKey] = useState<string | null>(null);
+
+  const threadRef = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<HTMLTextAreaElement>(null);
+  const pickerRef = useRef<HTMLInputElement>(null);
+  const convRef = useRef<string | null>(null);
+  const freshRef = useRef(false);
+  /** Follow the newest moment unless the owner has scrolled up to read. */
+  const stickRef = useRef(true);
+  /** Scroll height before older moments were added on top, to keep the view still. */
+  const anchorRef = useRef<number | null>(null);
+  const seenMemoryRef = useRef(memoryVersion);
+  const ownChangeRef = useRef(0);
+
+  const load = useCallback(async () => {
+    try {
+      const page = await api.stream();
+      const next = page.items.map(fromServer);
+      setRows(next);
+      setHasMore(page.hasMore);
+      const last = [...next].reverse().find((r): r is MessageRow => r.kind === 'message');
+      if (!freshRef.current) convRef.current = last && Date.now() - new Date(last.at).getTime() < CONTINUE_WITHIN_MS ? last.conversationId : null;
+      stickRef.current = true;
+      setTopError(null);
+    } catch (err) {
+      setTopError(errorText(err));
+    } finally {
+      setLoaded(true);
+    }
+  }, []);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  // Memory changed under Me while the Stream was in the background: show it when the owner comes back.
+  useEffect(() => {
+    if (!active || busy || memoryVersion === seenMemoryRef.current) return;
+    const mine = ownChangeRef.current;
+    ownChangeRef.current = 0;
+    const changedElsewhere = memoryVersion - seenMemoryRef.current > mine;
+    seenMemoryRef.current = memoryVersion;
+    if (changedElsewhere) void load();
+  }, [active, busy, memoryVersion, load]);
+
+  useLayoutEffect(() => {
+    const el = threadRef.current;
+    if (!el) return;
+    if (anchorRef.current !== null) {
+      el.scrollTop += el.scrollHeight - anchorRef.current;
+      anchorRef.current = null;
+    } else if (stickRef.current) {
+      el.scrollTop = el.scrollHeight;
+    }
+  }, [rows, active]);
+
+  const memoryChanged = useCallback(() => {
+    ownChangeRef.current += 1;
+    onMemoryChanged();
+  }, [onMemoryChanged]);
+
+  const patch = useCallback((key: string, change: (row: MessageRow) => MessageRow) => {
+    setRows((all) => all.map((r) => (r.key === key && r.kind === 'message' ? change(r) : r)));
+  }, []);
+
+  const run = useCallback(
+    async (input: ChatInput, replyKey: string, userKey: string | null) => {
+      setBusy(true);
+      setTopError(null);
+      stickRef.current = true;
+      try {
+        await api.chat(input, (event) => {
+          if (event.type === 'meta') {
+            convRef.current = event.conversationId;
+            freshRef.current = false;
+            if (userKey && event.userMessageId) patch(userKey, (r) => ({ ...r, id: event.userMessageId, conversationId: event.conversationId }));
+            patch(replyKey, (r) => ({ ...r, conversationId: event.conversationId, model: event.model, taskClass: event.taskClass, withheldPrivate: event.withheldPrivate, notice: event.notice }));
+          } else if (event.type === 'delta') {
+            patch(replyKey, (r) => ({ ...r, content: r.content + event.text }));
+          } else if (event.type === 'done') {
+            patch(replyKey, (r) => ({ ...r, id: event.message.id, at: event.message.createdAt, content: event.message.content, model: event.message.model, pending: false }));
+          } else if (event.type === 'memory') {
+            patch(replyKey, (r) => ({ ...r, changes: event.changes }));
+            memoryChanged();
+          } else if (event.type === 'error') {
+            patch(replyKey, (r) => ({ ...r, pending: false, error: event.message }));
+          }
+        });
+      } catch (err) {
+        patch(replyKey, (r) => ({ ...r, pending: false, error: errorText(err) }));
+      } finally {
+        patch(replyKey, (r) => (r.pending ? { ...r, pending: false, error: r.error ?? (r.content ? null : 'The reply was cut off.') } : r));
+        setBusy(false);
+      }
+    },
+    [memoryChanged, patch],
+  );
+
+  /** Says something into now. Returns the key of the reply row, or null if nothing was sent. */
+  const say = useCallback(
+    (raw: string, options: { files?: FileInfo[]; about?: About | null } = {}): string | null => {
+      const typed = raw.trim();
+      if (!typed || busy) return null;
+      const text = options.about ? `About this, from ${options.about.when}: "${options.about.excerpt}"\n\n${typed}` : typed;
+      const files = options.files ?? [];
+      const mine = blank('user', text, files.map((f) => ({ id: f.id, name: f.name })));
+      const reply = blank('assistant');
+      setRows((all) => [...all, mine, reply]);
+      void run({ conversationId: convRef.current ?? undefined, text, taskClass, fileIds: files.length ? files.map((f) => f.id) : undefined }, reply.key, mine.key);
+      return reply.key;
+    },
+    [busy, run, taskClass],
+  );
+
+  function submit(e?: FormEvent) {
+    e?.preventDefault();
+    if (uploading > 0) return;
+    if (say(draft, { files: attached, about })) {
+      setDraft('');
+      setAttached([]);
+      setAbout(null);
+    }
+  }
+
+  function allowPrivate(row: MessageRow) {
+    if (!row.id || busy) return;
+    const reply = blank('assistant');
+    setRows((all) => all.map((r) => (r.key === row.key ? reply : r)));
+    if (presenceKey === row.key) setPresenceKey(reply.key);
+    void run({ retryOf: row.id, allowPrivate: true, taskClass }, reply.key, null);
+  }
+
+  async function undo(row: MessageRow, change: MemoryChange) {
+    try {
+      if (change.action === 'add') await api.deleteFact(change.fact.id);
+      else if (change.action === 'forget') await api.restoreFact(change.fact.id);
+      else {
+        const previous = change.fact.history.find((h) => h.previousText)?.previousText;
+        if (previous) await api.updateFact(change.fact.id, { text: previous });
+      }
+      patch(row.key, (r) => ({ ...r, undone: [...r.undone, change.fact.id] }));
+      memoryChanged();
+    } catch (err) {
+      setTopError(errorText(err));
+    }
+  }
+
+  async function upload(list: FileList | File[]) {
+    const picked = Array.from(list).slice(0, 5);
+    if (picked.length === 0) return;
+    setTopError(null);
+    setUploading((n) => n + picked.length);
+    for (const f of picked) {
+      try {
+        const info = await api.uploadFile(f, f.name);
+        stickRef.current = true;
+        setRows((all) => [...all, { kind: 'file', key: `file-${info.id}`, id: info.id, at: info.createdAt, file: info }]);
+        setAttached((all) => (all.length < 5 ? [...all, info] : all));
+      } catch (err) {
+        setTopError(`${f.name}: ${errorText(err)}`);
+      } finally {
+        setUploading((n) => n - 1);
+      }
+    }
+    inputRef.current?.focus();
+  }
+
+  async function removeFile(row: FileRow) {
+    try {
+      await api.deleteFile(row.id);
+      setRows((all) => all.filter((r) => r.key !== row.key).map((r) => (r.kind === 'message' ? { ...r, files: r.files.filter((f) => f.id !== row.id) } : r)));
+      setAttached((all) => all.filter((f) => f.id !== row.id));
+    } catch (err) {
+      setTopError(errorText(err));
+    } finally {
+      setConfirmDelete(null);
+    }
+  }
+
+  async function loadEarlier() {
+    const first = rows[0];
+    if (!first || loadingMore) return;
+    setLoadingMore(true);
+    try {
+      const page = await api.stream(first.at);
+      const have = new Set(rows.map((r) => r.key));
+      anchorRef.current = threadRef.current?.scrollHeight ?? null;
+      stickRef.current = false;
+      setRows((all) => [...page.items.map(fromServer).filter((r) => !have.has(r.key)), ...all]);
+      setHasMore(page.hasMore);
+    } catch (err) {
+      setTopError(errorText(err));
+    } finally {
+      setLoadingMore(false);
+    }
+  }
+
+  function talkInto(row: Row) {
+    const excerpt = row.kind === 'message' ? row.content : row.kind === 'memory' ? row.text : `the file ${row.file.name}`;
+    setAbout({ when: `${dayLabel(row.at).title.toLowerCase()} at ${timeOf(row.at)}`, excerpt: excerptOf(excerpt) });
+    if (row.kind === 'file') setAttached((all) => (all.some((f) => f.id === row.id) || all.length >= 5 ? all : [...all, row.file]));
+    inputRef.current?.focus();
+  }
+
+  function startFresh() {
+    convRef.current = null;
+    freshRef.current = true;
+    inputRef.current?.focus();
+    setTopError(null);
+    setFreshNote(true);
+  }
+  const [freshNote, setFreshNote] = useState(false);
+  useEffect(() => {
+    if (busy) setFreshNote(false);
+  }, [busy]);
+
+  function onKey(e: KeyboardEvent<HTMLTextAreaElement>) {
+    if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+      e.preventDefault();
+      submit();
+    }
+  }
+
+  function onDrop(e: DragEvent) {
+    e.preventDefault();
+    setDragging(false);
+    if (e.dataTransfer.files.length) void upload(e.dataTransfer.files);
+  }
+
+  const lastMessageKey = [...rows].reverse().find((r) => r.kind === 'message')?.key;
+  const presenceRow = rows.find((r): r is MessageRow => r.kind === 'message' && r.key === presenceKey) ?? null;
+
+  return (
+    <section
+      className={`stream${dragging ? ' dragging' : ''}`}
+      onDragOver={(e) => {
+        if (e.dataTransfer.types.includes('Files')) {
+          e.preventDefault();
+          setDragging(true);
+        }
+      }}
+      onDragLeave={(e) => {
+        if (e.currentTarget === e.target) setDragging(false);
+      }}
+      onDrop={onDrop}
+    >
+      <div
+        className="thread"
+        ref={threadRef}
+        aria-live="polite"
+        onScroll={(e) => {
+          const el = e.currentTarget;
+          stickRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+        }}
+      >
+        {loaded && rows.length === 0 && (
+          <div className="empty">
+            <h1>What&apos;s on your mind, {user.name}?</h1>
+            <p className="lede">This is your day as it happens: what you tell me, what I keep, the files you hand me. Start anywhere.</p>
+          </div>
+        )}
+        {hasMore && (
+          <button className="chip earlier" onClick={() => void loadEarlier()} disabled={loadingMore}>
+            {loadingMore ? 'Loading…' : 'Show earlier'}
+          </button>
+        )}
+        {rows.map((row, i) => {
+          const newDay = i === 0 || dayKey(rows[i - 1]!.at) !== dayKey(row.at);
+          const label = newDay ? dayLabel(row.at) : null;
+          const tone = row.kind === 'memory' ? 'gold' : row.kind === 'file' ? 'lapis' : row.role === 'assistant' ? 'clay' : 'muted';
+          return (
+            <Fragment key={row.key}>
+              {label && (
+                <div className="day">
+                  <h2>{label.title}</h2>
+                  <span>{label.sub}</span>
+                </div>
+              )}
+              <div className={`moment ${tone}`}>
+                <time dateTime={row.at}>{timeOf(row.at)}</time>
+                <div className="dotline" aria-hidden />
+                <div className="body">
+                  {row.kind === 'message' && (
+                    <div className={`msg ${row.role}`}>
+                      <div className="who">{row.role === 'user' ? 'You' : 'Nefertiti'}</div>
+                      <div className="bubble">
+                        {row.content || (row.pending ? <span className="typing">…</span> : null)}
+                        {row.error && <p className="error" role="alert">{row.error}</p>}
+                      </div>
+                      {row.files.length > 0 && (
+                        <div className="chips tight">
+                          {row.files.map((f) => (
+                            <a key={f.id} className="chip file" href={api.fileUrl(f.id)}>
+                              {f.name}
+                            </a>
+                          ))}
+                        </div>
+                      )}
+                      {row.role === 'assistant' && (row.model || row.notice) && (
+                        <div className="meta">
+                          {row.model && (
+                            <span>
+                              {shortModel(row.model)}
+                              {row.taskClass ? ` · ${row.taskClass}` : ''}
+                            </span>
+                          )}
+                          {row.notice && <span> · {row.notice}</span>}
+                        </div>
+                      )}
+                      {row.role === 'assistant' && row.withheldPrivate > 0 && !row.pending && (
+                        <div className="gate">
+                          <span>
+                            I held back {row.withheldPrivate} private {row.withheldPrivate === 1 ? 'memory' : 'memories'} for this answer.
+                          </span>
+                          {row.key === lastMessageKey && row.id && (
+                            <button className="chip gold" disabled={busy} onClick={() => allowPrivate(row)}>
+                              Use {row.withheldPrivate === 1 ? 'it' : 'them'} this once
+                            </button>
+                          )}
+                        </div>
+                      )}
+                      {row.changes.map((change) => (
+                        <div key={change.fact.id + change.action} className="memchip">
+                          <span>
+                            <b>{VERB[change.action]}:</b> {change.fact.text}
+                            {change.fact.sensitivity === 'private' && <span className="tag private">private</span>}
+                          </span>
+                          {row.undone.includes(change.fact.id) ? (
+                            <span className="hint">Undone</span>
+                          ) : (
+                            <button className="chip" onClick={() => void undo(row, change)}>
+                              Undo
+                            </button>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                  {row.kind === 'memory' && (
+                    <div className="memchip">
+                      <span>
+                        <b>{row.change}:</b> {row.text}
+                        {row.sensitivity === 'private' && <span className="tag private">private</span>}
+                        {row.previousText && <span className="was">Was: {row.previousText}</span>}
+                      </span>
+                    </div>
+                  )}
+                  {row.kind === 'file' && (
+                    <div className="filecard">
+                      <div>
+                        <div className="who">File</div>
+                        <div className="fname">{row.file.name}</div>
+                        <div className="src">
+                          {sizeOf(row.file.size)} · {row.file.textChars > 0 ? `I can read it (${row.file.textChars.toLocaleString()} characters)` : 'Stored, but I cannot read this type yet'}
+                        </div>
+                      </div>
+                      <div className="chips tight">
+                        <a className="chip" href={api.fileUrl(row.id)}>
+                          Download
+                        </a>
+                        {confirmDelete === row.key ? (
+                          <>
+                            <button className="chip danger" onClick={() => void removeFile(row)}>
+                              Delete for good
+                            </button>
+                            <button className="chip" onClick={() => setConfirmDelete(null)}>
+                              Keep
+                            </button>
+                          </>
+                        ) : (
+                          <button className="chip" onClick={() => setConfirmDelete(row.key)}>
+                            Delete
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  )}
+                  {!(row.kind === 'message' && (row.pending || !row.content)) && (
+                    <button className="into" onClick={() => talkInto(row)}>
+                      Talk into this
+                    </button>
+                  )}
+                </div>
+              </div>
+            </Fragment>
+          );
+        })}
+        {rows.length > 0 && (
+          <div className="nowline" aria-hidden>
+            <span>Now</span>
+            <i />
+          </div>
+        )}
+      </div>
+
+      {topError && <p className="error center" role="alert">{topError}</p>}
+
+      <form className="composer" onSubmit={submit}>
+        {(about || attached.length > 0 || uploading > 0 || freshNote) && (
+          <div className="chips tight">
+            {about && (
+              <span className="chip about">
+                Into {about.when}: “{about.excerpt.slice(0, 60)}
+                {about.excerpt.length > 60 ? '…' : ''}”
+                <button type="button" aria-label="Stop talking into that moment" onClick={() => setAbout(null)}>
+                  ×
+                </button>
+              </span>
+            )}
+            {attached.map((f) => (
+              <span key={f.id} className="chip file">
+                {f.name}
+                <button type="button" aria-label={`Do not send ${f.name}`} onClick={() => setAttached((all) => all.filter((x) => x.id !== f.id))}>
+                  ×
+                </button>
+              </span>
+            ))}
+            {uploading > 0 && <span className="hint">Reading {uploading === 1 ? 'a file' : `${uploading} files`}…</span>}
+            {freshNote && <span className="hint">Your next message starts a new thread; I still remember what I know.</span>}
+          </div>
+        )}
+        <textarea
+          ref={inputRef}
+          value={draft}
+          onChange={(e) => setDraft(e.target.value)}
+          onKeyDown={onKey}
+          placeholder={about ? 'Say something about that moment…' : 'Talk into now…'}
+          rows={2}
+          aria-label="Message"
+          autoFocus
+        />
+        <div className="composer-row">
+          <input ref={pickerRef} type="file" multiple hidden onChange={(e) => { if (e.target.files) void upload(e.target.files); e.target.value = ''; }} />
+          <button type="button" className="btn ghost sm" onClick={() => pickerRef.current?.click()} disabled={uploading > 0}>
+            Add file
+          </button>
+          <label className="inline">
+            Model
+            <select value={taskClass} onChange={(e) => setTaskClass(e.target.value as typeof taskClass)}>
+              {CLASSES.map((c) => (
+                <option key={c.value} value={c.value}>
+                  {c.label}
+                </option>
+              ))}
+            </select>
+          </label>
+          {rows.some((r) => r.kind === 'message') && !freshNote && (
+            <button type="button" className="btn ghost sm" onClick={startFresh} disabled={busy}>
+              New thread
+            </button>
+          )}
+          <button className="btn" disabled={busy || uploading > 0 || !draft.trim()}>
+            {busy ? 'Thinking…' : 'Send'}
+          </button>
+        </div>
+      </form>
+
+      {dragging && <div className="dropnote">Drop to hand me the file</div>}
+
+      <Presence
+        open={presenceOpen}
+        onClose={onPresenceClose}
+        userName={user.name}
+        busy={busy}
+        reply={presenceRow}
+        onAsk={(text) => {
+          const key = say(text);
+          if (key) setPresenceKey(key);
+          return Boolean(key);
+        }}
+        onAllowPrivate={allowPrivate}
+      />
+    </section>
+  );
+}

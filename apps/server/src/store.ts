@@ -1,11 +1,32 @@
-import type { Fact, MemoryChange } from '@ai-assist/core';
+import type { ChatMessage, Fact, MemoryChange } from '@ai-assist/core';
 import { costUsd, type TaskClass, type Usage } from '@ai-assist/router';
 import { and, desc, eq, gte, inArray, isNull, sql as dsql } from 'drizzle-orm';
 import type { Db } from './db/index.ts';
-import { factHistory, facts, modelCalls } from './db/schema.ts';
+import { factHistory, facts, files, messages, modelCalls } from './db/schema.ts';
 import { finalSensitivity, normalize, redact, type Extraction } from './memory.ts';
 
 export type FactRow = typeof facts.$inferSelect;
+export type MessageRow = typeof messages.$inferSelect;
+
+/** Converts messages to the API shape, with the names of any files attached to them. */
+export async function toMessages(db: Db, userId: string, rows: MessageRow[]): Promise<ChatMessage[]> {
+  const ids = [...new Set(rows.flatMap((r) => r.fileIds))];
+  const named = ids.length
+    ? await db.select({ id: files.id, name: files.name }).from(files).where(and(eq(files.userId, userId), inArray(files.id, ids)))
+    : [];
+  const names = new Map(named.map((f) => [f.id, f.name]));
+  return rows.map((m) => ({
+    id: m.id,
+    role: m.role,
+    content: m.content,
+    model: m.model,
+    taskClass: m.taskClass,
+    withheldPrivate: m.withheldPrivate,
+    // A file deleted since then simply drops off the message.
+    files: m.fileIds.filter((id) => names.has(id)).map((id) => ({ id, name: names.get(id)! })),
+    createdAt: m.createdAt.toISOString(),
+  }));
+}
 
 /** Attaches each fact's change history and converts to the API shape. */
 export async function toFacts(db: Db, rows: FactRow[]): Promise<Fact[]> {
