@@ -1,11 +1,18 @@
 name: Build
 
-# Checks every change, and on main (or a version tag) publishes the two images and the Helm chart that runs them.
+# Checks every change. On main it works out the next version from the labels on the merged pull requests,
+# publishes the two images and the Helm chart under that version, and records it as a GitHub release.
+#
+# Versions follow x.y.z. A pull request's label decides how it moves:
+#   major         2.0.0   something existing breaks or must be redone to upgrade
+#   minor         1.3.0   something new
+#   patch         1.2.4   a fix or small change (this is what happens with no label)
+#   skip-release  nothing is published (documentation, comments)
 on:
   push:
     branches: [main]
-    tags: ["v*"]
   pull_request:
+    types: [opened, synchronize, reopened, labeled, unlabeled]
   workflow_dispatch:
 
 permissions:
@@ -13,7 +20,8 @@ permissions:
 
 concurrency:
   group: build-${{ github.ref }}
-  cancel-in-progress: true
+  # A newer push replaces an unfinished check on a pull request. A release on main is never cut off half way.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   check:
@@ -29,6 +37,7 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm -r typecheck
       - run: pnpm -r test
+      - run: bash .github/scripts/next-version.test.sh
 
   chart:
     name: Helm chart
@@ -47,11 +56,88 @@ jobs:
             --set server.vault.existingClaim=vault --set web.service.type=NodePort --set web.service.nodePort=30080 \
             --set-json 'nodeSelector={"kubernetes.io/os":"linux"}' > /dev/null
 
+  version:
+    name: Version
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      version: ${{ steps.next.outputs.version }}
+      bump: ${{ steps.next.outputs.bump }}
+      # True only on main with a version to publish.
+      publish: ${{ steps.next.outputs.publish }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # Every tag is needed to find the last version.
+          fetch-depth: 0
+      - id: next
+        # Named so that a failure anywhere in a pipe stops the step.
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          # On a pull request, the labels it has now.
+          PR_LABELS: ${{ join(github.event.pull_request.labels.*.name, ' ') }}
+        run: |
+          last_tag="$(git tag -l 'v[0-9]*.[0-9]*.[0-9]*' --sort=-v:refname | head -n 1)"
+          if [ -n "$last_tag" ]; then
+            last="${last_tag#v}"
+          else
+            # No release yet: start from the version written in the chart.
+            last="$(grep '^version:' deploy/helm/nefertiti/Chart.yaml | awk '{print $2}')"
+          fi
+
+          if [ "$GITHUB_EVENT_NAME" = "pull_request" ]; then
+            labels="$PR_LABELS"
+          else
+            # On main: the labels of every pull request merged since the last release, so a merge that was
+            # queued behind another one still counts. The biggest label wins.
+            if [ -n "$last_tag" ]; then commits="$(git rev-list "${last_tag}..HEAD" | head -n 100)"; else commits="$GITHUB_SHA"; fi
+            labels=""
+            for sha in $commits; do
+              found="$(gh api "repos/${GITHUB_REPOSITORY}/commits/${sha}/pulls" --jq '.[].labels[].name' 2>/dev/null || true)"
+              labels="$labels $found"
+            done
+            # A commit left out of a release on purpose does not hold back the ones that came with it.
+            labels=" $(echo "$labels" | tr '\n' ' ') "
+            if echo "$labels" | grep -qE ' (major|minor|patch) '; then labels="$(echo "$labels" | sed 's/ skip-release / /g; s/ skip-release / /g')"; fi
+          fi
+
+          bash .github/scripts/next-version.sh "$last" "$labels" | tee result.txt
+          version="$(grep '^version=' result.txt | cut -d= -f2)"
+          bump="$(grep '^bump=' result.txt | cut -d= -f2)"
+          publish=false
+          if [ "$GITHUB_REF" = "refs/heads/main" ] && [ "$GITHUB_EVENT_NAME" != "pull_request" ] && [ -n "$version" ]; then publish=true; fi
+          {
+            echo "version=$version"
+            echo "bump=$bump"
+            echo "publish=$publish"
+          } >> "$GITHUB_OUTPUT"
+
+          {
+            if [ -z "$version" ]; then
+              echo "### No release"
+              echo "The \`skip-release\` label is set, so merging this publishes nothing. The version stays at **$last**."
+            elif [ "$GITHUB_EVENT_NAME" = "pull_request" ]; then
+              echo "### Merging this releases $version"
+              echo "The last version is **$last** and this is a **$bump** change, so the next one is **$version**."
+              echo
+              echo "To change that, set one label on the pull request: \`major\`, \`minor\`, \`patch\` or \`skip-release\`. With no label it is a patch."
+            elif [ "$publish" = "true" ]; then
+              echo "### Releasing $version"
+              echo "The last version was **$last**; this is a **$bump** change."
+            else
+              echo "### Nothing published from this branch"
+              echo "Only main publishes. From main this would be **$version** (a **$bump** change after **$last**)."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
   images:
     name: Image (${{ matrix.target }})
-    needs: check
-    # Never from a pull request: only code that is on main, or tagged, is published.
-    if: github.event_name != 'pull_request'
+    needs: [check, version]
+    # Never from a pull request: only code that is on main is published.
+    if: needs.version.outputs.publish == 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -71,11 +157,11 @@ jobs:
         uses: docker/metadata-action@v5
         with:
           images: ghcr.io/${{ github.repository_owner }}/ai-assist-${{ matrix.target }}
-          # "main" follows the branch; "sha-<commit>" pins one build; "1.2.3" comes from a v1.2.3 tag.
+          # "1.2.3" is this release; "main" follows the branch; "sha-<commit>" names the exact commit.
           tags: |
+            type=raw,value=${{ needs.version.outputs.version }}
             type=ref,event=branch
             type=sha,prefix=sha-,format=short
-            type=semver,pattern={{version}}
       - uses: docker/build-push-action@v6
         with:
           context: .
@@ -84,14 +170,17 @@ jobs:
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
+          # So the running app can say which version it is.
+          build-args: |
+            APP_VERSION=${{ needs.version.outputs.version }}
           cache-from: type=gha,scope=${{ matrix.target }}
           cache-to: type=gha,mode=max,scope=${{ matrix.target }}
 
   publish-chart:
     name: Publish chart
     # After the images, so a chart never points at an image that does not exist yet.
-    needs: [chart, images]
-    if: github.event_name != 'pull_request'
+    needs: [chart, images, version]
+    if: needs.version.outputs.publish == 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -99,24 +188,31 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: azure/setup-helm@v4
-      # Every published chart installs exactly the images built from the same commit:
-      #   a v1.2.3 tag  -> chart 1.2.3, images 1.2.3
-      #   a main build  -> chart <Chart.yaml version>-main.<run number>, images sha-<commit>
-      # So a GitOps tool that follows the chart rolls out each build, and any version can be reinstalled as it was.
+      # The chart carries the same version as the images it installs, so any version can be reinstalled as it was.
       - name: Package
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
         run: |
-          base="$(grep '^version:' deploy/helm/nefertiti/Chart.yaml | awk '{print $2}')"
-          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
-            version="${GITHUB_REF_NAME#v}"
-            tag="$version"
-          else
-            version="${base}-main.${GITHUB_RUN_NUMBER}"
-            tag="sha-${GITHUB_SHA::7}"
-          fi
-          sed -i "s/^  tag: main$/  tag: \"${tag}\"/" deploy/helm/nefertiti/values.yaml
-          grep -q "tag: \"${tag}\"" deploy/helm/nefertiti/values.yaml
-          helm package deploy/helm/nefertiti --version "$version" --app-version "$tag" -d out
+          sed -i "s/^  tag: main$/  tag: \"${VERSION}\"/" deploy/helm/nefertiti/values.yaml
+          grep -q "tag: \"${VERSION}\"" deploy/helm/nefertiti/values.yaml
+          helm package deploy/helm/nefertiti --version "$VERSION" --app-version "$VERSION" -d out
       - name: Publish
         run: |
           echo "${{ secrets.GITHUB_TOKEN }}" | helm registry login ghcr.io -u "${{ github.actor }}" --password-stdin
           helm push out/nefertiti-*.tgz "oci://ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/charts"
+
+  release:
+    name: Release
+    # Last, so a version is only recorded once its images and chart exist. A failed build does not use up a number.
+    needs: [version, publish-chart]
+    if: needs.version.outputs.publish == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Tag and write release notes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          gh release create "v${VERSION}" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "v${VERSION}" --generate-notes

@@ -11,11 +11,11 @@ spec:
   secretRef:
     name: ghcr
   ref:
-    # Follows every build from main: each is published as 0.1.0-main.<run number> and installs exactly the images
-    # built from the same commit, so a new build rolls out by itself a few minutes after it is merged.
-    # To follow releases only, use ">=0.1.0" (a v1.2.3 tag publishes chart 1.2.3).
-    # To stay on one build, replace `semver` with `tag: 0.1.0-main.57`.
-    semver: ">=0.1.0-0"
+    # Follows every release: each merge to main publishes the next version (0.1.1, 0.2.0, …) and that chart
+    # installs exactly the images built for it, so a release rolls out by itself a few minutes after it is merged.
+    # To take fixes but not new features by themselves, use "~0.2.0" (0.2.x only), or "^1.0.0" once past 1.0.
+    # To stay on one version, replace `semver` with `tag: 0.2.3`.
+    semver: ">=0.1.0"
   # Tells Flux this artifact is a Helm chart.
   layerSelector:
     mediaType: application/vnd.cncf.helm.chart.content.v1.tar+gzip

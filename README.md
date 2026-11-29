@@ -186,6 +186,25 @@ Open it in Expo Go or a simulator and sign in with the same password. For the se
 
 The app opens on **Presence**: the orb, one question, one answer. Swipe up (or tap "Your day") for the **Stream**, the same timeline as the web; tap the orb to go back. Both were run in the iOS simulator against the mock model. Spread two fingers apart on Presence (or tap "Atlas") for the **Atlas**: pinch to zoom, drag to move, tap a person or project to open it, then "Talk about this" to take it back to Presence, or "Review my week". The Atlas was run in the iOS simulator with sample data and the mock model. Hold the orb to talk; the reply is spoken if a voice is chosen. Voice was run in the simulator against the mock speech provider. Not done on mobile yet: choosing the voice (do it on the web under Me), adding files, "Talk into this", and the Me page. Android has not been run.
 
+
+## Versions
+
+Every merge to `main` is a release, numbered `major.minor.patch`. The label on the pull request decides which
+part moves:
+
+| Label | Example | Use it when |
+|---|---|---|
+| `major` | 1.4.2 → 2.0.0 | Something existing breaks, or upgrading needs a manual step |
+| `minor` | 1.4.2 → 1.5.0 | Something new |
+| `patch` or no label | 1.4.2 → 1.4.3 | A fix or a small change |
+| `skip-release` | stays 1.4.2 | Nothing should be published (documentation, comments) |
+
+The pull request's "Version" check says which version merging it will produce, and updates when you change the
+label. After the merge the build publishes the two images and the Helm chart under that number, then records it
+as a GitHub release with notes, tagged `v1.4.3`. If several pull requests are released together, the biggest
+label among them wins. A version is only recorded once its images and chart exist, so a failed build does not use
+up a number. The running server reports its version under Me → Backups & data; a local build says `dev`.
+
 ## Roadmap
 
 0. Skeleton: monorepo, compose stack, auth — **done**
