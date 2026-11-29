@@ -31,13 +31,15 @@ kubectl -n nefertiti create secret docker-registry ghcr \
 kubectl -n nefertiti create secret generic nefertiti \
   --from-literal=POSTGRES_PASSWORD="$(openssl rand -hex 24)" \
   --from-literal=SETUP_TOKEN="$(openssl rand -hex 16)" \
+  --from-literal=BACKUP_PASSPHRASE="A LONG PASSPHRASE YOU ALSO KEEP SOMEWHERE ELSE" \
   --from-literal=ANTHROPIC_API_KEY=YOUR_KEY \
   --from-literal=ELEVENLABS_API_KEY=YOUR_KEY \
   --from-literal=GOOGLE_CLIENT_ID=YOUR_ID \
   --from-literal=GOOGLE_CLIENT_SECRET=YOUR_SECRET
 ```
 
-Only `POSTGRES_PASSWORD` is required. `SETUP_TOKEN` is the code needed to claim a server that has no owner yet;
+Only `POSTGRES_PASSWORD` is required. `BACKUP_PASSPHRASE` turns on the nightly backups (section 6); keep a copy
+of it outside the cluster, because the backups cannot be opened without it. `SETUP_TOKEN` is the code needed to claim a server that has no owner yet;
 set it whenever a fresh install is reachable by anyone but you. Read it back when you need it with
 `kubectl -n nefertiti get secret nefertiti -o jsonpath='{.data.SETUP_TOKEN}' | base64 -d`.
 
@@ -131,6 +133,35 @@ rm nefertiti.sql nefertiti-files.tar
 
 Then stop the copy on the Mac (`docker compose down`), so two servers are not both syncing and sending briefs.
 
+## 6. Backups and restoring
+
+With `BACKUP_PASSPHRASE` in the Secret, the server takes a backup every night at 03:00 your time and keeps the
+last 14 (`server.backup.at`, `server.backup.keep`). Each is one file, `nefertiti-YYYYMMDD-HHMMSS.tar.gpg`, holding
+the whole database and the files volume, encrypted with AES-256 by `gpg`. Before a backup counts, the server
+decrypts it, restores it into a scratch database and compares row counts with the live one; only then are older
+backups removed. They are written to a separate volume, `nefertiti-backups`, on the `k8s` NFS class, so losing
+the database volume does not lose them. Me → Backups lists them and has "Back up now". If one fails you get a
+notification wherever you turned notifications on.
+
+**What this does not cover:** the backups live on the same TrueNAS box as the live data. Copy the backup folder
+somewhere else now and then, or point a replication task at it, if you want to survive losing that box.
+
+**To restore**, pick a file and run:
+
+```bash
+kubectl -n nefertiti exec deploy/nefertiti-server -- ls /backups
+kubectl -n nefertiti exec deploy/nefertiti-server -- \
+  pnpm --silent --filter @ai-assist/server restore /backups/nefertiti-YYYYMMDD-HHMMSS.tar.gpg --yes
+kubectl -n nefertiti rollout restart deploy/nefertiti-server
+```
+
+This replaces everything in the database and the files volume with the backup's contents. Anything newer than
+that backup is lost. On a brand-new install with an empty database, the same three commands bring everything
+back, provided the Secret has the same `BACKUP_PASSPHRASE` and the backup file is on the new backups volume.
+
+A backup is an ordinary `gpg` file, so it can also be opened without this app:
+`gpg --decrypt nefertiti-….tar.gpg | tar -x` gives `db.sql` (a plain `pg_dump`) and a `files` folder.
+
 ## Things to know
 
 - **Internet-facing means password-only sign-in is exposed.** The limit is 8 attempts per address every five
@@ -145,5 +176,4 @@ Then stop the copy on the Mac (`docker compose down`), so two servers are not bo
   set `image.tag=sha-<commit>`.
 - **Network policies** are on by default (only the web app reaches the server; only the server reaches the
   database). They do nothing on a cluster whose network plugin does not enforce them, such as plain flannel.
-- **No backups yet.** That is the next part of Phase 6. Until then, the `pg_dump` and `tar` commands above are
-  the backup.
+- **The backups volume is kept on uninstall**, like the files volume.

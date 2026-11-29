@@ -26,6 +26,7 @@ tolerations: []
 #   GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET
 #   SECRETS_KEY            passphrase that encrypts connector tokens in the database
 #   SETUP_TOKEN            code needed to claim a server that has no owner yet
+#   BACKUP_PASSPHRASE      encrypts the nightly backups; keep a copy somewhere else, they cannot be opened without it
 existingSecret: nefertiti
 
 server:
@@ -43,6 +44,16 @@ server:
     size: 5Gi
     # Empty uses the cluster's default. Named here because this cluster has more than one default.
     storageClass: truenas-iscsi
+  # Nightly encrypted backups of the database and the files volume, each proved by a trial restore. They need
+  # BACKUP_PASSPHRASE in the Secret; without it nothing is written. Kept on different storage from the live data,
+  # so losing the database volume does not lose the backups with it.
+  backup:
+    enabled: true
+    size: 20Gi
+    storageClass: k8s
+    # The owner's local time, and how many to keep.
+    at: "03:00"
+    keep: 14
   # An Obsidian vault to read, as an existing volume claim mounted read-only. Empty: the connector stays off.
   vault:
     existingClaim: ""

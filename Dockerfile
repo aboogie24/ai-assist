@@ -15,6 +15,8 @@ RUN pnpm install --frozen-lockfile --filter "@ai-assist/server..." --filter "@ai
 COPY packages packages
 
 FROM base AS server
+# For backups: pg_dump and psql matching the database's version, and gpg to encrypt them.
+RUN apk add --no-cache postgresql17-client gnupg
 COPY apps/server apps/server
 ENV NODE_ENV=production
 EXPOSE 4000

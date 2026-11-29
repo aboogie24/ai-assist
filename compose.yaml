@@ -35,6 +35,11 @@ services:
       MODEL_GENERAL: ${MODEL_GENERAL:-}
       MODEL_QUICK: ${MODEL_QUICK:-}
       FILES_DIR: /data/files
+      # Nightly encrypted backups. Off until BACKUP_PASSPHRASE is set in .env.
+      BACKUP_DIR: /backups
+      BACKUP_PASSPHRASE: ${BACKUP_PASSPHRASE:-}
+      BACKUP_AT: ${BACKUP_AT:-03:00}
+      BACKUP_KEEP: ${BACKUP_KEEP:-14}
       OBSIDIAN_VAULT_DIR: /vault
       SECRETS_KEY: ${SECRETS_KEY:-}
       TRELLO_MODE: ${TRELLO_MODE:-live}
@@ -49,6 +54,8 @@ services:
       SPEECH_PROVIDER: ${SPEECH_PROVIDER:-elevenlabs}
     volumes:
       - files:/data/files
+      # A folder on this machine, so the backups are outside Docker's own storage. Point BACKUP_FOLDER at another disk if you have one.
+      - ${BACKUP_FOLDER:-./data/backups}:/backups
       # Your Obsidian vault, read-only. With OBSIDIAN_VAULT unset this is an empty folder and the connector stays off.
       - ${OBSIDIAN_VAULT:-./data/no-vault}:/vault:ro
     depends_on:

@@ -3,6 +3,7 @@
 import type { Fact, Health, Sensitivity, UsageSummary, User, Voice, VoiceStatus } from '@ai-assist/core';
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { api, errorText } from './api';
+import { Backups } from './backups';
 import { Connections } from './connections';
 import { ProactivePanel } from './proactive';
 
@@ -314,6 +315,8 @@ export function Me({ user, version, active, onChanged }: { user: User; version: 
           Export everything
         </a>
       </div>
+
+      <Backups active={active} />
 
       <h2>System</h2>
       <div className="src">
