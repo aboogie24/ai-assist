@@ -50,6 +50,13 @@
       "when": 1795965096182,
       "tag": "0006_sour_slipstream",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1795966544272,
+      "tag": "0007_aspiring_adam_warlock",
+      "breakpoints": true
     }
   ]
 }

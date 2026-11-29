@@ -1,0 +1,48 @@
+import { PushSubscribeInput, type PushStatus } from '@ai-assist/core';
+import { and, eq, sql as dsql } from 'drizzle-orm';
+import type { FastifyInstance } from 'fastify';
+import { pushSubscriptions } from './db/schema.ts';
+import { HttpError, type Ctx } from './http.ts';
+import { isPushEndpoint } from './push.ts';
+
+const MAX_BROWSERS = 10;
+
+/** Browser notifications: which browsers asked for them, and a way to try one. */
+export function pushRoutes(app: FastifyInstance, ctx: Ctx) {
+  const { db } = ctx;
+
+  const status = async (userId: string): Promise<PushStatus> => {
+    const [{ n } = { n: 0 }] = await db.select({ n: dsql<number>`count(*)` }).from(pushSubscriptions).where(eq(pushSubscriptions.userId, userId));
+    return { publicKey: ctx.push.publicKey, browsers: Number(n) };
+  };
+
+  app.get('/push', async (req): Promise<PushStatus> => status((await ctx.requireUser(req)).id));
+
+  // Called by a browser after the owner allowed notifications there. Safe to call again with the same subscription.
+  app.post('/push/subscribe', async (req): Promise<PushStatus> => {
+    const user = await ctx.requireUser(req);
+    const input = PushSubscribeInput.parse(req.body);
+    if (!isPushEndpoint(input.endpoint)) throw new HttpError(400, 'invalid_input', 'That is not a push address from a browser this server knows.');
+    const known = await db.select({ endpoint: pushSubscriptions.endpoint }).from(pushSubscriptions).where(eq(pushSubscriptions.userId, user.id));
+    if (known.length >= MAX_BROWSERS && !known.some((k) => k.endpoint === input.endpoint)) throw new HttpError(409, 'too_many', 'Too many browsers are subscribed. Turn notifications off on one first.');
+    await db
+      .insert(pushSubscriptions)
+      .values({ userId: user.id, endpoint: input.endpoint, p256dh: input.keys.p256dh, auth: input.keys.auth, userAgent: req.headers['user-agent']?.slice(0, 300) ?? null })
+      .onConflictDoUpdate({ target: pushSubscriptions.endpoint, set: { userId: user.id, p256dh: input.keys.p256dh, auth: input.keys.auth } });
+    return status(user.id);
+  });
+
+  app.post('/push/unsubscribe', async (req): Promise<PushStatus> => {
+    const user = await ctx.requireUser(req);
+    const { endpoint } = PushSubscribeInput.pick({ endpoint: true }).parse(req.body);
+    await db.delete(pushSubscriptions).where(and(eq(pushSubscriptions.userId, user.id), eq(pushSubscriptions.endpoint, endpoint)));
+    return status(user.id);
+  });
+
+  app.post('/push/test', async (req) => {
+    const user = await ctx.requireUser(req);
+    const sent = await ctx.notify(user.id, { title: 'This is how I will reach you.', tag: 'test' });
+    if (sent === 0) throw new HttpError(409, 'not_delivered', 'No browser accepted it. Turn notifications on in this browser and try again.');
+    return { sent };
+  });
+}

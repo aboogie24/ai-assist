@@ -15,7 +15,7 @@ export const env = {
   databaseUrl: process.env.DATABASE_URL ?? 'postgres://nefertiti:nefertiti-dev@localhost:5433/nefertiti',
   cookieSecure: process.env.COOKIE_SECURE === 'true',
   sessionDays: Number(process.env.SESSION_DAYS ?? 30),
-  version: process.env.APP_VERSION ?? '0.7.0',
+  version: process.env.APP_VERSION ?? '0.8.0',
   // Where uploaded files are kept. In Docker this is a named volume.
   filesDir: process.env.FILES_DIR ?? './data/files',
   maxUploadMb: Number(process.env.MAX_UPLOAD_MB ?? 25),
@@ -42,6 +42,10 @@ export const env = {
   googleRedirectUrl: process.env.GOOGLE_REDIRECT_URL || 'http://localhost:3000/api/connectors/google/callback',
   googleMode: process.env.GOOGLE_MODE || 'live',
   secretsKey: process.env.SECRETS_KEY || '',
+  // Web Push: "live" sends to the browser's relay, "mock" only logs (testing).
+  pushMode: process.env.PUSH_MODE || 'live',
+  // Who the relays may contact about this server's pushes. Required by the protocol; set it to an address you read if you like.
+  pushSubject: process.env.PUSH_SUBJECT || 'mailto:admin@example.com',
   monthlyBudgetUsd: Number(process.env.MONTHLY_BUDGET_USD ?? 250),
 };
 export type Env = typeof env;

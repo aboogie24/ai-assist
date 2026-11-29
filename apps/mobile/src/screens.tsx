@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Animated, Easing, FlatList, KeyboardAvoidingView, PanResponder, Platform, Pressable, ScrollView, StatusBar as RNStatusBar, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Animated, Easing, FlatList, KeyboardAvoidingView, Linking, PanResponder, Platform, Pressable, ScrollView, StatusBar as RNStatusBar, StyleSheet, Text, TextInput, View } from 'react-native';
 import type { NudgeControls } from './nudges';
 import type { MessageRow, Row, Talk } from './talk';
 import type { VoiceControls } from './voice';
@@ -209,7 +209,7 @@ export function Presence({ talk, voice, nudges, userName, onOpenStream, onOpenAt
       {voice.error ? <Text style={[s.error, s.center]}>{voice.error}</Text> : null}
       {nudges.list.slice(0, 2).map((n) => (
         <View key={n.id} style={[s.nudge, n.kind === 'due' && { borderLeftColor: c.clay }, n.kind === 'event' && { borderLeftColor: c.lapis }]}>
-          <Pressable style={s.nudgeBody} disabled={!n.messageId} onPress={onOpenStream} accessibilityRole="button" accessibilityLabel={`${n.title}. ${n.text}`}>
+          <Pressable style={s.nudgeBody} disabled={!n.messageId && !n.url} onPress={() => (n.messageId ? onOpenStream() : n.url ? void Linking.openURL(n.url) : undefined)} accessibilityRole="button" accessibilityLabel={`${n.title}. ${n.text}`} accessibilityHint={n.messageId ? 'Opens your day to read it' : n.url ? 'Opens it in its own app' : undefined}>
             <Text style={s.nudgeTitle} numberOfLines={1}>
               {n.title}
             </Text>

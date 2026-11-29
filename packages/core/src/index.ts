@@ -315,6 +315,21 @@ export const ProactivePatch = z.object({
 });
 export type ProactivePatch = z.infer<typeof ProactivePatch>;
 
+export const PushStatus = z.object({
+  /** The server's public key; a browser needs it to subscribe. */
+  publicKey: z.string(),
+  /** How many browsers are subscribed. */
+  browsers: z.number(),
+});
+export type PushStatus = z.infer<typeof PushStatus>;
+
+/** What a browser hands over after the owner allows notifications there. */
+export const PushSubscribeInput = z.object({
+  endpoint: z.string().url().max(1000),
+  keys: z.object({ p256dh: z.string().min(20).max(200), auth: z.string().min(8).max(100) }),
+});
+export type PushSubscribeInput = z.infer<typeof PushSubscribeInput>;
+
 /** Something she raised without being asked. */
 export const Nudge = z.object({
   id: z.string(),
@@ -324,6 +339,8 @@ export const Nudge = z.object({
   /** For a brief or review: the reply in the Stream that holds all of it. */
   messageId: z.string().nullable(),
   itemId: z.string().nullable(),
+  /** For a reminder: the card or event in the app it came from, when that app gives a link. */
+  url: z.string().nullable(),
   createdAt: z.string(),
 });
 export type Nudge = z.infer<typeof Nudge>;
@@ -541,6 +558,10 @@ export function createClient(opts: ClientOptions) {
     proactive: () => call(ProactiveSettings, 'GET', '/proactive'),
     setProactive: (patch: ProactivePatch) => call(ProactiveSettings, 'PUT', '/proactive', patch),
     checkProactive: () => call(z.object({ added: z.number() }), 'POST', '/proactive/check'),
+    push: () => call(PushStatus, 'GET', '/push'),
+    subscribePush: (input: PushSubscribeInput) => call(PushStatus, 'POST', '/push/subscribe', input),
+    unsubscribePush: (endpoint: string) => call(PushStatus, 'POST', '/push/unsubscribe', { endpoint }),
+    testPush: () => call(z.object({ sent: z.number() }), 'POST', '/push/test'),
     nudges: () => call(z.array(Nudge), 'GET', '/nudges'),
     /** Pass "all" to clear every nudge. */
     dismissNudge: (id: string) => call(z.object({ ok: z.boolean() }), 'POST', `/nudges/${id}/dismiss`),

@@ -276,3 +276,11 @@ ol.steps code { overflow-wrap: anywhere; }
 .nudge.event { border-left-color: var(--lapis); }
 .nudge-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; font-size: 14px; }
 .nudge-body .hint { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.push { display: flex; flex-direction: column; gap: 6px; border-top: 1px solid var(--line); padding-top: 12px; }
+.nudge-body.as-button { background: none; border: 0; padding: 0; margin: 0; font: inherit; color: inherit; text-align: left; cursor: pointer; }
+.nudge-body.as-button:hover strong { text-decoration: underline; }
+a.chip { text-decoration: none; }
+.moment.flash .body { animation: flash 2.6s ease-out; border-radius: 10px; }
+@keyframes flash { 0%, 35% { background: color-mix(in srgb, var(--gold) 22%, transparent); } 100% { background: transparent; } }
+@media (prefers-reduced-motion: reduce) { .moment.flash .body { animation: none; outline: 2px solid var(--gold); } }
+.moment[data-mid] { scroll-margin-top: 10px; }
