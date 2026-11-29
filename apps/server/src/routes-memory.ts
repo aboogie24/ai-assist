@@ -1,10 +1,11 @@
-import { FactInput, FactPatch, type UsageSummary } from '@ai-assist/core';
+import { FactInput, FactPatch, type InferencePage, type UsageSummary } from '@ai-assist/core';
+import { z } from 'zod';
 import { and, asc, desc, eq, inArray } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
-import { conversations, factHistory, facts, messages, files, modelCalls } from './db/schema.ts';
+import { conversations, factHistory, facts, inferenceRejections, messages, files, modelCalls } from './db/schema.ts';
 import { HttpError, type Ctx } from './http.ts';
 import { finalSensitivity, redact } from './memory.ts';
-import { activeFacts, monthSpendUsd, toFacts } from './store.ts';
+import { activeFacts, inferencesFor, monthSpendUsd, toFacts } from './store.ts';
 
 export function memoryRoutes(app: FastifyInstance, ctx: Ctx) {
   const { db, env } = ctx;
@@ -18,6 +19,38 @@ export function memoryRoutes(app: FastifyInstance, ctx: Ctx) {
     if (!row) throw new HttpError(404, 'not_found', 'No such memory.');
     return row;
   }
+
+  // ----- what she has worked out from the memories -----
+  const inferencePage = async (userId: string, ownerName: string): Promise<InferencePage> => {
+    const worked = await inferencesFor(db, userId, ownerName);
+    return {
+      inferred: worked.inferred.map((i) => ({ key: i.key, kind: i.kind, text: i.text, because: i.because, sensitivity: i.sensitivity })),
+      refused: worked.refused,
+    };
+  };
+
+  app.get('/inferences', async (req): Promise<InferencePage> => {
+    const user = await ctx.requireUser(req);
+    return inferencePage(user.id, user.name);
+  });
+
+  // "That is not right": remember the refusal so the same conclusion is not drawn again.
+  app.post('/inferences/refuse', async (req): Promise<InferencePage> => {
+    const user = await ctx.requireUser(req);
+    const { key } = z.object({ key: z.string().min(3).max(300) }).parse(req.body);
+    const worked = await inferencesFor(db, user.id, user.name);
+    const found = worked.inferred.find((i) => i.key === key);
+    if (!found) throw new HttpError(404, 'not_found', 'I am not drawing that conclusion.');
+    await db.insert(inferenceRejections).values({ userId: user.id, key, text: found.text }).onConflictDoNothing();
+    return inferencePage(user.id, user.name);
+  });
+
+  app.post('/inferences/restore', async (req): Promise<InferencePage> => {
+    const user = await ctx.requireUser(req);
+    const { key } = z.object({ key: z.string().min(3).max(300) }).parse(req.body);
+    await db.delete(inferenceRejections).where(and(eq(inferenceRejections.userId, user.id), eq(inferenceRejections.key, key)));
+    return inferencePage(user.id, user.name);
+  });
 
   app.get('/facts', async (req) => {
     const user = await ctx.requireUser(req);

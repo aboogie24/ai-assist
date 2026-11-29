@@ -5,7 +5,7 @@ import { buildMatcher, coOccurrence, ENTITIES_SYSTEM, entitiesPrompt, entityKey,
 import type { Db } from './db/index.ts';
 import { connectors, entities, entityLinks, facts, items, users } from './db/schema.ts';
 import { HttpError, type Ctx } from './http.ts';
-import { logCall, monthSpendUsd } from './store.ts';
+import { inferencesFor, logCall, monthSpendUsd } from './store.ts';
 
 const isUuid = (s: string) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(s);
 /** How long links are trusted before the next look at the Atlas rebuilds them. */
@@ -203,6 +203,13 @@ export function atlasRoutes(app: FastifyInstance, ctx: Ctx) {
     return row;
   }
 
+  /** What has been worked out about one person, found by any of the names they go by. "me" is the owner. */
+  const workedOutAbout = async (userId: string, ownerName: string, names: string[]) => {
+    const keys = new Set(names.map((n) => (n === ME_ID ? 'me' : n.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim())));
+    const worked = await inferencesFor(db, userId, ownerName);
+    return worked.inferred.filter((i) => i.about.some((k) => keys.has(k))).slice(0, 30).map((i) => ({ key: i.key, kind: i.kind, text: i.text, because: i.because, sensitivity: i.sensitivity }));
+  };
+
   const related = (map: Atlas, id: string) => {
     const names = new Map(map.nodes.map((n) => [n.id, n]));
     return map.edges
@@ -223,6 +230,7 @@ export function atlasRoutes(app: FastifyInstance, ctx: Ctx) {
         facts: mine.slice(0, 60).map((f) => ({ id: f.id, text: f.text, subject: f.subject, sensitivity: f.sensitivity })),
         items: [],
         related: related(await atlas(user.id), ME_ID),
+        inferred: await workedOutAbout(user.id, user.name, [ME_ID]),
       };
     }
     const row = await find(user.id, req.params.id);
@@ -251,6 +259,7 @@ export function atlasRoutes(app: FastifyInstance, ctx: Ctx) {
         updatedAt: i.sourceUpdatedAt.toISOString(),
       })),
       related: related(await atlas(user.id), row.id),
+      inferred: await workedOutAbout(user.id, user.name, [row.name, ...row.aliases]),
     };
   });
 

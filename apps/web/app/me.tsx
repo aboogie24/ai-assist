@@ -6,6 +6,7 @@ import { api, errorText } from './api';
 import { Backups } from './backups';
 import { Connections } from './connections';
 import { useEscape } from './escape';
+import { Inferences } from './inferences';
 import { ProactivePanel } from './proactive';
 
 const money = (n: number) => (n > 0 && n < 0.01 ? '<$0.01' : `$${n.toFixed(2)}`);
@@ -353,6 +354,8 @@ export function Me({ user, version, active, onChanged }: { user: User; version: 
         })}
       </ul>
 
+
+      <Inferences active={active} version={version} />
         </>
       )}
 

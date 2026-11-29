@@ -10,10 +10,10 @@ import { isTimezone } from './proactive.ts';
 import { fileBlock, MAX_PROMPT_FILE_TEXT } from './files.ts';
 import { HttpError, type Ctx } from './http.ts';
 import { CLASSIFY_SYSTEM, Classification, EXTRACT_SYSTEM, Extraction, extractionPrompt, redact, selectFacts, tokens } from './memory.ts';
-import { PERSONA, memoryBlock, sourcesBlock } from './persona.ts';
+import { PERSONA, inferenceBlock, memoryBlock, sourcesBlock } from './persona.ts';
 import { entityScope } from './routes-atlas.ts';
 import { filesByIds } from './routes-stream.ts';
-import { activeFacts, applyExtraction, logCall, monthSpendUsd, toMessages } from './store.ts';
+import { activeFacts, applyExtraction, inferencesFor, logCall, monthSpendUsd, toMessages } from './store.ts';
 
 const HISTORY_LIMIT = 40;
 /** How many notes and cards can go with one ordinary message, and with a brief. */
@@ -129,6 +129,19 @@ export function chatRoutes(app: FastifyInstance, ctx: Ctx) {
     let sentFacts = picked.send;
     let withheld = picked.withheld;
 
+    // ----- inference: what follows from the memories, worked out here on the server -----
+    // A conclusion is private if anything it rests on is private, and is held back or released exactly like a memory.
+    // The reasons are searched too, so asking about "grandmother" finds a conclusion built from "mother" and "children".
+    const worked = await inferencesFor(db, user.id, user.name, all);
+    const conclusions = selectFacts(
+      worked.inferred.map((i) => ({ id: i.key, subject: 'You', text: `${i.text} ${i.because.join('. ')}`, sensitivity: i.sensitivity, updatedAt: i.updatedAt, said: i.text, because: i.because })),
+      recentText,
+      Boolean(input.allowPrivate),
+      12,
+    );
+    const sentConclusions = conclusions.send;
+    const heldConclusions = conclusions.withheld.length;
+
     // ----- Atlas: a conversation scoped to one person, project or topic puts what mentions it first -----
     const scope = input.entityId ? await entityScope(db, user.id, input.entityId) : null;
     if (input.entityId && !scope) throw new HttpError(404, 'not_found', 'That is no longer on the map.');
@@ -194,8 +207,8 @@ export function chatRoutes(app: FastifyInstance, ctx: Ctx) {
     const wide = Boolean(input.brief || input.review);
     const allowed = found.filter((r) => input.allowPrivate || r.i.sensitivity === 'normal').slice(0, wide ? BRIEF_DUE_LIMIT + BRIEF_RECENT_LIMIT : scope ? ITEM_LIMIT + 4 : ITEM_LIMIT);
     const withheldItems = input.allowPrivate ? 0 : found.filter((r) => r.i.sensitivity === 'private').length;
-    const withheldTotal = withheld.length + withheldItems;
-    const privateSent = privateFactsSent + allowed.filter((r) => r.i.sensitivity === 'private').length;
+    const withheldTotal = withheld.length + withheldItems + heldConclusions;
+    const privateSent = privateFactsSent + allowed.filter((r) => r.i.sensitivity === 'private').length + sentConclusions.filter((c) => c.sensitivity === 'private').length;
     const { block: sourceBlock } = itemsBlock(allowed.map((r) => ({ ...r.i, source: r.source })));
     const connected = (await db.select({ name: connectors.name }).from(connectors).where(eq(connectors.userId, user.id))).map((c) => c.name);
 
@@ -240,6 +253,7 @@ export function chatRoutes(app: FastifyInstance, ctx: Ctx) {
     const system = [
       PERSONA,
       memoryBlock({ facts: sentFacts, withheldPrivate: withheldAll, ownerName: user.name, now: new Date() }),
+      inferenceBlock(sentConclusions.map((c) => ({ text: c.said, because: c.because }))),
       scope?.me
         ? 'This conversation is about them: what they have told you about themselves comes first in your memory.'
         : scope ? `This conversation is about ${scope.name} (a ${scope.kind} on their map). What they have told you about it comes first in your memory, and their notes, cards, events and mail that mention it are below.` : '',

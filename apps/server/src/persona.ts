@@ -27,6 +27,18 @@ export function sourcesBlock(input: { connected: string[]; block: string; count:
   return lines.join('\n');
 }
 
+/**
+ * Conclusions drawn on the server from what they said, each with its reasons. She is told these are worked out,
+ * not stated, so she can say so and can be corrected.
+ */
+export function inferenceBlock(items: { text: string; because: string[] }[]): string {
+  if (items.length === 0) return '';
+  return [
+    'What follows from what they have told you. These were worked out, not said outright. Use them as you would your own reasoning; if one matters to your answer, say it follows from what they told you, and if they say it is wrong, accept that and tell them they can mark it wrong under Me.',
+    ...items.map((i) => `- ${i.text}${i.because.length ? ` (because ${i.because.map((b) => b.replace(/^You are/, 'you are')).join(', and ')})` : ''}`),
+  ].join('\n');
+}
+
 export function memoryBlock(input: { facts: { subject: string; text: string }[]; withheldPrivate: number; ownerName: string; now: Date }): string {
   const lines = [
     `The person you work for is ${input.ownerName}.`,

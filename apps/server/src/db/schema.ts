@@ -286,3 +286,20 @@ export const actions = pgTable(
   },
   (t) => [index('actions_message').on(t.messageId)],
 );
+
+// Conclusions she drew from memory that the owner said were wrong. Inferences themselves are worked out fresh
+// each time from the memories, so only the refusals need keeping: a refused one is never drawn again.
+export const inferenceRejections = pgTable(
+  'inference_rejections',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    key: text('key').notNull(),
+    // What it said when it was refused, so the list of refusals can be read.
+    text: text('text').notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [uniqueIndex('inference_rejections_user_key').on(t.userId, t.key)],
+);

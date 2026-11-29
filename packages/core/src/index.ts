@@ -314,6 +314,27 @@ export type ItemInfo = z.infer<typeof ItemInfo>;
 export const EntityKind = z.enum(['person', 'project', 'topic', 'place', 'org']);
 export type EntityKind = z.infer<typeof EntityKind>;
 
+// ---------- inference: what follows from memory ----------
+
+/** Something she worked out from memories rather than was told. */
+export const InferenceInfo = z.object({
+  key: z.string(),
+  kind: z.enum(['relation', 'age']),
+  text: z.string(),
+  /** The statements it follows from, in words. */
+  because: z.array(z.string()),
+  /** Private when any memory it rests on is private. */
+  sensitivity: Sensitivity,
+});
+export type InferenceInfo = z.infer<typeof InferenceInfo>;
+
+export const InferencePage = z.object({
+  inferred: z.array(InferenceInfo),
+  /** Ones the owner said were wrong. They are not drawn again unless brought back. */
+  refused: z.array(z.object({ key: z.string(), text: z.string() })),
+});
+export type InferencePage = z.infer<typeof InferencePage>;
+
 // ---------- Phase 6: backups ----------
 
 export const BackupInfo = z.object({
@@ -432,6 +453,8 @@ export const EntityDetail = z.object({
   facts: z.array(z.object({ id: z.string(), text: z.string(), subject: z.string(), sensitivity: Sensitivity })),
   items: z.array(ItemInfo),
   related: z.array(z.object({ id: z.string(), name: z.string(), kind: EntityKind, weight: z.number() })),
+  /** What she has worked out about this person from memory. */
+  inferred: z.array(InferenceInfo).default([]),
 });
 export type EntityDetail = z.infer<typeof EntityDetail>;
 
@@ -615,6 +638,10 @@ export function createClient(opts: ClientOptions) {
     rebuildAtlas: () => call(Atlas, 'POST', '/atlas/rebuild'),
     entity: (id: string) => call(EntityDetail, 'GET', `/atlas/${id}`),
     updateEntity: (id: string, patch: EntityPatch) => call(AtlasNode, 'PATCH', `/atlas/${id}`, patch),
+    inferences: () => call(InferencePage, 'GET', '/inferences'),
+    /** Says a conclusion is wrong; it is not drawn again. */
+    refuseInference: (key: string) => call(InferencePage, 'POST', '/inferences/refuse', { key }),
+    restoreInference: (key: string) => call(InferencePage, 'POST', '/inferences/restore', { key }),
     backups: () => call(BackupStatus, 'GET', '/backups'),
     /** Takes a backup now and waits for it to be verified. */
     runBackup: () => call(BackupStatus, 'POST', '/backups/run'),
