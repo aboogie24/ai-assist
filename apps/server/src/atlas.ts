@@ -74,14 +74,23 @@ export const ME_ID = 'me';
 export const isAboutOwner = (subject: string) => subject.trim().toLowerCase() === 'you';
 
 /**
- * Lines from the owner to each entity that any memory names, weighted by how many do. Every memory is
- * something the owner told her, whoever it is about, so "Dana is my manager" joins the owner to Dana.
- * Entities known only from connected sources (a name in an email) get no line.
+ * Lines from the owner to every entity on the map. Every memory is something the owner told her, whoever
+ * it is about, so "Dana is my manager" joins the owner to Dana, weighted by how many memories name Dana.
+ * An entity no memory names, found only in the owner's notes, cards, calendar or mail, gets a line marked
+ * `source`, weighted by how many of those mention it, so the two kinds can be drawn differently.
  */
-export function ownerEdges(links: { entityId: string; targetKind: 'fact' | 'item' }[]): { a: string; b: string; weight: number }[] {
-  const weight = new Map<string, number>();
-  for (const l of links) if (l.targetKind === 'fact') weight.set(l.entityId, (weight.get(l.entityId) ?? 0) + 1);
-  return [...weight].map(([id, w]) => ({ a: ME_ID, b: id, weight: w })).sort((x, y) => y.weight - x.weight);
+export function ownerEdges(links: { entityId: string; targetKind: 'fact' | 'item' }[]): { a: string; b: string; weight: number; source?: boolean }[] {
+  const told = new Map<string, number>();
+  const found = new Map<string, number>();
+  for (const l of links) {
+    const into = l.targetKind === 'fact' ? told : found;
+    into.set(l.entityId, (into.get(l.entityId) ?? 0) + 1);
+  }
+  const byWeight = (x: { weight: number }, y: { weight: number }) => y.weight - x.weight;
+  return [
+    ...[...told].map(([id, w]) => ({ a: ME_ID, b: id, weight: w })).sort(byWeight),
+    ...[...found].filter(([id]) => !told.has(id)).map(([id, w]) => ({ a: ME_ID, b: id, weight: w, source: true })).sort(byWeight),
+  ];
 }
 
 export const EntityList = z.object({

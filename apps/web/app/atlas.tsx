@@ -132,7 +132,7 @@ export function Atlas({ active, onTalk, onReview }: { active: boolean; onTalk: (
               const a = pos.get(e.a)!;
               const b = pos.get(e.b)!;
               const lit = picked && (e.a === picked || e.b === picked);
-              return <line key={`${e.a}-${e.b}`} x1={a.x} y1={a.y} x2={b.x} y2={b.y} className={`edge${lit ? ' lit' : ''}${picked && !lit ? ' dim' : ''}`} strokeWidth={Math.min(5, 0.8 + e.weight * 0.6)} />;
+              return <line key={`${e.a}-${e.b}`} x1={a.x} y1={a.y} x2={b.x} y2={b.y} className={`edge${e.source ? ' source' : ''}${lit ? ' lit' : ''}${picked && !lit ? ' dim' : ''}`} strokeWidth={Math.min(5, 0.8 + e.weight * 0.6)} />;
             })}
           {data?.nodes
             .filter((n) => visible.has(n.id))
@@ -178,7 +178,7 @@ export function Atlas({ active, onTalk, onReview }: { active: boolean; onTalk: (
                 {detail.node.me ? (
                   <>
                     <h2 className="atlas-me">Me</h2>
-                    <p className="hint">You, in the middle of your map. The lines go to the people, projects and topics in what you have told me.</p>
+                    <p className="hint">You, in the middle of your map. Solid lines go to the people, projects and topics in what you have told me. Dashed lines go to ones I only found in your notes, cards, calendar or mail.</p>
                   </>
                 ) : (
                 <form onSubmit={rename} className="atlas-name">

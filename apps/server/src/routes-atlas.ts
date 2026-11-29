@@ -106,7 +106,7 @@ export function atlasRoutes(app: FastifyInstance, ctx: Ctx) {
     const ids = new Set(shown.map((n) => n.id));
     const links = shown.length ? await db.select({ entityId: entityLinks.entityId, targetId: entityLinks.targetId, targetKind: entityLinks.targetKind }).from(entityLinks).where(inArray(entityLinks.entityId, [...ids])) : [];
     const edges = coOccurrence(links);
-    // The owner sits in the middle, joined to whoever and whatever their memories name.
+    // The owner sits in the middle, joined to everything on the map: by memory, or failing that by their sources.
     const mine = await ownerFacts(db, userId);
     const mineTo = ownerEdges(links);
     if (mine.length === 0 && mineTo.length === 0) return { nodes: shown, edges: edges.slice(0, 400) };
