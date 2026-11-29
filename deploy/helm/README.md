@@ -58,11 +58,14 @@ a machine without the repo can install it straight from the registry (sign in fi
 
 ```bash
 helm registry login ghcr.io -u aboogie24        # password: the read:packages token
-helm upgrade --install nefertiti oci://ghcr.io/aboogie24/charts/nefertiti -n nefertiti
+helm upgrade --install nefertiti oci://ghcr.io/aboogie24/charts/nefertiti -n nefertiti --devel
 ```
 
-A build from `main` publishes the version in `Chart.yaml` and replaces it each time. A `v1.2.3` tag publishes
-chart version `1.2.3`, which installs the images built from that same tag; add `--version 1.2.3` to get it.
+Every published chart installs exactly the images built from the same commit. A build from `main` is published
+as `0.1.0-main.<run number>` (a pre-release, which is why `--devel` is needed to pick the newest). A `v1.2.3` tag
+publishes chart version `1.2.3`; add `--version 1.2.3` to get it.
+
+To have the cluster follow new builds by itself, see the Flux example in [`examples/flux`](../../examples/flux).
 
 `values.yaml` already has `host: justpurple.org` and the `truenas-iscsi` storage class. To change anything, pass
 `--set key=value` or keep your own values file outside the repo.
@@ -171,9 +174,10 @@ A backup is an ordinary `gpg` file, so it can also be opened without this app:
   replica and replaces rather than rolls it.
 - **The files volume is kept on uninstall.** `helm uninstall` leaves `nefertiti-files` in place because it holds
   keys that cannot be recreated. The database volume follows your storage class's reclaim policy.
-- **Updates.** `image.tag: main` with `pullPolicy: Always` picks up the newest build whenever a pod restarts:
-  `kubectl -n nefertiti rollout restart deploy/nefertiti-server deploy/nefertiti-web`. To pin a build instead,
-  set `image.tag=sha-<commit>`.
+- **Updates.** Installed from a checkout, `image.tag: main` with `pullPolicy: Always` picks up the newest build
+  whenever a pod restarts: `kubectl -n nefertiti rollout restart deploy/nefertiti-server deploy/nefertiti-web`.
+  Installed from the registry, each chart version is pinned to its own images, so upgrading the chart is the
+  update.
 - **Network policies** are on by default (only the web app reaches the server; only the server reaches the
   database). They do nothing on a cluster whose network plugin does not enforce them, such as plain flannel.
 - **The backups volume is kept on uninstall**, like the files volume.
