@@ -241,3 +241,16 @@ export const nudges = pgTable(
   },
   (t) => [uniqueIndex('nudges_user_key').on(t.userId, t.dedupeKey), index('nudges_user_created').on(t.userId, t.createdAt)],
 );
+
+// The owner's browsers that asked to be notified. The keys let this server encrypt a notification for that browser alone.
+export const pushSubscriptions = pgTable('push_subscriptions', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  userId: uuid('user_id')
+    .notNull()
+    .references(() => users.id, { onDelete: 'cascade' }),
+  endpoint: text('endpoint').notNull().unique(),
+  p256dh: text('p256dh').notNull(),
+  auth: text('auth').notNull(),
+  userAgent: text('user_agent'),
+  createdAt: createdAt(),
+});

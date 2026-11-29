@@ -5,6 +5,7 @@ import type { users } from './db/schema.ts';
 import type { Env } from './env.ts';
 import type { createTrello } from './connectors.ts';
 import type { GoogleClient } from './google.ts';
+import type { PushMessage, PushSender } from './push.ts';
 import type { SpeechProvider } from './voice.ts';
 
 export class HttpError extends Error {
@@ -32,5 +33,8 @@ export interface Ctx {
   trelloFactory?: typeof createTrello;
   /** Null when no Google OAuth client is configured. */
   google: GoogleClient | null;
+  push: PushSender;
+  /** Sends a notification to every browser the owner subscribed. Never throws; returns how many accepted it. */
+  notify(userId: string, message: PushMessage): Promise<number>;
   requireUser(req: FastifyRequest): Promise<UserRow>;
 }

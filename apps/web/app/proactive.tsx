@@ -114,14 +114,133 @@ export function ProactivePanel({ active }: { active: boolean }) {
               {note && <span className="hint">{note}</span>}
             </div>
           )}
+          <BrowserPush active={active} />
         </div>
       )}
     </>
   );
 }
 
+/** The server's key as the bytes a browser wants. */
+function keyBytes(base64url: string): Uint8Array<ArrayBuffer> {
+  const base64 = (base64url + '='.repeat((4 - (base64url.length % 4)) % 4)).replace(/-/g, '+').replace(/_/g, '/');
+  const raw = atob(base64);
+  const out = new Uint8Array(new ArrayBuffer(raw.length));
+  for (let i = 0; i < raw.length; i++) out[i] = raw.charCodeAt(i);
+  return out;
+}
+
+type PushState = 'checking' | 'unsupported' | 'blocked' | 'off' | 'on';
+
+/** Notifications in this browser, sent from your own server. Each browser is turned on separately. */
+function BrowserPush({ active }: { active: boolean }) {
+  const [state, setState] = useState<PushState>('checking');
+  const [working, setWorking] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [note, setNote] = useState<string | null>(null);
+
+  const current = useCallback(async () => (await navigator.serviceWorker.getRegistration('/sw.js'))?.pushManager.getSubscription() ?? null, []);
+
+  useEffect(() => {
+    if (!active) return;
+    if (!('serviceWorker' in navigator) || !('PushManager' in window) || !('Notification' in window)) return setState('unsupported');
+    if (Notification.permission === 'denied') return setState('blocked');
+    current().then(
+      async (sub) => {
+        // Tell the server again: it may have forgotten this browser, or been restored from a backup.
+        if (sub) await api.subscribePush(sub.toJSON() as never).catch(() => {});
+        setState(sub ? 'on' : 'off');
+      },
+      () => setState('off'),
+    );
+  }, [active, current]);
+
+  async function turnOn() {
+    setWorking(true);
+    setError(null);
+    setNote(null);
+    try {
+      if ((await Notification.requestPermission()) !== 'granted') return setState(Notification.permission === 'denied' ? 'blocked' : 'off');
+      const { publicKey } = await api.push();
+      await navigator.serviceWorker.register('/sw.js');
+      const reg = await navigator.serviceWorker.ready;
+      const sub = (await reg.pushManager.getSubscription()) ?? (await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: keyBytes(publicKey) }));
+      await api.subscribePush(sub.toJSON() as never);
+      setState('on');
+    } catch (err) {
+      setError(err instanceof DOMException ? 'This browser would not set up notifications. They are off in private windows, and some browsers need notifications allowed for the browser itself in your system settings.' : errorText(err));
+    } finally {
+      setWorking(false);
+    }
+  }
+
+  async function turnOff() {
+    setWorking(true);
+    setError(null);
+    setNote(null);
+    try {
+      const sub = await current();
+      if (sub) {
+        await api.unsubscribePush(sub.endpoint);
+        await sub.unsubscribe();
+      }
+      setState('off');
+    } catch (err) {
+      setError(errorText(err));
+    } finally {
+      setWorking(false);
+    }
+  }
+
+  async function test() {
+    setWorking(true);
+    setError(null);
+    try {
+      await api.testPush();
+      setNote('Sent. It should appear in a moment; if not, check that this browser may show notifications in your system settings.');
+    } catch (err) {
+      setError(errorText(err));
+    } finally {
+      setWorking(false);
+    }
+  }
+
+  return (
+    <div className="push">
+      <strong>Notifications in this browser</strong>
+      <p className="hint">
+        So a brief or a reminder reaches you when this tab is in the background or closed, as long as the browser is running. Only the title is sent (“Standup starts at 3:44 PM”), encrypted for this browser, so the relay that carries it cannot
+        read it. This does not reach your phone yet.
+      </p>
+      {state === 'unsupported' && <p className="hint">This browser cannot receive them.</p>}
+      {state === 'blocked' && <p className="hint">Notifications are blocked for this site. Allow them in the browser’s site settings, then reload.</p>}
+      {(state === 'off' || state === 'on') && (
+        <div className="chips">
+          {state === 'off' ? (
+            <button type="button" className="chip gold" disabled={working} onClick={() => void turnOn()}>
+              {working ? 'Setting up…' : 'Notify me here'}
+            </button>
+          ) : (
+            <>
+              <span className="tag">On in this browser</span>
+              <button type="button" className="chip" disabled={working} onClick={() => void test()}>
+                Send a test
+              </button>
+              <button type="button" className="chip" disabled={working} onClick={() => void turnOff()}>
+                Turn off here
+              </button>
+            </>
+          )}
+        </div>
+      )}
+      {note && <p className="hint">{note}</p>}
+      {error && <p className="error" role="alert">{error}</p>}
+    </div>
+  );
+}
+
 /** What she has raised on her own, at the top of the Stream until dismissed. */
-export function Nudges({ active, onFresh, onOpen }: { active: boolean; onFresh: () => void; onOpen?: (nudge: Nudge) => void }) {
+export function Nudges({ active, onFresh, onRead, onAsk, busy }: { active: boolean; onFresh: () => void; onRead: (nudge: Nudge) => void; onAsk: (nudge: Nudge) => void; busy: boolean }) {
   const [list, setList] = useState<Nudge[]>([]);
   const seen = useRef<Set<string> | null>(null);
   const fresh = useRef(onFresh);
@@ -157,16 +276,37 @@ export function Nudges({ active, onFresh, onOpen }: { active: boolean; onFresh: 
       {list.slice(0, 4).map((n) => (
         <div key={n.id} className={`nudge ${n.kind}`}>
           <span className="tag">{KIND[n.kind]}</span>
-          <div className="nudge-body">
-            <strong>{n.title}</strong>
-            <span className="hint">
-              {timeOf(n.createdAt)} · {n.text}
-            </span>
-          </div>
-          {n.messageId && onOpen && (
-            <button type="button" className="chip" onClick={() => onOpen(n)}>
+          {n.messageId ? (
+            // The card is only the first lines; the whole brief is a reply further down the Stream.
+            <button type="button" className="nudge-body as-button" onClick={() => onRead(n)} title="Go to the full text in the Stream">
+              <strong>{n.title}</strong>
+              <span className="hint">
+                {timeOf(n.createdAt)} · {n.text}
+              </span>
+            </button>
+          ) : (
+            <div className="nudge-body">
+              <strong>{n.title}</strong>
+              <span className="hint">
+                {timeOf(n.createdAt)} · {n.text}
+              </span>
+            </div>
+          )}
+          {n.messageId ? (
+            <button type="button" className="chip gold" onClick={() => onRead(n)}>
               Read
             </button>
+          ) : (
+            <>
+              {n.url && (
+                <a className="chip" href={n.url} target="_blank" rel="noreferrer noopener">
+                  Open
+                </a>
+              )}
+              <button type="button" className="chip gold" disabled={busy} onClick={() => onAsk(n)} title="Ask Nefertiti what she knows about this">
+                Ask
+              </button>
+            </>
           )}
           <button type="button" className="chip" aria-label={`Dismiss: ${n.title}`} onClick={() => void dismiss(n.id)}>
             ✕

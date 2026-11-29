@@ -40,6 +40,8 @@ services:
       GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
       GOOGLE_REDIRECT_URL: ${GOOGLE_REDIRECT_URL:-http://localhost:3000/api/connectors/google/callback}
       GOOGLE_MODE: ${GOOGLE_MODE:-live}
+      PUSH_MODE: ${PUSH_MODE:-live}
+      PUSH_SUBJECT: ${PUSH_SUBJECT:-mailto:admin@example.com}
       ELEVENLABS_API_KEY: ${ELEVENLABS_API_KEY:-}
       ELEVENLABS_VOICE_ID: ${ELEVENLABS_VOICE_ID:-}
       SPEECH_PROVIDER: ${SPEECH_PROVIDER:-elevenlabs}

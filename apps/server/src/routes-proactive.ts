@@ -28,7 +28,7 @@ export function proactiveRoutes(app: FastifyInstance, ctx: Ctx & { internalToken
     modelReady: Boolean(ctx.provider),
   });
 
-  const toNudge = (n: typeof nudges.$inferSelect): Nudge => ({ id: n.id, kind: n.kind, title: n.title, text: n.text, messageId: n.messageId, itemId: n.itemId, createdAt: n.createdAt.toISOString() });
+  const toNudge = (n: typeof nudges.$inferSelect, url: string | null): Nudge => ({ id: n.id, kind: n.kind, title: n.title, text: n.text, messageId: n.messageId, itemId: n.itemId, url: url?.startsWith('https://') ? url : null, createdAt: n.createdAt.toISOString() });
 
   const has = async (userId: string, key: string) => (await db.select({ id: nudges.id }).from(nudges).where(and(eq(nudges.userId, userId), eq(nudges.dedupeKey, key))).limit(1)).length > 0;
 
@@ -53,10 +53,10 @@ export function proactiveRoutes(app: FastifyInstance, ctx: Ctx & { internalToken
       app.log.warn({ kind, status: res.statusCode, error: reply.error }, 'scheduled message could not be written');
       return false;
     }
-    await db
-      .insert(nudges)
-      .values({ userId: user.id, kind, title: kind === 'brief' ? 'Your morning brief' : 'Your week in review', text: excerpt(reply.content), dedupeKey: key, day, messageId: reply.messageId })
-      .onConflictDoNothing();
+    const title = kind === 'brief' ? 'Your morning brief' : 'Your week in review';
+    const made = await db.insert(nudges).values({ userId: user.id, kind, title, text: excerpt(reply.content), dedupeKey: key, day, messageId: reply.messageId }).onConflictDoNothing().returning({ id: nudges.id });
+    // Only the title goes out as a notification; the brief itself stays in the Stream.
+    if (made.length) await ctx.notify(user.id, { title, tag: key, messageId: reply.messageId });
     return true;
   }
 
@@ -86,6 +86,7 @@ export function proactiveRoutes(app: FastifyInstance, ctx: Ctx & { internalToken
       if (room <= 0) break;
       const made = await db.insert(nudges).values({ userId: user.id, day: local.date, ...draft }).onConflictDoNothing().returning({ id: nudges.id });
       if (made.length) {
+        await ctx.notify(user.id, { title: draft.title, tag: draft.dedupeKey });
         added += 1;
         room -= 1;
       }
@@ -122,8 +123,15 @@ export function proactiveRoutes(app: FastifyInstance, ctx: Ctx & { internalToken
 
   app.get('/nudges', async (req): Promise<Nudge[]> => {
     const user = await ctx.requireUser(req);
-    const rows = await db.select().from(nudges).where(and(eq(nudges.userId, user.id), isNull(nudges.dismissedAt))).orderBy(desc(nudges.createdAt)).limit(30);
-    return rows.map(toNudge);
+    // With the link to the card or event it is about, when the source gave one.
+    const rows = await db
+      .select({ n: nudges, url: items.url })
+      .from(nudges)
+      .leftJoin(items, eq(items.id, nudges.itemId))
+      .where(and(eq(nudges.userId, user.id), isNull(nudges.dismissedAt)))
+      .orderBy(desc(nudges.createdAt))
+      .limit(30);
+    return rows.map((r) => toNudge(r.n, r.url));
   });
 
   app.post<{ Params: { id: string } }>('/nudges/:id/dismiss', async (req) => {

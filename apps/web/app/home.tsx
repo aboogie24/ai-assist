@@ -16,6 +16,29 @@ export function Home({ user, onSignOut }: { user: User; onSignOut: () => void })
   useEffect(() => {
     if (/[?&]connect(ed|_error)=/.test(window.location.search)) setLens('me');
   }, []);
+  // A clicked notification: the Stream reply to bring into view. The number makes a repeat click count again.
+  const [show, setShow] = useState<{ messageId: string | null; n: number } | null>(null);
+  useEffect(() => {
+    const open = (messageId: string | null) => {
+      setLens('stream');
+      setShow((old) => ({ messageId, n: (old?.n ?? 0) + 1 }));
+    };
+    // Opened by a notification when no tab was open.
+    const asked = new URLSearchParams(window.location.search).get('open');
+    if (asked && /^[0-9a-f-]{36}$/i.test(asked)) {
+      open(asked);
+      window.history.replaceState(null, '', window.location.pathname);
+    }
+    // Told by the notification handler when a tab was already open.
+    if (!('serviceWorker' in navigator)) return;
+    // Pick up a newer notification handler, if this browser has one installed.
+    void navigator.serviceWorker.getRegistration('/sw.js').then((reg) => reg?.update()).catch(() => {});
+    const onMessage = (e: MessageEvent) => {
+      if (e.data?.type === 'nefertiti-open') open(typeof e.data.messageId === 'string' ? e.data.messageId : null);
+    };
+    navigator.serviceWorker.addEventListener('message', onMessage);
+    return () => navigator.serviceWorker.removeEventListener('message', onMessage);
+  }, []);
   const [presence, setPresence] = useState(false);
   // Bumped whenever memory changes anywhere, so the other view reloads when opened.
   const [memoryVersion, setMemoryVersion] = useState(0);
@@ -59,7 +82,7 @@ export function Home({ user, onSignOut }: { user: User; onSignOut: () => void })
       </header>
       {/* Both stay mounted so a reply keeps streaming while you look at Me. */}
       <div className="pane" hidden={lens !== 'stream'}>
-        <Stream user={user} active={lens === 'stream'} memoryVersion={memoryVersion} onMemoryChanged={bump} presenceOpen={presence} onPresenceClose={closePresence} scope={scope} onClearScope={() => setScope(null)} reviewAsk={reviewAsk} />
+        <Stream user={user} active={lens === 'stream'} memoryVersion={memoryVersion} onMemoryChanged={bump} presenceOpen={presence} onPresenceClose={closePresence} scope={scope} onClearScope={() => setScope(null)} reviewAsk={reviewAsk} show={show} />
       </div>
       <div className="pane" hidden={lens !== 'atlas'}>
         <Atlas

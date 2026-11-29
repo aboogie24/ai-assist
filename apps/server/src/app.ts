@@ -8,7 +8,9 @@ import Fastify, { type FastifyReply, type FastifyRequest } from 'fastify';
 import { ZodError } from 'zod';
 import { createLimiter, hashPassword, hashToken, newSessionToken, verifyPassword } from './auth.ts';
 import type { Db, Sql } from './db/index.ts';
-import { sessions, users } from './db/schema.ts';
+import { pushSubscriptions, sessions, users } from './db/schema.ts';
+import { createMockPush, createPush, loadVapidKeys } from './push.ts';
+import { pushRoutes } from './routes-push.ts';
 import type { Env } from './env.ts';
 import { HttpError, type Ctx } from './http.ts';
 import { createMockTrello } from './connectors.ts';
@@ -166,7 +168,25 @@ export async function buildApp({ db, sql, env }: { db: Db; sql: Sql; env: Env })
     return { ok: true };
   });
 
+  const push = env.pushMode === 'mock' ? createMockPush((line) => app.log.info(line)) : createPush(await loadVapidKeys(env.filesDir), env.pushSubject);
+
   const ctx: Ctx = {
+    push,
+    async notify(userId, message) {
+      let accepted = 0;
+      try {
+        for (const sub of await db.select().from(pushSubscriptions).where(eq(pushSubscriptions.userId, userId))) {
+          const result = await push.send(sub, message);
+          if (result.ok) accepted += 1;
+          // The browser dropped it (notifications turned off there, or site data cleared): stop trying.
+          else if (result.gone) await db.delete(pushSubscriptions).where(eq(pushSubscriptions.id, sub.id));
+          else app.log.warn({ status: result.status }, 'a push notification was not accepted');
+        }
+      } catch (err) {
+        app.log.warn({ err }, 'push notifications could not be sent');
+      }
+      return accepted;
+    },
     db,
     sql,
     env,
@@ -191,6 +211,7 @@ export async function buildApp({ db, sql, env }: { db: Db; sql: Sql; env: Env })
   await connectorRoutes(app, ctx);
   atlasRoutes(app, ctx);
   proactiveRoutes(app, { ...ctx, internalToken });
+  pushRoutes(app, ctx);
 
   return app;
 }

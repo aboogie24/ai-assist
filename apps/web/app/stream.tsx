@@ -110,6 +110,7 @@ export function Stream({
   scope,
   onClearScope,
   reviewAsk,
+  show,
 }: {
   user: User;
   active: boolean;
@@ -123,6 +124,8 @@ export function Stream({
   onClearScope: () => void;
   /** Goes up by one each time a weekly review is asked for from elsewhere. */
   reviewAsk: number;
+  /** A reply to bring into view, from a clicked notification. */
+  show: { messageId: string | null; n: number } | null;
 }) {
   const [rows, setRows] = useState<Row[]>([]);
   const [hasMore, setHasMore] = useState(false);
@@ -147,6 +150,9 @@ export function Stream({
   const freshRef = useRef(false);
   /** Follow the newest moment unless the owner has scrolled up to read. */
   const stickRef = useRef(true);
+  // A reply being brought into view, and until when the Stream should leave the scroll position alone afterwards.
+  const wanted = useRef<string | null>(null);
+  const heldUntil = useRef(0);
   /** Scroll height before older moments were added on top, to keep the view still. */
   const anchorRef = useRef<number | null>(null);
   const seenMemoryRef = useRef(memoryVersion);
@@ -160,7 +166,8 @@ export function Stream({
       setHasMore(page.hasMore);
       const last = [...next].reverse().find((r): r is MessageRow => r.kind === 'message');
       if (!freshRef.current) convRef.current = last && Date.now() - new Date(last.at).getTime() < CONTINUE_WITHIN_MS ? last.conversationId : null;
-      stickRef.current = true;
+      // A reload normally lands on now, but not while a particular reply is being shown.
+      if (!wanted.current && Date.now() > heldUntil.current) stickRef.current = true;
       setTopError(null);
     } catch (err) {
       setTopError(errorText(err));
@@ -253,6 +260,39 @@ export function Stream({
   );
 
   // A review asked for on the Atlas is said here, so it lands on the timeline like anything else.
+  // Bringing one reply into view: from a nudge's "Read", or from a clicked notification.
+  const [flash, setFlash] = useState<string | null>(null);
+  const bring = useCallback(() => {
+    const id = wanted.current;
+    const el = id ? threadRef.current?.querySelector<HTMLElement>(`[data-mid="${id}"]`) : null;
+    if (!id || !el) return false;
+    wanted.current = null;
+    stickRef.current = false;
+    heldUntil.current = Date.now() + 3000;
+    // Jump, not glide: while a glide is still near the bottom, the Stream would pull itself back down on its next update.
+    el.scrollIntoView({ block: 'start' });
+    setFlash(id);
+    setTimeout(() => setFlash((now) => (now === id ? null : now)), 2600);
+    return true;
+  }, []);
+  const reveal = useCallback(
+    async (messageId: string) => {
+      wanted.current = messageId;
+      // It may have been written since this page last loaded.
+      if (!bring()) await load();
+    },
+    [bring, load],
+  );
+  useEffect(() => {
+    if (wanted.current) requestAnimationFrame(() => void bring());
+  }, [rows, bring]);
+  const shown = useRef(0);
+  useEffect(() => {
+    if (!show || show.n === shown.current || !loaded) return;
+    shown.current = show.n;
+    if (show.messageId) void reveal(show.messageId);
+  }, [show, loaded, reveal]);
+
   const lastReview = useRef(0);
   useEffect(() => {
     if (reviewAsk === 0 || reviewAsk === lastReview.current || !loaded) return;
@@ -391,7 +431,7 @@ export function Stream({
       }}
       onDrop={onDrop}
     >
-      <Nudges active={active} onFresh={() => void load()} />
+      <Nudges active={active} onFresh={() => void load()} onRead={(n) => n.messageId && void reveal(n.messageId)} onAsk={(n) => void say(`What should I know about “${n.title.replace(/^(?:Overdue|Due soon): /, '').replace(/ starts at .*$/, '')}”?`)} busy={busy} />
       <div
         className="thread"
         ref={threadRef}
@@ -424,7 +464,7 @@ export function Stream({
                   <span>{label.sub}</span>
                 </div>
               )}
-              <div className={`moment ${tone}`}>
+              <div className={`moment ${tone}${row.kind === 'message' && row.id && row.id === flash ? ' flash' : ''}`} data-mid={row.kind === 'message' ? (row.id ?? undefined) : undefined}>
                 <time dateTime={row.at}>{timeOf(row.at)}</time>
                 <div className="dotline" aria-hidden />
                 <div className="body">
