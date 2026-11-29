@@ -1,7 +1,7 @@
 # ai-assist
 Your own personal AI assistant. Any OS. Any Platform. The lobster way. 🦞
 
-> **Status: Phase 5 built.** Phases 0-3 are built: the Stream, the Presence bar (`⌘K`), file upload, memory, the Me page, the mobile app, voice on ElevenLabs, and read-only connections to an Obsidian vault, Trello, Google Calendar and Gmail. Phase 4 so far adds the Atlas (a map of the people, projects and topics in your memory), conversations scoped to one of them, and a weekly review; these were tested with sample data and the mock model only. See [PLAN.md](PLAN.md) for the architecture, phases, and open questions.
+> **Status: Phase 6 in progress.** It now runs on Kubernetes behind an HTTPS proxy: see [deploy/helm/README.md](deploy/helm/README.md). Phases 0-3 are built: the Stream, the Presence bar (`⌘K`), file upload, memory, the Me page, the mobile app, voice on ElevenLabs, and read-only connections to an Obsidian vault, Trello, Google Calendar and Gmail. Phase 4 so far adds the Atlas (a map of the people, projects and topics in your memory), conversations scoped to one of them, and a weekly review; these were tested with sample data and the mock model only. See [PLAN.md](PLAN.md) for the architecture, phases, and open questions.
 
 ## What it is
 
@@ -193,6 +193,6 @@ The app opens on **Presence**: the orb, one question, one answer. Swipe up (or t
 3. Connectors: calendar, email, Trello, Obsidian; privacy gate — **Obsidian, Trello, Google Calendar and Gmail built**; Apple Reminders and a scheduled brief next
 4. Atlas and weekly analysis — **Atlas, scoped conversations and an on-demand weekly review built**
 5. Proactive nudges and confirmed actions — **built** (phone notifications move to Phase 6)
-6. Hardening: Helm, backups, encryption, local-model slot
+6. Harden — **Kubernetes chart and image builds done**; backups, encryption at rest, passkeys and the local-model slot still to do
 
 Details in [PLAN.md](PLAN.md). 

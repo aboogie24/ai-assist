@@ -1,8 +1,11 @@
 # One image definition, two targets: `server` and `web`. Build context is the repo root.
 FROM node:22-alpine AS base
+# pnpm is fetched once here into a shared place, so the container can start as any user without downloading it again.
+ENV COREPACK_HOME=/opt/corepack
 RUN corepack enable
 WORKDIR /repo
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml tsconfig.base.json ./
+RUN corepack install && chmod -R a+rX /opt/corepack
 COPY packages/core/package.json packages/core/
 COPY packages/router/package.json packages/router/
 COPY apps/server/package.json apps/server/

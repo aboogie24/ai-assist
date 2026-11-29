@@ -8,7 +8,7 @@ import { Home } from './home';
 type View =
   | { kind: 'loading' }
   | { kind: 'unreachable'; message: string }
-  | { kind: 'setup' }
+  | { kind: 'setup'; code: boolean }
   | { kind: 'login' }
   | { kind: 'home'; user: User };
 
@@ -21,7 +21,7 @@ export default function Page() {
     setError(null);
     try {
       const status = await api.authStatus();
-      if (status.setupRequired) return setView({ kind: 'setup' });
+      if (status.setupRequired) return setView({ kind: 'setup', code: status.setupCode });
       try {
         setView({ kind: 'home', user: await api.me() });
       } catch (err) {
@@ -49,7 +49,7 @@ export default function Page() {
     try {
       const session =
         action === 'setup'
-          ? await api.setup({ name: String(form.get('name') ?? ''), password })
+          ? await api.setup({ name: String(form.get('name') ?? ''), password, token: String(form.get('token') ?? '') || undefined })
           : await api.login({ password });
       setView({ kind: 'home', user: session.user });
     } catch (err) {
@@ -101,6 +101,13 @@ export default function Page() {
               <input name="confirm" type="password" autoComplete="new-password" required minLength={PASSWORD_MIN} />
             </label>
             <p className="hint">At least {PASSWORD_MIN} characters.</p>
+            {view.code && (
+              <label>
+                Setup code
+                <input name="token" type="password" autoComplete="off" required />
+                <span className="hint">The SETUP_TOKEN this server was started with. It proves the server is yours to claim.</span>
+              </label>
+            )}
             {error && <p className="error" role="alert">{error}</p>}
             <button className="btn" disabled={busy}>
               {busy ? 'Setting up…' : 'Claim this server'}

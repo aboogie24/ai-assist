@@ -1,0 +1,120 @@
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ include "nefertiti.name" . }}-files
+  labels: {{- include "nefertiti.labels" . | nindent 4 }}
+  annotations:
+    # Uninstalling the chart leaves the files and the server's own keys in place.
+    helm.sh/resource-policy: keep
+spec:
+  accessModes: ["ReadWriteOnce"]
+  {{- with .Values.server.files.storageClass }}
+  storageClassName: {{ . }}
+  {{- end }}
+  resources:
+    requests:
+      storage: {{ .Values.server.files.size }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "nefertiti.name" . }}-server
+  labels: {{- include "nefertiti.labels" . | nindent 4 }}
+spec:
+  selector: {{- include "nefertiti.selector" . | nindent 4 }}
+    app.kubernetes.io/component: server
+  ports:
+    - name: http
+      port: 4000
+      targetPort: http
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "nefertiti.name" . }}-server
+  labels: {{- include "nefertiti.labels" . | nindent 4 }}
+    app.kubernetes.io/component: server
+spec:
+  # Exactly one. The scheduler (briefs, reminders) and the connector sync run inside this process, and the
+  # files volume can be mounted by one pod at a time. Two copies would send every brief twice.
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels: {{- include "nefertiti.selector" . | nindent 6 }}
+      app.kubernetes.io/component: server
+  template:
+    metadata:
+      labels: {{- include "nefertiti.labels" . | nindent 8 }}
+        app.kubernetes.io/component: server
+    spec:
+      automountServiceAccountToken: false
+      {{- include "nefertiti.placement" . | nindent 6 }}
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: server
+          image: {{ include "nefertiti.image" (dict "root" . "name" .Values.image.server) }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          securityContext: {{- include "nefertiti.containerSecurity" . | nindent 12 }}
+          env:
+            {{- include "nefertiti.secretEnv" (dict "root" . "key" "POSTGRES_PASSWORD") | nindent 12 }}
+            - name: DATABASE_URL
+              value: postgres://nefertiti:$(POSTGRES_PASSWORD)@{{ include "nefertiti.name" . }}-db:5432/nefertiti
+            - { name: PORT, value: "4000" }
+            - { name: HOME, value: /tmp }
+            - { name: FILES_DIR, value: /data/files }
+            - { name: COOKIE_SECURE, value: "true" }
+            - { name: TRUST_PROXY_HOPS, value: {{ .Values.server.trustProxyHops | quote }} }
+            - { name: MONTHLY_BUDGET_USD, value: {{ .Values.server.monthlyBudgetUsd | quote }} }
+            - { name: GOOGLE_REDIRECT_URL, value: "https://{{ required "host is required: the public address, like example.org" .Values.host }}/api/connectors/google/callback" }
+            - { name: PUSH_SUBJECT, value: {{ .Values.server.pushSubject | quote }} }
+            {{- if .Values.server.vault.existingClaim }}
+            - { name: OBSIDIAN_VAULT_DIR, value: /vault }
+            {{- end }}
+            {{- range $key := list "ANTHROPIC_API_KEY" "ELEVENLABS_API_KEY" "GOOGLE_CLIENT_ID" "GOOGLE_CLIENT_SECRET" "SECRETS_KEY" "SETUP_TOKEN" }}
+            {{- include "nefertiti.secretEnv" (dict "root" $ "key" $key "optional" true) | nindent 12 }}
+            {{- end }}
+            {{- with .Values.server.extraEnv }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          ports:
+            - { name: http, containerPort: 4000 }
+          # The first start applies database migrations, so it is given time before it is judged.
+          startupProbe:
+            httpGet: { path: /health, port: http }
+            periodSeconds: 5
+            failureThreshold: 60
+          readinessProbe:
+            httpGet: { path: /health, port: http }
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: { path: /health, port: http }
+            periodSeconds: 20
+            failureThreshold: 6
+          resources: {{- toYaml .Values.server.resources | nindent 12 }}
+          volumeMounts:
+            - { name: files, mountPath: /data/files }
+            - { name: tmp, mountPath: /tmp }
+            {{- if .Values.server.vault.existingClaim }}
+            - { name: vault, mountPath: /vault, readOnly: true }
+            {{- end }}
+      volumes:
+        - name: files
+          persistentVolumeClaim:
+            claimName: {{ include "nefertiti.name" . }}-files
+        - name: tmp
+          emptyDir: {}
+        {{- if .Values.server.vault.existingClaim }}
+        - name: vault
+          persistentVolumeClaim:
+            claimName: {{ .Values.server.vault.existingClaim }}
+            readOnly: true
+        {{- end }}

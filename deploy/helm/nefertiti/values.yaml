@@ -1,0 +1,84 @@
+# The public address people open, without https://. TLS ends at your own proxy, in front of this chart.
+# It is used for the Google sign-in return address and to mark cookies as HTTPS-only.
+host: justpurple.org
+
+image:
+  registry: ghcr.io/aboogie24
+  server: ai-assist-server
+  web: ai-assist-web
+  # A tag the build workflow publishes: "main" follows the main branch; "sha-<commit>" pins one build.
+  tag: main
+  pullPolicy: Always
+
+# The registry is private, so the cluster needs a pull secret. See deploy/helm/README.md for how to make it.
+imagePullSecrets:
+  - name: ghcr
+
+# Where the three pods may run. Empty means anywhere the cluster allows.
+nodeSelector: {}
+tolerations: []
+
+# Keys and passwords come from a Secret you create yourself, so they never sit in a values file.
+# Keys it may hold (only POSTGRES_PASSWORD is required):
+#   POSTGRES_PASSWORD      letters and digits only; it is placed inside a connection address
+#   ANTHROPIC_API_KEY      without it she can store what you type but cannot reply
+#   ELEVENLABS_API_KEY     voice
+#   GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET
+#   SECRETS_KEY            passphrase that encrypts connector tokens in the database
+#   SETUP_TOKEN            code needed to claim a server that has no owner yet
+existingSecret: nefertiti
+
+server:
+  monthlyBudgetUsd: 250
+  # Your proxy adds the caller's address; the web app passes it on. 1 means "believe the address my proxy added".
+  # If two proxies stand in front (a CDN and then your proxy), use 2.
+  trustProxyHops: 1
+  # A contact the browser push relays may use about this server's notifications. The protocol requires one.
+  pushSubject: mailto:admin@example.com
+  # Extra environment variables, for example MODEL_DEEP or ELEVENLABS_VOICE_ID.
+  extraEnv: []
+  # Uploaded files, plus the keys the server makes for itself (connector encryption, browser notifications).
+  # Losing this volume means reconnecting Trello and Google and turning browser notifications on again.
+  files:
+    size: 5Gi
+    # Empty uses the cluster's default. Named here because this cluster has more than one default.
+    storageClass: truenas-iscsi
+  # An Obsidian vault to read, as an existing volume claim mounted read-only. Empty: the connector stays off.
+  vault:
+    existingClaim: ""
+  resources:
+    requests: { cpu: 100m, memory: 256Mi }
+    limits: { memory: 1Gi }
+
+web:
+  resources:
+    requests: { cpu: 50m, memory: 192Mi }
+    limits: { memory: 768Mi }
+  # Point your proxy at this Service. ClusterIP if the proxy runs in the cluster; NodePort or LoadBalancer if not.
+  service:
+    type: ClusterIP
+    port: 80
+    nodePort: null
+
+postgres:
+  image: pgvector/pgvector:pg17
+  size: 10Gi
+  # A database wants block storage (iSCSI, a local disk), not a network file share. Empty uses the cluster's default.
+  storageClass: truenas-iscsi
+  resources:
+    requests: { cpu: 100m, memory: 256Mi }
+    limits: { memory: 1Gi }
+
+# Off by default because you run your own proxy. Turn on to have the cluster's ingress controller route to the web app.
+ingress:
+  enabled: false
+  className: ""
+  annotations: {}
+  tls:
+    enabled: false
+    secretName: ""
+
+# Limits who can talk to what inside the cluster: only the server reaches the database, only the web app reaches
+# the server. Needs a network plugin that enforces policies (Calico, Cilium); harmless but ignored otherwise.
+networkPolicy:
+  enabled: true

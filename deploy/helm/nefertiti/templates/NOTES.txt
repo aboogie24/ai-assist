@@ -1,0 +1,11 @@
+Nefertiti is starting in namespace {{ .Release.Namespace }}.
+
+Point your HTTPS proxy for {{ .Values.host }} at:
+  Service {{ include "nefertiti.name" . }}-web, port {{ .Values.web.service.port }} ({{ .Values.web.service.type }})
+The proxy must add the caller's address in X-Forwarded-For and should not buffer responses (replies stream).
+
+Watch it come up:
+  kubectl -n {{ .Release.Namespace }} get pods -l app.kubernetes.io/instance={{ .Release.Name }} -w
+
+Then open https://{{ .Values.host }}. The full guide, including moving your data over from Docker Compose,
+is in deploy/helm/README.md.

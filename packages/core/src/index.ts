@@ -8,6 +8,8 @@ export const SESSION_COOKIE = 'nef_session';
 export const SetupInput = z.object({
   name: z.string().trim().min(1).max(80),
   password: z.string().min(PASSWORD_MIN).max(200),
+  /** Needed only when the server was started with a setup code (SETUP_TOKEN), so a stranger cannot claim a fresh server. */
+  token: z.string().max(200).optional(),
 });
 export type SetupInput = z.infer<typeof SetupInput>;
 
@@ -20,7 +22,7 @@ export type User = z.infer<typeof User>;
 export const Session = z.object({ user: User, token: z.string() });
 export type Session = z.infer<typeof Session>;
 
-export const AuthStatus = z.object({ setupRequired: z.boolean() });
+export const AuthStatus = z.object({ setupRequired: z.boolean(), /** True when claiming this server needs the setup code. */ setupCode: z.boolean().default(false) });
 export type AuthStatus = z.infer<typeof AuthStatus>;
 
 export const Health = z.object({
