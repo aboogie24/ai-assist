@@ -45,6 +45,8 @@ services:
       OBSIDIAN_VAULT_DIR: /vault
       SECRETS_KEY: ${SECRETS_KEY:-}
       TRELLO_MODE: ${TRELLO_MODE:-live}
+      TRELLO_API_KEY: ${TRELLO_API_KEY:-}
+      TRELLO_TOKEN: ${TRELLO_TOKEN:-}
       GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
       GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
       GOOGLE_REDIRECT_URL: ${GOOGLE_REDIRECT_URL:-http://localhost:3000/api/connectors/google/callback}

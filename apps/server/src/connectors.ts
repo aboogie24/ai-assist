@@ -131,6 +131,18 @@ export interface TrelloBoard {
 
 const TRELLO = 'https://api.trello.com/1';
 
+/**
+ * A Trello key and token given to the server in its environment. Null when neither is set. A half-set or
+ * malformed pair is reported in words, never by echoing what was given.
+ */
+export function trelloFromEnv(key: string, token: string): { creds: { key: string; token: string } | null; problem: string | null } {
+  if (!key && !token) return { creds: null, problem: null };
+  if (!key || !token) return { creds: null, problem: `${key ? 'TRELLO_TOKEN' : 'TRELLO_API_KEY'} is not set. Trello needs both TRELLO_API_KEY and TRELLO_TOKEN.` };
+  if (!/^[A-Za-z0-9]{16,128}$/.test(key)) return { creds: null, problem: 'TRELLO_API_KEY does not look like a Trello API key. It comes from the Trello Auth tab of a Power-Up at trello.com/apps/admin, not from your Atlassian account.' };
+  if (!/^[A-Za-z0-9]{32,256}$/.test(token)) return { creds: null, problem: 'TRELLO_TOKEN does not look like a Trello token. It is made by opening the trello.com/1/authorize address with your key, not in your Atlassian account.' };
+  return { creds: { key, token }, problem: null };
+}
+
 export function createTrello(opts: { key: string; token: string; fetch?: typeof fetch }) {
   const doFetch = opts.fetch ?? fetch;
   // Key and token ride in a header, never in the URL, so they stay out of logs.

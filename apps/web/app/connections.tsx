@@ -152,6 +152,7 @@ export function Connections({ active }: { active: boolean }) {
         only when you confirm each time.
       </p>
       {notice && <p className="banner ok">{notice}</p>}
+      {page?.trelloEnv.problem && <p className="error" role="alert">Trello in .env: {page.trelloEnv.problem}</p>}
       {error && <p className="error" role="alert">{error}</p>}
 
       <ul className="facts">
@@ -284,7 +285,7 @@ export function Connections({ active }: { active: boolean }) {
           <b>Trello</b>
           {!addingTrello ? (
             <>
-              <span className="hint">Read-only, with an API key and token you create in Trello.</span>
+              <span className="hint">Read-only, with an API key and token you create in Trello (not an Atlassian account token).</span>
               <button className="chip gold" onClick={() => setAddingTrello(true)}>
                 Connect
               </button>
@@ -293,12 +294,12 @@ export function Connections({ active }: { active: boolean }) {
             <form className="conn-form" onSubmit={addTrello}>
               <ol className="hint">
                 <li>
-                  At <code>trello.com/apps/admin</code>, create a Power-Up (any name), open it, and under “API key” generate a key.
+                  At <code>trello.com/apps/admin</code>, create a Power-Up (any name), open it, go to the “Trello Auth” tab and choose “Generate a new API Key”. You sign in with your Atlassian account, but the key comes from here, not from your Atlassian account settings.
                 </li>
                 <li>
                   Open <code>https://trello.com/1/authorize?expiration=never&amp;scope=read&amp;response_type=token&amp;key=YOUR_KEY</code> with your key in place of YOUR_KEY, and allow it. <code>scope=read</code> makes the token read-only. To let her add cards later, use <code>scope=read,write</code> instead; a read-only token will be refused when she tries.
                 </li>
-                <li>Paste both here. The token is stored encrypted on your server and sent only to Trello.</li>
+                <li>Paste both here. The token is stored encrypted on your server and sent only to Trello. Or put them in <code>.env</code> as <code>TRELLO_API_KEY</code> and <code>TRELLO_TOKEN</code> and restart; Trello then connects by itself.</li>
               </ol>
               <input name="key" placeholder="API key" aria-label="Trello API key" autoComplete="off" spellCheck={false} />
               <input name="token" type="password" placeholder="Token" aria-label="Trello token" autoComplete="off" />
