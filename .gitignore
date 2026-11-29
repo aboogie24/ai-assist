@@ -12,3 +12,8 @@ apps/server/data/
 
 # Placeholder folder Docker creates when no Obsidian vault is set
 /data/
+
+# A filled-in copy of an example secrets file. Never commit real keys.
+secrets.yaml
+*.secrets.yaml
+!secrets.example.yaml
