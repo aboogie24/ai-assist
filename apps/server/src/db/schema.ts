@@ -24,6 +24,8 @@ export const users = pgTable('users', {
   noticeAt: text('notice_at').default('15:00'),
   // The owner's local date she last did that, so it happens once a day even across restarts.
   lastNoticeDay: text('last_notice_day'),
+  // Whether she may search the web and read pages. Off until the owner turns it on: queries leave the server.
+  webAccess: boolean('web_access').notNull().default(false),
   createdAt: createdAt(),
 });
 
@@ -64,6 +66,8 @@ export const messages = pgTable(
     withheldPrivate: integer('withheld_private').notNull().default(0),
     // Uploaded files the owner attached to this message.
     fileIds: jsonb('file_ids').$type<string[]>().notNull().default([]),
+    // What this reply took from the web: how many searches and pages, and the pages it rests on. Null: it did not use the web.
+    web: jsonb('web').$type<{ searches: number; fetches: number; sources: { url: string; title: string }[] }>(),
     createdAt: createdAt(),
   },
   (t) => [index('messages_conversation_idx').on(t.conversationId, t.createdAt)],
@@ -119,6 +123,10 @@ export const modelCalls = pgTable(
     privateSent: integer('private_sent').notNull().default(0),
     // How many notes and cards from connected sources went with the call.
     itemsSent: integer('items_sent').notNull().default(0),
+    // The web: counts, and every query and address in order, so the owner can see exactly what left for the web.
+    webSearches: integer('web_searches').notNull().default(0),
+    webFetches: integer('web_fetches').notNull().default(0),
+    webLog: jsonb('web_log').$type<{ kind: 'search' | 'fetch'; text: string }[]>().notNull().default([]),
     createdAt: createdAt(),
   },
   (t) => [index('model_calls_user_idx').on(t.userId, t.createdAt)],

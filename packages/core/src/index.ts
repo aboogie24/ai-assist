@@ -97,6 +97,8 @@ export const ChatInput = z
     entityId: z.union([z.string().uuid(), z.literal('me')]).optional(),
     /** The time zone of the device sending this, so "tomorrow at 3" means the owner's 3. */
     timezone: z.string().max(64).optional(),
+    /** The web for this one message: true to use it, false to stay off it. Left out, she decides. Ignored unless web access is on under Me. */
+    web: z.boolean().optional(),
   })
   .refine((v) => Boolean(v.text) !== Boolean(v.retryOf), { message: 'Send either text or retryOf.' });
 export type ChatInput = z.infer<typeof ChatInput>;
@@ -134,6 +136,14 @@ export const Action = z.object({
 });
 export type Action = z.infer<typeof Action>;
 
+/** What a reply took from the web. */
+export const WebUse = z.object({
+  searches: z.number(),
+  fetches: z.number(),
+  sources: z.array(z.object({ url: z.string(), title: z.string() })),
+});
+export type WebUse = z.infer<typeof WebUse>;
+
 export const ChatMessage = z.object({
   id: z.string(),
   role: z.enum(['user', 'assistant']),
@@ -145,6 +155,8 @@ export const ChatMessage = z.object({
   files: z.array(FileRef).default([]),
   /** Actions this reply proposed. */
   actions: z.array(Action).default([]),
+  /** Set when this reply searched the web or read a page. */
+  web: WebUse.nullable().default(null),
   createdAt: z.string(),
 });
 export type ChatMessage = z.infer<typeof ChatMessage>;
@@ -165,8 +177,12 @@ export const ChatEvent = z.discriminatedUnion('type', [
     model: z.string(),
     withheldPrivate: z.number(),
     notice: z.string().nullable(),
+    /** True when this reply is allowed to use the web. */
+    web: z.boolean().default(false),
   }),
   z.object({ type: z.literal('delta'), text: z.string() }),
+  /** A search or a page read is starting. `text` is the query or the address. */
+  z.object({ type: z.literal('web'), kind: z.enum(['search', 'fetch']), text: z.string() }),
   z.object({ type: z.literal('done'), message: ChatMessage, costUsd: z.number() }),
   z.object({ type: z.literal('memory'), changes: z.array(MemoryChange) }),
   z.object({ type: z.literal('error'), message: z.string() }),
@@ -210,9 +226,24 @@ export const ModelCall = z.object({
   privateSent: z.number(),
   /** Notes and cards from connected sources sent with the call. */
   itemsSent: z.number().default(0),
+  webSearches: z.number().default(0),
+  webFetches: z.number().default(0),
+  /** Every search query and every address read during the call, in order. */
+  webLog: z.array(z.object({ kind: z.enum(['search', 'fetch']), text: z.string() })).default([]),
   createdAt: z.string(),
 });
 export type ModelCall = z.infer<typeof ModelCall>;
+
+/** Me → Connections: whether she may use the web. */
+export const WebSettings = z.object({
+  enabled: z.boolean(),
+  /** False when no model is connected, so there is nothing to search with. */
+  available: z.boolean(),
+  /** The most searches, and separately pages read, in one reply. */
+  maxUses: z.number(),
+  blockedDomains: z.array(z.string()),
+});
+export type WebSettings = z.infer<typeof WebSettings>;
 
 export const UsageSummary = z.object({
   /** Which provider is active: "anthropic", "mock", or null when no API key is configured. */
@@ -645,6 +676,8 @@ export function createClient(opts: ClientOptions) {
     backups: () => call(BackupStatus, 'GET', '/backups'),
     /** Takes a backup now and waits for it to be verified. */
     runBackup: () => call(BackupStatus, 'POST', '/backups/run'),
+    webAccess: () => call(WebSettings, 'GET', '/web'),
+    setWebAccess: (enabled: boolean) => call(WebSettings, 'PUT', '/web', { enabled }),
     proactive: () => call(ProactiveSettings, 'GET', '/proactive'),
     setProactive: (patch: ProactivePatch) => call(ProactiveSettings, 'PUT', '/proactive', patch),
     checkProactive: () => call(z.object({ added: z.number() }), 'POST', '/proactive/check'),

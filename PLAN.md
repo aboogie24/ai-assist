@@ -115,6 +115,8 @@ Before any cloud call, the context builder checks each memory it wants to includ
 
 **Embeddings rule (agreed).** A cloud embeddings API sees the full text of whatever it indexes, so: `normal` items are embedded in the cloud; `private` items are indexed by keyword and entity links only (no embedding) until you approve them or a local embedding model is added.
 
+**Web access (built).** A reply may use Anthropic's server-side web search and web fetch tools when the owner has turned web access on and the message needs it (their choice for the message, an address in it, or the router's judgement, in that order; `webTurn` in `apps/server/src/web.ts`). The gate treats a web reply as its own class: no private facts, items or conclusions, no action proposals, and the extractor does not see the reply. The plain tool versions are used so every search and fetch is a direct call that can be logged; the newer versions filter results in a sandbox, which saves tokens but hides the individual calls. Not built: a self-hosted search for use with a local model, per-site allow lists in the UI, and web use from the phone's settings (the phone follows the server setting and shows the answer without the source list).
+
 ### 3.6 Persona and voice
 
 - **Persona.** One system prompt defines who she is: a smart, intelligent Black woman, warm, direct, and good-humoured. It is used with every model so she sounds the same whichever one answers.

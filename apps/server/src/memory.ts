@@ -148,13 +148,14 @@ ${input.assistantReply.slice(0, 2000)}
 Return the memory changes.`;
 }
 
-export const Classification = z.object({ taskClass: z.enum(['deep', 'general', 'quick']) });
+export const Classification = z.object({ taskClass: z.enum(['deep', 'general', 'quick']), web: z.boolean() });
 
 export const CLASSIFY_SYSTEM = `You route messages for a personal assistant to the right size of model. Output JSON only.
 - "quick": greetings, thanks, one-line lookups from memory, simple acknowledgements such as "remember that...".
 - "general": ordinary conversation, advice, drafting, summarising, everyday planning. This is the default.
 - "deep": hard multi-step reasoning, complex planning or analysis, long documents, difficult technical or strategic problems, or when the owner asks to think hard.
-When unsure, choose "general".`;
+When unsure, choose "general".
+Also say whether answering needs the public web. "web" is true only for things that change or that the assistant could not know: news, prices, weather, scores, schedules, opening hours, recent releases, or looking up a specific company, product, place or page. It is false for anything about the owner's own life, memories, notes, calendar, mail or tasks, for requests to do something (add an event, draft an email), and for advice, writing or reasoning that needs no fresh facts. When unsure, false.`;
 
 /** Collapses whitespace and case so near-identical facts are not saved twice. */
 export const normalize = (text: string) => text.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();

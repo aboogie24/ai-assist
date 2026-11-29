@@ -36,13 +36,19 @@ export const PRICES: Record<string, { input: number; output: number }> = {
 export interface Usage {
   inputTokens: number;
   outputTokens: number;
+  /** Web searches the provider ran for this call. They are billed per search, on top of tokens. */
+  webSearches?: number;
 }
+
+/** USD per web search. Reading a page costs only the tokens of what was read. An estimate for the local ledger. */
+export const WEB_SEARCH_USD = 0.01;
 
 /** Estimated cost of one call. Unknown models cost 0 here; the ledger still records their tokens. */
 export function costUsd(model: string, usage: Usage): number {
   const price = PRICES[model];
-  if (!price) return 0;
-  return (usage.inputTokens * price.input + usage.outputTokens * price.output) / 1_000_000;
+  const searches = (usage.webSearches ?? 0) * WEB_SEARCH_USD;
+  if (!price) return searches;
+  return (usage.inputTokens * price.input + usage.outputTokens * price.output) / 1_000_000 + searches;
 }
 
 export interface Decision {

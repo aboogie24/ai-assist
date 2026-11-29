@@ -1,11 +1,12 @@
 'use client';
 
-import type { Action, ChatInput, FileInfo, FileRef, MemoryChange, StreamItem, TaskClass, User } from '@ai-assist/core';
+import type { Action, ChatInput, FileInfo, FileRef, MemoryChange, StreamItem, TaskClass, User, WebUse } from '@ai-assist/core';
 import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState, type DragEvent, type FormEvent, type KeyboardEvent } from 'react';
 import { ActionCard } from './actions';
 import { Nudges } from './proactive';
 import { api, errorText } from './api';
 import { Presence } from './presence';
+import { shortUrl, Sources } from './webaccess';
 
 /** A message on the timeline, either loaded from the server or being written right now. */
 export interface MessageRow {
@@ -25,6 +26,10 @@ export interface MessageRow {
   changes: MemoryChange[];
   /** What this reply proposed to do. */
   actions: Action[];
+  /** What this reply took from the web, once it is finished. */
+  web: WebUse | null;
+  /** While it is being written: what she is searching for or reading right now. */
+  webStep: string | null;
   /** Ids of changes the owner has undone from the chip. */
   undone: string[];
   pending: boolean;
@@ -64,6 +69,8 @@ const blank = (role: MessageRow['role'], content = '', files: FileRef[] = []): M
   files,
   changes: [],
   actions: [],
+  web: null,
+  webStep: null,
   undone: [],
   pending: role === 'assistant',
   error: null,
@@ -81,6 +88,7 @@ const fromServer = (item: StreamItem): Row =>
         taskClass: item.message.taskClass,
         withheldPrivate: item.message.withheldPrivate,
         actions: item.message.actions ?? [],
+        web: item.message.web ?? null,
         pending: false,
       }
     : { ...item, key: `${item.kind}-${item.id}` };
@@ -168,6 +176,14 @@ export function Stream({
   const [loadingMore, setLoadingMore] = useState(false);
   const [draft, setDraft] = useState('');
   const [taskClass, setTaskClass] = useState<NonNullable<ChatInput['taskClass']>>('auto');
+  /** Whether web access is on under Me, and the owner's choice for the next message. */
+  const [webOn, setWebOn] = useState(false);
+  const [webChoice, setWebChoice] = useState<'auto' | 'on' | 'off'>('auto');
+  useEffect(() => {
+    if (!active) return;
+    api.webAccess().then((s) => setWebOn(s.enabled && s.available), () => setWebOn(false));
+  }, [active]);
+  const web = webOn && webChoice !== 'auto' ? webChoice === 'on' : undefined;
   const [attached, setAttached] = useState<FileInfo[]>([]);
   const [about, setAbout] = useState<About | null>(null);
   const [busy, setBusy] = useState(false);
@@ -288,10 +304,12 @@ export function Stream({
             freshRef.current = false;
             if (userKey && event.userMessageId) patch(userKey, (r) => ({ ...r, id: event.userMessageId, conversationId: event.conversationId }));
             patch(replyKey, (r) => ({ ...r, conversationId: event.conversationId, model: event.model, taskClass: event.taskClass, withheldPrivate: event.withheldPrivate, notice: event.notice }));
+          } else if (event.type === 'web') {
+            patch(replyKey, (r) => ({ ...r, webStep: event.kind === 'search' ? `Searching the web for “${event.text.slice(0, 80)}”` : `Reading ${shortUrl(event.text)}` }));
           } else if (event.type === 'delta') {
             patch(replyKey, (r) => ({ ...r, content: r.content + event.text }));
           } else if (event.type === 'done') {
-            patch(replyKey, (r) => ({ ...r, id: event.message.id, at: event.message.createdAt, content: event.message.content, model: event.message.model, actions: event.message.actions, pending: false }));
+            patch(replyKey, (r) => ({ ...r, id: event.message.id, at: event.message.createdAt, content: event.message.content, model: event.message.model, actions: event.message.actions, web: event.message.web ?? null, webStep: null, pending: false }));
             activity.current?.();
           } else if (event.type === 'memory') {
             patch(replyKey, (r) => ({ ...r, changes: event.changes }));
@@ -320,10 +338,10 @@ export function Stream({
       const mine = blank('user', text, files.map((f) => ({ id: f.id, name: f.name })));
       const reply = blank('assistant');
       setRows((all) => [...all, mine, reply]);
-      void run({ conversationId: convRef.current ?? undefined, text, taskClass, timezone: deviceZone(), fileIds: files.length ? files.map((f) => f.id) : undefined, brief: options.brief || undefined, review: options.review || undefined, entityId: options.brief || options.review ? undefined : scope?.id }, reply.key, mine.key);
+      void run({ conversationId: convRef.current ?? undefined, text, taskClass, web: options.brief || options.review ? undefined : web, timezone: deviceZone(), fileIds: files.length ? files.map((f) => f.id) : undefined, brief: options.brief || undefined, review: options.review || undefined, entityId: options.brief || options.review ? undefined : scope?.id }, reply.key, mine.key);
       return reply.key;
     },
-    [busy, run, taskClass, scope],
+    [busy, run, taskClass, scope, web],
   );
 
   // A review asked for on the Atlas is said here, so it lands on the timeline like anything else.
@@ -551,6 +569,7 @@ export function Stream({
                       <div className="who">{row.role === 'user' ? 'You' : 'Nefertiti'}</div>
                       <div className="bubble">
                         {row.content || (row.pending ? <span className="typing">…</span> : null)}
+                        {row.pending && row.webStep && <div className="webstep">{row.webStep}…</div>}
                         {row.error && <p className="error" role="alert">{row.error}</p>}
                       </div>
                       {row.files.length > 0 && (
@@ -573,10 +592,11 @@ export function Stream({
                           {row.notice && <span> · {row.notice}</span>}
                         </div>
                       )}
+                      {row.role === 'assistant' && row.web && !row.pending && <Sources web={row.web} />}
                       {row.role === 'assistant' && row.withheldPrivate > 0 && !row.pending && (
                         <div className="gate">
                           <span>
-                            I held back {row.withheldPrivate} private {row.withheldPrivate === 1 ? 'memory or note' : 'memories or notes'} for this answer.
+                            I held back {row.withheldPrivate} private {row.withheldPrivate === 1 ? 'memory or note' : 'memories or notes'} for this answer.{row.web ? ' Using them means answering again without the web.' : ''}
                           </span>
                           {row.key === lastMessageKey && row.id && (
                             <button className="chip gold" disabled={busy} onClick={() => allowPrivate(row)}>
@@ -721,6 +741,16 @@ export function Stream({
               ))}
             </select>
           </label>
+          {webOn && (
+            <label className="inline" title="Auto: I use the web when the question needs it. A reply that uses the web never sees private memories and cannot propose actions.">
+              Web
+              <select value={webChoice} onChange={(e) => setWebChoice(e.target.value as typeof webChoice)}>
+                <option value="auto">Auto</option>
+                <option value="on">On</option>
+                <option value="off">Off</option>
+              </select>
+            </label>
+          )}
           {!chat && rows.some((r) => r.kind === 'message') && !freshNote && (
             <button type="button" className="btn ghost sm" onClick={startFresh} disabled={busy}>
               New thread
