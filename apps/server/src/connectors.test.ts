@@ -4,7 +4,7 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
-import { createTrello, itemsBlock, loadSecretsKey, readVault, seal, searchTerms, SourceError, unseal, vaultAvailable } from './connectors.ts';
+import { createTrello, itemsBlock, loadSecretsKey, readVault, seal, searchTerms, SourceError, trelloFromEnv, unseal, vaultAvailable } from './connectors.ts';
 
 test('secrets round-trip and fail with the wrong key or a changed value', () => {
   const key = randomBytes(32);
@@ -106,4 +106,19 @@ test('itemsBlock fences items, keeps to the budget and cannot be closed early', 
 test('searchTerms keeps only plain words', () => {
   assert.equal(searchTerms(new Set(['passport', 'renew', "o'brien", 'a|b', ''])), 'passport | renew');
   assert.equal(searchTerms([]), '');
+});
+
+test('Trello from the environment needs both values, well formed, and never echoes them', () => {
+  const key = '0123456789abcdef0123456789abcdef';
+  const token = `ATTA${'a'.repeat(72)}`;
+  assert.deepEqual(trelloFromEnv('', ''), { creds: null, problem: null });
+  assert.deepEqual(trelloFromEnv(key, token), { creds: { key, token }, problem: null });
+  assert.match(trelloFromEnv(key, '').problem ?? '', /TRELLO_TOKEN is not set/);
+  assert.match(trelloFromEnv('', token).problem ?? '', /TRELLO_API_KEY is not set/);
+  // An Atlassian account token has punctuation a Trello token never has.
+  const wrong = trelloFromEnv(key, 'ATATT3xFfGF0-abc_def=1234567890abcdefghij');
+  assert.equal(wrong.creds, null);
+  assert.match(wrong.problem ?? '', /Atlassian/);
+  assert.ok(!wrong.problem!.includes('ATATT3x'));
+  assert.match(trelloFromEnv('short', token).problem ?? '', /TRELLO_API_KEY does not look/);
 });

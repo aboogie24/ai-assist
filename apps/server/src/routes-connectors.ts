@@ -4,9 +4,9 @@ import { randomBytes } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { calendarEvent, pickList, rawEmail, zonedInstant, type ActionKind, type CardPayload, type EmailPayload, type EventPayload } from './actions.ts';
-import { createTrello, loadSecretsKey, readVault, seal, SourceError, unseal, vaultAvailable, type RawItem } from './connectors.ts';
+import { createTrello, loadSecretsKey, readVault, seal, SourceError, trelloFromEnv, unseal, vaultAvailable, type RawItem } from './connectors.ts';
 import type { Db } from './db/index.ts';
-import { connectors, items } from './db/schema.ts';
+import { connectors, items, users } from './db/schema.ts';
 import { HttpError, type Ctx } from './http.ts';
 import { finalSensitivity, redact } from './memory.ts';
 
@@ -40,7 +40,18 @@ export async function connectorRoutes(app: FastifyInstance, ctx: Ctx) {
   const key = await loadSecretsKey(env.secretsKey, env.filesDir);
   const syncing = new Set<string>();
 
+  // Trello from the environment (TRELLO_API_KEY and TRELLO_TOKEN). When set, those are the key and token in use,
+  // nothing about them is stored in the database, and the connection is made for the owner without the form.
+  const envTrello = trelloFromEnv(env.trelloApiKey, env.trelloToken);
+  if (envTrello.problem) app.log.warn(`Trello is not connected from the environment: ${envTrello.problem}`);
+  async function ensureEnvTrello(userId: string) {
+    if (!envTrello.creds) return;
+    const existing = await db.select({ id: connectors.id }).from(connectors).where(and(eq(connectors.userId, userId), eq(connectors.kind, 'trello'))).limit(1);
+    if (existing.length === 0) await db.insert(connectors).values({ userId, kind: 'trello', name: NAMES.trello, secret: null, defaultSensitivity: 'normal' });
+  }
+
   function trelloFor(row: ConnectorRow) {
+    if (envTrello.creds) return (ctx.trelloFactory ?? createTrello)(envTrello.creds);
     if (!row.secret) throw new SourceError('The Trello key and token are missing. Remove this connection and add it again.');
     let parsed: { key: string; token: string };
     try {
@@ -149,8 +160,10 @@ export async function connectorRoutes(app: FastifyInstance, ctx: Ctx) {
 
   app.get('/connectors', async (req): Promise<ConnectorsPage> => {
     const user = await ctx.requireUser(req);
+    await ensureEnvTrello(user.id);
     const rows = await db.select().from(connectors).where(eq(connectors.userId, user.id)).orderBy(connectors.createdAt);
     return {
+      trelloEnv: { used: Boolean(envTrello.creds), problem: envTrello.problem },
       vaultAvailable: await vaultAvailable(env.vaultDir),
       connectors: await Promise.all(rows.map((r) => toInfo(db, r))),
       google: { configured: Boolean(ctx.google), redirectUri: env.googleRedirectUrl },
@@ -289,6 +302,7 @@ export async function connectorRoutes(app: FastifyInstance, ctx: Ctx) {
   app.delete<{ Params: { id: string } }>('/connectors/:id', async (req) => {
     const user = await ctx.requireUser(req);
     const row = await find(user.id, req.params.id);
+    if (row.kind === 'trello' && envTrello.creds) throw new HttpError(409, 'from_environment', 'Trello is connected from the server’s settings. Remove TRELLO_API_KEY and TRELLO_TOKEN from .env and restart, then disconnect it here.');
     await db.delete(connectors).where(eq(connectors.id, row.id));
     return { ok: true };
   });
@@ -379,6 +393,13 @@ export async function connectorRoutes(app: FastifyInstance, ctx: Ctx) {
   };
 
   // Keep everything fresh in the background. One pass at a time; errors are recorded on the connection.
+  // An owner who already exists gets the environment's Trello connection at startup, without opening Me first.
+  try {
+    for (const u of await db.select({ id: users.id }).from(users)) await ensureEnvTrello(u.id);
+  } catch (err) {
+    app.log.warn({ err }, 'could not set up Trello from the environment');
+  }
+
   const timer = setInterval(async () => {
     try {
       for (const row of await db.select().from(connectors)) await sync(row);

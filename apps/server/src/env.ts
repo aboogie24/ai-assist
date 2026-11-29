@@ -42,6 +42,9 @@ export const env = {
   // Encrypts connector tokens in the database. If unset, a key is made once and kept in FILES_DIR.
   // "mock" swaps Trello for a pretend account with two boards (testing only).
   trelloMode: process.env.TRELLO_MODE || 'live',
+  // Optional: connect Trello from here instead of pasting the key and token under Me. Both must be set.
+  trelloApiKey: (process.env.TRELLO_API_KEY || '').trim(),
+  trelloToken: (process.env.TRELLO_TOKEN || '').trim(),
   // Google Calendar and Gmail use your own OAuth client. "mock" swaps in a pretend account (testing only).
   googleClientId: process.env.GOOGLE_CLIENT_ID || '',
   googleClientSecret: process.env.GOOGLE_CLIENT_SECRET || '',

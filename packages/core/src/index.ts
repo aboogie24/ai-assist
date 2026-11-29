@@ -305,6 +305,8 @@ export const ConnectorsPage = z.object({
   connectors: z.array(ConnectorInfo),
   /** Whether a Google OAuth client is set up on the server, and the redirect address it must allow. */
   google: z.object({ configured: z.boolean(), redirectUri: z.string() }).default({ configured: false, redirectUri: '' }),
+  /** Trello set up in the server's environment: whether it is, and what is wrong with the values if they cannot be used. */
+  trelloEnv: z.object({ used: z.boolean(), problem: z.string().nullable() }).default({ used: false, problem: null }),
 });
 export type ConnectorsPage = z.infer<typeof ConnectorsPage>;
 
