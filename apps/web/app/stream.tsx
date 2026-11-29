@@ -2,6 +2,7 @@
 
 import type { ChatInput, FileInfo, FileRef, MemoryChange, StreamItem, TaskClass, User } from '@ai-assist/core';
 import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState, type DragEvent, type FormEvent, type KeyboardEvent } from 'react';
+import { Nudges } from './proactive';
 import { api, errorText } from './api';
 import { Presence } from './presence';
 
@@ -390,6 +391,7 @@ export function Stream({
       }}
       onDrop={onDrop}
     >
+      <Nudges active={active} onFresh={() => void load()} />
       <div
         className="thread"
         ref={threadRef}

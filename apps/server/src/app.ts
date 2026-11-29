@@ -1,3 +1,4 @@
+import { randomBytes, timingSafeEqual } from 'node:crypto';
 import cookie from '@fastify/cookie';
 import multipart from '@fastify/multipart';
 import { LoginInput, SESSION_COOKIE, SetupInput, type Health, type Session, type User } from '@ai-assist/core';
@@ -13,6 +14,7 @@ import { HttpError, type Ctx } from './http.ts';
 import { createMockTrello } from './connectors.ts';
 import { createGoogle, createMockGoogle } from './google.ts';
 import { atlasRoutes } from './routes-atlas.ts';
+import { proactiveRoutes } from './routes-proactive.ts';
 import { chatRoutes } from './routes-chat.ts';
 import { connectorRoutes } from './routes-connectors.ts';
 import { memoryRoutes } from './routes-memory.ts';
@@ -66,9 +68,21 @@ export async function buildApp({ db, sql, env }: { db: Db; sql: Sql; env: Env })
     return req.cookies[SESSION_COOKIE] ?? null;
   }
 
+  // The scheduler asks for briefs through the chat route, as the owner. It proves who it is with a secret made
+  // at start-up and never stored or sent anywhere, so nothing outside this process can use it.
+  const internalSecret = randomBytes(32).toString('hex');
+  const internalToken = (userId: string) => `internal.${internalSecret}.${userId}`;
+
   async function currentUser(req: FastifyRequest) {
     const token = readToken(req);
     if (!token) return null;
+    if (token.startsWith('internal.')) {
+      const [, secret, userId] = token.split('.');
+      const given = Buffer.from(secret ?? '');
+      const real = Buffer.from(internalSecret);
+      if (given.length !== real.length || !timingSafeEqual(given, real) || !userId) return null;
+      return (await db.select().from(users).where(eq(users.id, userId)).limit(1))[0] ?? null;
+    }
     const rows = await db
       .select({ user: users })
       .from(sessions)
@@ -176,6 +190,7 @@ export async function buildApp({ db, sql, env }: { db: Db; sql: Sql; env: Env })
   voiceRoutes(app, ctx);
   await connectorRoutes(app, ctx);
   atlasRoutes(app, ctx);
+  proactiveRoutes(app, { ...ctx, internalToken });
 
   return app;
 }
