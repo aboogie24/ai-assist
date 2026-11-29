@@ -89,6 +89,10 @@ export const ChatInput = z
     fileIds: z.array(z.string().uuid()).max(5).optional(),
     /** Ask for a brief: she is given what is due soon and what changed lately in the connected sources. */
     brief: z.boolean().optional(),
+    /** Ask for a review of the last week: what it was about, what is slipping, what to put first. */
+    review: z.boolean().optional(),
+    /** Scope this message to one entity on the Atlas: what mentions it comes first. */
+    entityId: z.string().uuid().optional(),
   })
   .refine((v) => Boolean(v.text) !== Boolean(v.retryOf), { message: 'Send either text or retryOf.' });
 export type ChatInput = z.infer<typeof ChatInput>;
@@ -276,6 +280,33 @@ export const ItemInfo = z.object({
 });
 export type ItemInfo = z.infer<typeof ItemInfo>;
 
+// ---------- Phase 4: the Atlas ----------
+
+export const EntityKind = z.enum(['person', 'project', 'topic', 'place', 'org']);
+export type EntityKind = z.infer<typeof EntityKind>;
+
+export const AtlasNode = z.object({ id: z.string(), name: z.string(), kind: EntityKind, factCount: z.number(), itemCount: z.number() });
+export type AtlasNode = z.infer<typeof AtlasNode>;
+
+export const Atlas = z.object({
+  nodes: z.array(AtlasNode),
+  /** Two entities mentioned by the same memory or item; weight is how many times. */
+  edges: z.array(z.object({ a: z.string(), b: z.string(), weight: z.number() })),
+});
+export type Atlas = z.infer<typeof Atlas>;
+
+export const EntityDetail = z.object({
+  node: AtlasNode,
+  aliases: z.array(z.string()),
+  facts: z.array(z.object({ id: z.string(), text: z.string(), subject: z.string(), sensitivity: Sensitivity })),
+  items: z.array(ItemInfo),
+  related: z.array(z.object({ id: z.string(), name: z.string(), kind: EntityKind, weight: z.number() })),
+});
+export type EntityDetail = z.infer<typeof EntityDetail>;
+
+export const EntityPatch = z.object({ name: z.string().trim().min(2).max(60).optional(), kind: EntityKind.optional(), hidden: z.boolean().optional() });
+export type EntityPatch = z.infer<typeof EntityPatch>;
+
 export class ApiError extends Error {
   constructor(
     public status: number,
@@ -376,6 +407,12 @@ export function createClient(opts: ClientOptions) {
     startGoogle: (kind: 'gcal' | 'gmail') => call(z.object({ url: z.string() }), 'POST', '/connectors/google/start', { kind }),
     trelloBoards: (id: string) => call(z.array(TrelloBoardChoice), 'GET', `/connectors/${id}/boards`),
     items: (q?: string) => call(z.array(ItemInfo), 'GET', `/items${q ? `?q=${encodeURIComponent(q)}` : ''}`),
+
+    atlas: () => call(Atlas, 'GET', '/atlas'),
+    /** Asks the model to look for new people, projects and topics, then re-links everything. */
+    rebuildAtlas: () => call(Atlas, 'POST', '/atlas/rebuild'),
+    entity: (id: string) => call(EntityDetail, 'GET', `/atlas/${id}`),
+    updateEntity: (id: string, patch: EntityPatch) => call(AtlasNode, 'PATCH', `/atlas/${id}`, patch),
 
     voice: () => call(VoiceStatus, 'GET', '/voice'),
     voices: () => call(z.array(Voice), 'GET', '/voice/voices'),

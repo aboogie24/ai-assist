@@ -1,13 +1,15 @@
 import { ChatInput, type ChatEvent } from '@ai-assist/core';
 import { decide, describeProviderError, type TaskClass } from '@ai-assist/router';
-import { and, asc, desc, eq, sql as dsql } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, inArray, isNull, sql as dsql } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
 import { itemsBlock, searchTerms } from './connectors.ts';
-import { connectors, conversations, items, messages } from './db/schema.ts';
+import { WEEK_INSTRUCTIONS } from './atlas.ts';
+import { connectors, conversations, factHistory, facts, items, messages } from './db/schema.ts';
 import { fileBlock, MAX_PROMPT_FILE_TEXT } from './files.ts';
 import { HttpError, type Ctx } from './http.ts';
 import { CLASSIFY_SYSTEM, Classification, EXTRACT_SYSTEM, Extraction, extractionPrompt, redact, selectFacts, tokens } from './memory.ts';
 import { PERSONA, memoryBlock, sourcesBlock } from './persona.ts';
+import { entityScope } from './routes-atlas.ts';
 import { filesByIds } from './routes-stream.ts';
 import { activeFacts, applyExtraction, logCall, monthSpendUsd, toMessages } from './store.ts';
 
@@ -93,7 +95,8 @@ export function chatRoutes(app: FastifyInstance, ctx: Ctx) {
     if (!lastUser || lastUser.role !== 'user') throw new HttpError(409, 'nothing_to_answer', 'There is no message to answer.');
 
     // ----- route: classify, then let the budget have its say -----
-    const forced = input.taskClass && input.taskClass !== 'auto' ? input.taskClass : null;
+    // A week's review is the kind of thinking the deep model is for; the budget rules still apply.
+    const forced = input.taskClass && input.taskClass !== 'auto' ? input.taskClass : input.review ? 'deep' : null;
     const spent = await monthSpendUsd(db, user.id);
     let wanted: TaskClass = forced ?? 'general';
     if (!forced && (env.monthlyBudgetUsd <= 0 || spent < env.monthlyBudgetUsd)) {
@@ -120,14 +123,42 @@ export function chatRoutes(app: FastifyInstance, ctx: Ctx) {
     // ----- memory: choose what she is told, holding back private facts unless approved -----
     const all = await activeFacts(db, user.id);
     const recentText = recent.slice(-3).map((m) => m.content).join('\n');
-    const { send: sentFacts, withheld } = selectFacts(all, recentText, Boolean(input.allowPrivate));
+    const picked = selectFacts(all, recentText, Boolean(input.allowPrivate));
+    let sentFacts = picked.send;
+    let withheld = picked.withheld;
+
+    // ----- Atlas: a conversation scoped to one person, project or topic puts what mentions it first -----
+    const scope = input.entityId ? await entityScope(db, user.id, input.entityId) : null;
+    if (input.entityId && !scope) throw new HttpError(404, 'not_found', 'That is no longer on the map.');
+    if (scope) {
+      const about = all.filter((f) => scope.factIds.has(f.id));
+      const first = about.filter((f) => input.allowPrivate || f.sensitivity === 'normal');
+      const ids = new Set(first.map((f) => f.id));
+      sentFacts = [...first, ...sentFacts.filter((f) => !ids.has(f.id))].slice(0, 150);
+      if (!input.allowPrivate) {
+        const held = new Set(withheld.map((f) => f.id));
+        withheld = [...withheld, ...about.filter((f) => f.sensitivity === 'private' && !held.has(f.id))];
+      }
+    }
     const privateFactsSent = sentFacts.filter((f) => f.sensitivity === 'private').length;
 
     // ----- connected sources: notes and cards that match the message, under the same privacy gate -----
     const itemCols = { i: items, source: connectors.name };
     const fromItems = () => db.select(itemCols).from(items).innerJoin(connectors, eq(connectors.id, items.connectorId));
     let found: { i: typeof items.$inferSelect; source: string }[] = [];
-    if (input.brief) {
+    if (input.review) {
+      // A review looks both ways: what changed or arrived in the last week, and what is on the calendar or due in the next.
+      const changed = await fromItems()
+        .where(and(eq(items.userId, user.id), dsql`${items.sourceUpdatedAt} > now() - interval '7 days'`, dsql`${items.kind} <> 'event'`))
+        .orderBy(desc(items.sourceUpdatedAt))
+        .limit(25);
+      const ahead = await fromItems()
+        .where(and(eq(items.userId, user.id), eq(items.done, false), dsql`${items.dueAt} < now() + interval '7 days'`, dsql`${items.dueAt} > now() - interval '30 days'`, dsql`(${items.kind} <> 'event' or ${items.dueAt} > now() - interval '7 days')`))
+        .orderBy(asc(items.dueAt))
+        .limit(BRIEF_DUE_LIMIT);
+      const seen = new Set(ahead.map((r) => r.i.id));
+      found = [...ahead, ...changed.filter((r) => !seen.has(r.i.id))];
+    } else if (input.brief) {
       // A brief is built from what is due (or overdue) in the next week and what changed in the last three days.
       const due = await fromItems()
         .where(and(eq(items.userId, user.id), eq(items.done, false), dsql`${items.dueAt} < now() + interval '7 days'`, dsql`${items.dueAt} > now() - interval '30 days'`, dsql`(${items.kind} <> 'event' or ${items.dueAt} > now() - interval '2 hours')`))
@@ -150,18 +181,58 @@ export function chatRoutes(app: FastifyInstance, ctx: Ctx) {
           .limit(ITEM_LIMIT * 3);
       }
     }
-    const allowed = found.filter((r) => input.allowPrivate || r.i.sensitivity === 'normal').slice(0, input.brief ? BRIEF_DUE_LIMIT + BRIEF_RECENT_LIMIT : ITEM_LIMIT);
+    if (scope && scope.itemIds.size) {
+      const about = await fromItems()
+        .where(and(eq(items.userId, user.id), inArray(items.id, [...scope.itemIds].slice(0, 500))))
+        .orderBy(desc(items.sourceUpdatedAt))
+        .limit(ITEM_LIMIT);
+      const seen = new Set(about.map((r) => r.i.id));
+      found = [...about, ...found.filter((r) => !seen.has(r.i.id))];
+    }
+    const wide = Boolean(input.brief || input.review);
+    const allowed = found.filter((r) => input.allowPrivate || r.i.sensitivity === 'normal').slice(0, wide ? BRIEF_DUE_LIMIT + BRIEF_RECENT_LIMIT : scope ? ITEM_LIMIT + 4 : ITEM_LIMIT);
     const withheldItems = input.allowPrivate ? 0 : found.filter((r) => r.i.sensitivity === 'private').length;
     const withheldTotal = withheld.length + withheldItems;
     const privateSent = privateFactsSent + allowed.filter((r) => r.i.sensitivity === 'private').length;
     const { block: sourceBlock } = itemsBlock(allowed.map((r) => ({ ...r.i, source: r.source })));
     const connected = (await db.select({ name: connectors.name }).from(connectors).where(eq(connectors.userId, user.id))).map((c) => c.name);
 
+    // ----- weekly review: what memory learned or changed, and what was talked about. Private memories only with approval. -----
+    let weekBlock = '';
+    let weekPrivateHeld = 0;
+    if (input.review) {
+      const since = new Date(Date.now() - 7 * 86_400_000);
+      const changes = await db
+        .select({ change: factHistory.change, at: factHistory.createdAt, text: facts.text, subject: facts.subject, sensitivity: facts.sensitivity })
+        .from(factHistory)
+        .innerJoin(facts, eq(facts.id, factHistory.factId))
+        .where(and(eq(facts.userId, user.id), isNull(facts.deletedAt), gt(factHistory.createdAt, since)))
+        .orderBy(desc(factHistory.createdAt))
+        .limit(80);
+      const shown = changes.filter((c) => input.allowPrivate || c.sensitivity === 'normal');
+      weekPrivateHeld = changes.length - shown.length;
+      const threads = await db.select({ title: conversations.title, at: conversations.updatedAt }).from(conversations).where(and(eq(conversations.userId, user.id), gt(conversations.updatedAt, since))).orderBy(desc(conversations.updatedAt)).limit(30);
+      weekBlock = [
+        WEEK_INSTRUCTIONS,
+        '',
+        'Memory changes in the last seven days:',
+        ...(shown.length ? shown.map((c) => `- ${c.at.toISOString().slice(0, 10)} ${c.change}: ${c.subject === 'You' ? '' : `[${c.subject}] `}${c.text}`) : ['(none)']),
+        '',
+        'What they talked to you about (how each conversation opened):',
+        ...(threads.length ? threads.map((t) => `- ${t.at.toISOString().slice(0, 10)} ${t.title}`) : ['(nothing)']),
+      ].join('\n');
+    }
+    const withheldAll = withheldTotal + weekPrivateHeld;
+
     const system = [
       PERSONA,
-      memoryBlock({ facts: sentFacts, withheldPrivate: withheldTotal, ownerName: user.name, now: new Date() }),
-      sourcesBlock({ connected, block: sourceBlock, count: allowed.length, brief: Boolean(input.brief) }),
-    ].join('\n\n');
+      memoryBlock({ facts: sentFacts, withheldPrivate: withheldAll, ownerName: user.name, now: new Date() }),
+      scope ? `This conversation is about ${scope.name} (a ${scope.kind} on their map). What they have told you about it comes first in your memory, and their notes, cards, events and mail that mention it are below.` : '',
+      weekBlock,
+      sourcesBlock({ connected, block: sourceBlock, count: allowed.length, brief: Boolean(input.brief), review: Boolean(input.review) }),
+    ]
+      .filter(Boolean)
+      .join('\n\n');
 
     // ----- files: the text of anything attached goes in front of the message it came with, newest first for the budget -----
     const attachedIds = [...new Set(recent.flatMap((m) => m.fileIds))];
@@ -203,7 +274,7 @@ export function chatRoutes(app: FastifyInstance, ctx: Ctx) {
       userMessageId,
       taskClass: decision.taskClass,
       model: choice.model,
-      withheldPrivate: withheldTotal,
+      withheldPrivate: withheldAll,
       notice: decision.reason ?? null,
     });
 
@@ -225,7 +296,7 @@ export function chatRoutes(app: FastifyInstance, ctx: Ctx) {
 
       const [saved] = await db
         .insert(messages)
-        .values({ conversationId: conversationId!, role: 'assistant', content, model: result.model, taskClass: decision.taskClass, withheldPrivate: withheldTotal })
+        .values({ conversationId: conversationId!, role: 'assistant', content, model: result.model, taskClass: decision.taskClass, withheldPrivate: withheldAll })
         .returning();
       await db.update(conversations).set({ updatedAt: new Date() }).where(eq(conversations.id, conversationId!));
       const cost = await logCall(db, {

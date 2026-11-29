@@ -70,7 +70,7 @@ export async function logCall(
   db: Db,
   call: {
     userId: string;
-    purpose: 'chat' | 'classify' | 'extract';
+    purpose: 'chat' | 'classify' | 'extract' | 'entities';
     provider: string;
     model: string;
     taskClass: TaskClass | null;

@@ -231,3 +231,33 @@ select { font: inherit; color: var(--text); background: var(--panel2); border: 1
 .banner.ok { border-color: var(--ok); }
 ol.steps { margin: 4px 0 10px; padding-left: 20px; display: flex; flex-direction: column; gap: 5px; }
 ol.steps code { overflow-wrap: anywhere; }
+
+/* Atlas */
+.atlas { max-width: 1200px; margin: 0 auto; padding: 18px 20px 40px; }
+.atlas-head { display: flex; gap: 16px; justify-content: space-between; align-items: flex-end; flex-wrap: wrap; }
+.atlas-head h1 { margin: 0 0 4px; }
+.atlas-head .hint { max-width: 520px; margin: 0; }
+.atlas-body { display: flex; gap: 16px; align-items: flex-start; margin-top: 12px; flex-wrap: wrap; }
+.atlas-map { flex: 3 1 520px; min-width: 0; border: 1px solid var(--line); border-radius: 16px; background: radial-gradient(circle at 50% 45%, var(--panel2), var(--bg) 75%); }
+.atlas-side { flex: 1 1 300px; max-width: 420px; border: 1px solid var(--line); border-radius: 16px; padding: 14px; max-height: 76vh; overflow: auto; }
+.atlas-side h2 { font-size: 14px; margin: 14px 0 6px; }
+.atlas-name { display: flex; gap: 6px; margin-bottom: 8px; }
+.atlas-name input { font-family: var(--serif); font-size: 18px; }
+.atlas-name select { width: auto; }
+.atlas-map .edge { stroke: var(--line); }
+.atlas-map .edge.lit { stroke: var(--gold); }
+.atlas-map .edge.dim, .atlas-map .node.dim { opacity: 0.25; }
+.atlas-map .node { cursor: pointer; outline: none; }
+.atlas-map .node circle { stroke: var(--bg); stroke-width: 2; }
+.atlas-map .node text { fill: var(--text); font-size: 13px; font-family: var(--sans); paint-order: stroke; stroke: var(--bg); stroke-width: 3px; }
+.atlas-map .node.picked circle, .atlas-map .node:focus-visible circle { stroke: var(--text); stroke-width: 3; }
+.atlas-map .kind-person circle { fill: var(--gold); }
+.atlas-map .kind-project circle { fill: var(--lapis); }
+.atlas-map .kind-topic circle { fill: var(--muted); }
+.atlas-map .kind-place circle { fill: var(--ok); }
+.atlas-map .kind-org circle { fill: var(--clay); }
+.chip.kind-person.on { background: var(--gold); border-color: var(--gold); color: #1b1206; }
+.chip.kind-project.on { background: var(--lapis); border-color: var(--lapis); color: #0b1030; }
+.chip.kind-topic.on { background: var(--muted); border-color: var(--muted); color: #17111f; }
+.chip.kind-place.on { background: var(--ok); border-color: var(--ok); color: #0c2417; }
+.chip.kind-org.on { background: var(--clay); border-color: var(--clay); color: #fff; }

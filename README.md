@@ -1,7 +1,7 @@
 # ai-assist
 Your own personal AI assistant. Any OS. Any Platform. The lobster way. 🦞
 
-> **Status: Phase 3 in progress.** Phases 0-2 are built: the Stream, the Presence bar (`⌘K`), file upload, memory, the Me page, the mobile app, and voice on ElevenLabs. Phase 3 so far connects an Obsidian vault, Trello, Google Calendar and Gmail, all read-only, and adds an on-demand brief. The connectors were tested with sample data and pretend accounts, not yet with real ones. Apple Reminders and a scheduled brief are next. See [PLAN.md](PLAN.md) for the architecture, phases, and open questions.
+> **Status: Phase 4 in progress.** Phases 0-3 are built: the Stream, the Presence bar (`⌘K`), file upload, memory, the Me page, the mobile app, voice on ElevenLabs, and read-only connections to an Obsidian vault, Trello, Google Calendar and Gmail. Phase 4 so far adds the Atlas (a map of the people, projects and topics in your memory), conversations scoped to one of them, and a weekly review; these were tested with sample data and the mock model only. See [PLAN.md](PLAN.md) for the architecture, phases, and open questions.
 
 ## What it is
 
@@ -91,6 +91,9 @@ To wipe everything, uploaded files included, and start unclaimed again: `docker 
   Both Google sources need your own OAuth client: see "Connecting Google" below.
   Everything is copied to your server, passed through the filter layer, and re-read every 15 minutes or on "Read again now". For each message, up to eight notes, cards, events or emails that match your words go to the model along with your memories; private ones are held back until you allow them for that answer. Each source has a default tag (private or normal) you can switch. Disconnecting removes everything that source brought in.
 - **Brief.** "Brief me" on the Stream asks for a brief built from your calendar and cards due or overdue in the coming week, and anything changed or received in the last three days.
+- **Atlas.** The third lens: the people, projects, topics, places and organisations in your memories and connected sources, drawn as a map. Things mentioned together are joined. Pick one to see what you told her about it, which notes, cards, events and emails mention it, and what it connects to; rename it, change its kind, or take it off the map. The map starts from who and what your memories are about and your Trello boards. "Look for more" asks the model to find others, and for that it is sent only your normal memories and the titles of normal items. Matching names to private notes and mail happens on your server.
+- **Talk about one thing.** "Talk about this" on the Atlas scopes the Stream to that person or project: what mentions it goes to her first, under the same privacy gate.
+- **Review my week.** On the Atlas. She is given the last seven days of memory changes and conversation openings, what changed in your sources, and the week ahead, and writes a short review on the deep model.
 - **Talk.** Replies stream as she writes. Each reply shows which model answered.
 - **Model routing.** A small model sorts each message into quick, general or deep, and the matching model answers: Haiku 5.5, Sonnet 5.5 or Fable 5.2 by default. The Model menu forces a class for one message. Override the models with `MODEL_QUICK`, `MODEL_GENERAL`, `MODEL_DEEP`.
 - **Budget.** Every call is costed and logged. At 80% of `MONTHLY_BUDGET_USD` deep work drops to the general model unless you force it; at 100% only the small model runs.
@@ -109,7 +112,8 @@ To wipe everything, uploaded files included, and start unclaimed again: `docker 
 - Apple Reminders. Mail older than 14 days and attachments. Connections and the brief on mobile (the phone still benefits: answers there use connected notes and cards too).
 - A scheduled morning brief, and embeddings for notes: matching is by keyword, so a note that uses different words from your question is missed.
 - Connected items in the JSON export (they can be re-read from the source).
-- Delete everything, and the Atlas lens.
+- The Atlas on mobile, a scheduled weekly review, and merging duplicate memories.
+- Delete everything.
 
 ### Connecting Google
 
@@ -179,7 +183,7 @@ The app opens on **Presence**: the orb, one question, one answer. Swipe up (or t
 1. Talk + remember: chat, model router, memory, Me page — **done** (embeddings deferred)
 2. Stream and Presence on web and mobile, voice, file upload — **built**
 3. Connectors: calendar, email, Trello, Obsidian; privacy gate — **Obsidian, Trello, Google Calendar and Gmail built**; Apple Reminders and a scheduled brief next
-4. Atlas and weekly analysis
+4. Atlas and weekly analysis — **Atlas, scoped conversations and an on-demand weekly review built**
 5. Proactive nudges and confirmed actions
 6. Hardening: Helm, backups, encryption, local-model slot
 

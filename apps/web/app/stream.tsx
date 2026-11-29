@@ -106,6 +106,9 @@ export function Stream({
   onMemoryChanged,
   presenceOpen,
   onPresenceClose,
+  scope,
+  onClearScope,
+  reviewAsk,
 }: {
   user: User;
   active: boolean;
@@ -114,6 +117,11 @@ export function Stream({
   onMemoryChanged: () => void;
   presenceOpen: boolean;
   onPresenceClose: () => void;
+  /** Someone or something from the Atlas that the next messages are about. */
+  scope: { id: string; name: string } | null;
+  onClearScope: () => void;
+  /** Goes up by one each time a weekly review is asked for from elsewhere. */
+  reviewAsk: number;
 }) {
   const [rows, setRows] = useState<Row[]>([]);
   const [hasMore, setHasMore] = useState(false);
@@ -229,7 +237,7 @@ export function Stream({
 
   /** Says something into now. Returns the key of the reply row, or null if nothing was sent. */
   const say = useCallback(
-    (raw: string, options: { files?: FileInfo[]; about?: About | null; brief?: boolean } = {}): string | null => {
+    (raw: string, options: { files?: FileInfo[]; about?: About | null; brief?: boolean; review?: boolean } = {}): string | null => {
       const typed = raw.trim();
       if (!typed || busy) return null;
       const text = options.about ? `About this, from ${options.about.when}: "${options.about.excerpt}"\n\n${typed}` : typed;
@@ -237,11 +245,18 @@ export function Stream({
       const mine = blank('user', text, files.map((f) => ({ id: f.id, name: f.name })));
       const reply = blank('assistant');
       setRows((all) => [...all, mine, reply]);
-      void run({ conversationId: convRef.current ?? undefined, text, taskClass, fileIds: files.length ? files.map((f) => f.id) : undefined, brief: options.brief || undefined }, reply.key, mine.key);
+      void run({ conversationId: convRef.current ?? undefined, text, taskClass, fileIds: files.length ? files.map((f) => f.id) : undefined, brief: options.brief || undefined, review: options.review || undefined, entityId: options.brief || options.review ? undefined : scope?.id }, reply.key, mine.key);
       return reply.key;
     },
-    [busy, run, taskClass],
+    [busy, run, taskClass, scope],
   );
+
+  // A review asked for on the Atlas is said here, so it lands on the timeline like anything else.
+  const lastReview = useRef(0);
+  useEffect(() => {
+    if (reviewAsk === 0 || reviewAsk === lastReview.current || !loaded) return;
+    if (say('Review my week.', { review: true })) lastReview.current = reviewAsk;
+  }, [reviewAsk, loaded, say]);
 
   function submit(e?: FormEvent) {
     e?.preventDefault();
@@ -527,8 +542,16 @@ export function Stream({
       {topError && <p className="error center" role="alert">{topError}</p>}
 
       <form className="composer" onSubmit={submit}>
-        {(about || attached.length > 0 || uploading > 0 || freshNote) && (
+        {(about || scope || attached.length > 0 || uploading > 0 || freshNote) && (
           <div className="chips tight">
+            {scope && (
+              <span className="chip about">
+                About {scope.name}
+                <button type="button" aria-label={`Stop talking about ${scope.name}`} onClick={onClearScope}>
+                  ×
+                </button>
+              </span>
+            )}
             {about && (
               <span className="chip about">
                 Into {about.when}: “{about.excerpt.slice(0, 60)}
@@ -555,7 +578,7 @@ export function Stream({
           value={draft}
           onChange={(e) => setDraft(e.target.value)}
           onKeyDown={onKey}
-          placeholder={about ? 'Say something about that moment…' : 'Talk into now…'}
+          placeholder={about ? 'Say something about that moment…' : scope ? `Ask about ${scope.name}…` : 'Talk into now…'}
           rows={2}
           aria-label="Message"
           autoFocus

@@ -8,7 +8,7 @@ import { Connections } from './connections';
 const money = (n: number) => (n > 0 && n < 0.01 ? '<$0.01' : `$${n.toFixed(2)}`);
 const when = (iso: string) => new Date(iso).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
 const SOURCE: Record<string, string> = { chat: 'From conversation', typed: 'Typed by you' };
-const PURPOSE: Record<string, string> = { chat: 'Answer', classify: 'Choosing a model', extract: 'Checking what to remember', transcribe: 'Hearing you', speak: 'Speaking a reply' };
+const PURPOSE: Record<string, string> = { chat: 'Answer', classify: 'Choosing a model', extract: 'Checking what to remember', entities: 'Looking for people and projects', transcribe: 'Hearing you', speak: 'Speaking a reply' };
 const VOICE_LABELS = ['gender', 'age', 'accent', 'descriptive', 'use_case'];
 
 export function Me({ user, version, active, onChanged }: { user: User; version: number; active: boolean; onChanged: () => void }) {
