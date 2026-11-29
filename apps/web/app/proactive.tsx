@@ -5,7 +5,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, errorText } from './api';
 
 const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
-const KIND: Record<Nudge['kind'], string> = { brief: 'Brief', review: 'Review', due: 'Due', event: 'Soon' };
+const KIND: Record<Nudge['kind'], string> = { brief: 'Brief', review: 'Review', due: 'Due', event: 'Soon', notice: 'Noticed' };
 const browserZone = () => {
   try {
     return Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
@@ -89,6 +89,10 @@ export function ProactivePanel({ active }: { active: boolean }) {
               <input type="time" value={s.reviewAt} disabled={!s.enabled} onChange={(e) => e.target.value && void save({ reviewAt: e.target.value })} />
             </label>
             <label>
+              Her own look at
+              <input type="time" value={s.noticeAt ?? ''} disabled={!s.enabled || s.noticeAt === null} onChange={(e) => e.target.value && void save({ noticeAt: e.target.value })} />
+            </label>
+            <label>
               Quiet from
               <input type="time" value={s.quietStart} disabled={!s.enabled} onChange={(e) => e.target.value && void save({ quietStart: e.target.value })} />
             </label>
@@ -97,6 +101,10 @@ export function ProactivePanel({ active }: { active: boolean }) {
               <input type="time" value={s.quietEnd} disabled={!s.enabled} onChange={(e) => e.target.value && void save({ quietEnd: e.target.value })} />
             </label>
           </div>
+          <label className="inline">
+            <input type="checkbox" checked={s.noticeAt !== null} disabled={!s.enabled} onChange={(e) => void save({ noticeAt: e.target.checked ? '15:00' : null })} />
+            <span>Once a day, look over my day and tell me if something needs me (one model call; she sees only what is tagged normal)</span>
+          </label>
           <p className="hint">
             Times are in {s.timezone}.{' '}
             {s.enabled && s.timezone !== zone && (

@@ -93,6 +93,8 @@ export const ChatInput = z
     review: z.boolean().optional(),
     /** Scope this message to one entity on the Atlas: what mentions it comes first. */
     entityId: z.union([z.string().uuid(), z.literal('me')]).optional(),
+    /** The time zone of the device sending this, so "tomorrow at 3" means the owner's 3. */
+    timezone: z.string().max(64).optional(),
   })
   .refine((v) => Boolean(v.text) !== Boolean(v.retryOf), { message: 'Send either text or retryOf.' });
 export type ChatInput = z.infer<typeof ChatInput>;
@@ -111,6 +113,25 @@ export const FileInfo = z.object({
 });
 export type FileInfo = z.infer<typeof FileInfo>;
 
+/** Something she proposed to do outside the app. Nothing happens until the owner confirms it. */
+export const ActionKind = z.enum(['create_event', 'create_card', 'draft_email', 'send_email']);
+export type ActionKind = z.infer<typeof ActionKind>;
+
+export const Action = z.object({
+  id: z.string(),
+  kind: ActionKind,
+  /** The fields of the action, exactly as they will be used. Shown to the owner before they confirm. */
+  payload: z.record(z.string(), z.unknown()),
+  /** Where it will go, in words: "Work › Doing", "Your Google Calendar". */
+  target: z.string(),
+  status: z.enum(['proposed', 'running', 'done', 'cancelled', 'failed']),
+  /** After it is done: a link to what was made, when the service gives one. */
+  resultUrl: z.string().nullable(),
+  error: z.string().nullable(),
+  createdAt: z.string(),
+});
+export type Action = z.infer<typeof Action>;
+
 export const ChatMessage = z.object({
   id: z.string(),
   role: z.enum(['user', 'assistant']),
@@ -120,6 +141,8 @@ export const ChatMessage = z.object({
   /** How many relevant private memories were held back from this answer. */
   withheldPrivate: z.number(),
   files: z.array(FileRef).default([]),
+  /** Actions this reply proposed. */
+  actions: z.array(Action).default([]),
   createdAt: z.string(),
 });
 export type ChatMessage = z.infer<typeof ChatMessage>;
@@ -238,6 +261,8 @@ export const ConnectorInfo = z.object({
   privateCount: z.number(),
   /** Trello only: the boards she reads. */
   boards: z.array(z.object({ id: z.string(), name: z.string() })),
+  /** True once the owner has let her change things here (add events, add cards, draft and send mail), each time with confirmation. */
+  canWrite: z.boolean().default(false),
 });
 export type ConnectorInfo = z.infer<typeof ConnectorInfo>;
 
@@ -259,6 +284,8 @@ export type ConnectorInput = z.infer<typeof ConnectorInput>;
 export const ConnectorPatch = z.object({
   defaultSensitivity: Sensitivity.optional(),
   boardIds: z.array(z.string().regex(/^[A-Za-z0-9]{1,64}$/)).max(50).optional(),
+  /** Trello: let her add cards. Google: only `false` is accepted here; turning it on goes through Google's consent screen. */
+  write: z.boolean().optional(),
 });
 export type ConnectorPatch = z.infer<typeof ConnectorPatch>;
 
@@ -298,6 +325,8 @@ export const ProactiveSettings = z.object({
   reviewAt: z.string(),
   quietStart: z.string(),
   quietEnd: z.string(),
+  /** When she looks over the day herself and raises what she noticed. Null: she does not. */
+  noticeAt: z.string().nullable(),
   maxPerDay: z.number(),
   /** False when no model is set up, so briefs and reviews cannot be written. */
   modelReady: z.boolean(),
@@ -312,6 +341,7 @@ export const ProactivePatch = z.object({
   reviewAt: z.string().optional(),
   quietStart: z.string().optional(),
   quietEnd: z.string().optional(),
+  noticeAt: z.string().nullable().optional(),
 });
 export type ProactivePatch = z.infer<typeof ProactivePatch>;
 
@@ -333,7 +363,7 @@ export type PushSubscribeInput = z.infer<typeof PushSubscribeInput>;
 /** Something she raised without being asked. */
 export const Nudge = z.object({
   id: z.string(),
-  kind: z.enum(['brief', 'review', 'due', 'event']),
+  kind: z.enum(['brief', 'review', 'due', 'event', 'notice']),
   title: z.string(),
   text: z.string(),
   /** For a brief or review: the reply in the Stream that holds all of it. */
@@ -546,7 +576,10 @@ export function createClient(opts: ClientOptions) {
     syncConnector: (id: string) => call(ConnectorInfo, 'POST', `/connectors/${id}/sync`),
     removeConnector: (id: string) => call(z.object({ ok: z.boolean() }), 'DELETE', `/connectors/${id}`),
     /** Starts Google sign-in for Calendar or Gmail. Send the browser to the returned address. */
-    startGoogle: (kind: 'gcal' | 'gmail') => call(z.object({ url: z.string() }), 'POST', '/connectors/google/start', { kind }),
+    /** `write` asks Google for permission to change things too; it also upgrades a connection that is read-only. */
+    startGoogle: (kind: 'gcal' | 'gmail', write = false) => call(z.object({ url: z.string() }), 'POST', '/connectors/google/start', { kind, write }),
+    confirmAction: (id: string) => call(Action, 'POST', `/actions/${id}/confirm`),
+    cancelAction: (id: string) => call(Action, 'POST', `/actions/${id}/cancel`),
     trelloBoards: (id: string) => call(z.array(TrelloBoardChoice), 'GET', `/connectors/${id}/boards`),
     items: (q?: string) => call(z.array(ItemInfo), 'GET', `/items${q ? `?q=${encodeURIComponent(q)}` : ''}`),
 

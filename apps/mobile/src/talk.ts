@@ -1,4 +1,4 @@
-import type { ChatInput, Client, MemoryChange, StreamItem, TaskClass } from '@ai-assist/core';
+import type { Action, ChatInput, Client, MemoryChange, StreamItem, TaskClass } from '@ai-assist/core';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 /** A message on the timeline, loaded from the server or being written right now. */
@@ -16,6 +16,8 @@ export interface MessageRow {
   notice: string | null;
   files: { id: string; name: string }[];
   changes: MemoryChange[];
+  /** What this reply proposed to do. Nothing happens until one is confirmed. */
+  actions: Action[];
   pending: boolean;
   error: string | null;
 }
@@ -38,6 +40,7 @@ const blank = (role: MessageRow['role'], content = ''): MessageRow => ({
   notice: null,
   files: [],
   changes: [],
+  actions: [],
   pending: role === 'assistant',
   error: null,
 });
@@ -54,12 +57,21 @@ const fromServer = (item: StreamItem): Row =>
         taskClass: item.message.taskClass,
         withheldPrivate: item.message.withheldPrivate,
         files: item.message.files,
+        actions: item.message.actions ?? [],
         pending: false,
       }
     : { ...item, key: `${item.kind}-${item.id}` };
 
 /** Same rule as the web app: a thread is picked up again if its last message is newer than this. */
 const CONTINUE_WITHIN_MS = 6 * 3_600_000;
+/** This phone's time zone, so "tomorrow at 3" means the owner's 3. */
+const deviceZone = () => {
+  try {
+    return Intl.DateTimeFormat().resolvedOptions().timeZone || undefined;
+  } catch {
+    return undefined;
+  }
+};
 const errorText = (err: unknown) => (err instanceof Error ? err.message : 'Something went wrong.');
 
 /** The timeline and the conversation, shared by the Presence and Stream screens. */
@@ -110,7 +122,7 @@ export function useTalk(api: Client) {
           } else if (event.type === 'delta') {
             patch(replyKey, (r) => ({ ...r, content: r.content + event.text }));
           } else if (event.type === 'done') {
-            patch(replyKey, (r) => ({ ...r, id: event.message.id, at: event.message.createdAt, content: event.message.content, model: event.message.model, pending: false }));
+            patch(replyKey, (r) => ({ ...r, id: event.message.id, at: event.message.createdAt, content: event.message.content, model: event.message.model, actions: event.message.actions ?? [], pending: false }));
           } else if (event.type === 'memory') {
             patch(replyKey, (r) => ({ ...r, changes: event.changes }));
           } else if (event.type === 'error') {
@@ -135,7 +147,7 @@ export function useTalk(api: Client) {
       const mine = blank('user', text);
       const reply = blank('assistant');
       setRows((all) => [...all, mine, reply]);
-      void run({ conversationId: conv.current ?? undefined, text, review: options.review || undefined, entityId: options.review ? undefined : scope?.id }, reply.key, mine.key);
+      void run({ conversationId: conv.current ?? undefined, text, timezone: deviceZone(), review: options.review || undefined, entityId: options.review ? undefined : scope?.id }, reply.key, mine.key);
       return reply.key;
     },
     [busy, run, scope],
@@ -153,6 +165,19 @@ export function useTalk(api: Client) {
     [busy, run],
   );
 
+  /** Confirms or cancels something she proposed. Confirming is the only thing that makes it happen. */
+  const decide = useCallback(
+    async (rowKey: string, actionId: string, confirm: boolean) => {
+      try {
+        const next = await (confirm ? api.confirmAction(actionId) : api.cancelAction(actionId));
+        patch(rowKey, (r) => ({ ...r, actions: r.actions.map((a) => (a.id === next.id ? next : a)) }));
+      } catch (err) {
+        setError(errorText(err));
+      }
+    },
+    [api, patch],
+  );
+
   const loadEarlier = useCallback(async () => {
     const first = rows[0];
     if (!first) return;
@@ -166,6 +191,6 @@ export function useTalk(api: Client) {
     }
   }, [api, rows]);
 
-  return { rows, hasMore, loaded, busy, error, scope, setScope, say, allowPrivate, loadEarlier, reload: load };
+  return { rows, hasMore, loaded, busy, error, scope, setScope, say, allowPrivate, decide, loadEarlier, reload: load };
 }
 export type Talk = ReturnType<typeof useTalk>;

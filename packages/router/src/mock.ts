@@ -20,9 +20,19 @@ export function createMockProvider(): Provider {
         .split('\n')
         .filter((l) => l.startsWith('- '))
         .map((l) => l.slice(2));
-      const text =
+      let text =
         `[mock ${req.model}] You said: "${last}". ` +
         (remembered.length ? `I was given ${remembered.length} memories: ${remembered.join(' | ')}` : 'I was given no memories.');
+      // Canned proposals, so the confirm-before-acting path can be tested: "add event: Title at 2026-12-02T15:00",
+      // "add card: Title", "draft email to a@b.c: Subject | Body", "send email to a@b.c: Subject | Body".
+      const block = (action: unknown) => `I can set that up.\n\n<propose_action>\n${JSON.stringify(action)}\n</propose_action>`;
+      const event = /^add event: (.+?) at (\S+)$/i.exec(last);
+      const card = /^add card: (.+?)(?: on (.+?) › (.+))?$/i.exec(last);
+      const mail = /^(draft|send) email to (\S+): (.+?) \| (.+)$/i.exec(last);
+      if (event) text = block({ kind: 'create_event', title: event[1], start: event[2] });
+      else if (card) text = block({ kind: 'create_card', title: card[1], ...(card[2] ? { board: card[2], list: card[3] } : {}) });
+      else if (mail) text = block({ kind: mail[1]!.toLowerCase() === 'send' ? 'send_email' : 'draft_email', to: [mail[2]], subject: mail[3], body: mail[4] });
+      else if (/^propose nonsense$/i.test(last)) text = 'Trying.\n\n<propose_action>\n{"kind":"delete_everything"}\n</propose_action>';
       for (const word of text.split(/(?<= )/)) {
         if (req.signal?.aborted) break;
         req.onText(word);
@@ -34,6 +44,10 @@ export function createMockProvider(): Provider {
       let value: unknown;
       if (req.purpose === 'classify') {
         value = { taskClass: /think hard|step by step|plan/i.test(req.prompt) ? 'deep' : 'general' };
+      } else if (req.purpose === 'nudge') {
+        // Canned: one observation, so the daily look-over can be tested.
+        const due = (req.prompt.match(/^- \[(?:card|event)\]/gm) ?? []).length;
+        value = { nudges: due ? [{ title: `${due} ${due === 1 ? 'thing needs' : 'things need'} you in the next few days`, text: 'Mock observation: nothing has time set aside for it yet.' }] : [] };
       } else if (req.purpose === 'entities') {
         // Canned: any capitalised word that appears at least twice becomes a topic.
         const counts = new Map<string, number>();

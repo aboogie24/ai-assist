@@ -11,6 +11,11 @@ const CONNECT_ERROR: Record<string, string> = {
   signed_out: 'You were signed out here when Google sent you back. Sign in and try again.',
   failed: 'Google sign-in did not complete. Check the client ID, secret and redirect address, then try again.',
 };
+const WRITE: Record<Exclude<ConnectorInfo['kind'], 'obsidian'>, { on: string; ask: string }> = {
+  gcal: { on: 'can add events', ask: 'Let her add events' },
+  gmail: { on: 'can draft and send', ask: 'Let her draft and send mail' },
+  trello: { on: 'can add cards', ask: 'Let her add cards' },
+};
 const NOUN: Record<ConnectorInfo['kind'], [string, string]> = { obsidian: ['note', 'notes'], trello: ['card', 'cards'], gcal: ['event', 'events'], gmail: ['message', 'messages'] };
 const when = (iso: string) => new Date(iso).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
 
@@ -38,11 +43,11 @@ export function Connections({ active }: { active: boolean }) {
     window.history.replaceState(null, '', window.location.pathname);
   }, []);
 
-  async function startGoogle(kind: 'gcal' | 'gmail') {
+  async function startGoogle(kind: 'gcal' | 'gmail', write = false) {
     setWorking(kind);
     setError(null);
     try {
-      const { url } = await api.startGoogle(kind);
+      const { url } = await api.startGoogle(kind, write);
       window.location.assign(url);
     } catch (err) {
       setError(errorText(err));
@@ -138,6 +143,7 @@ export function Connections({ active }: { active: boolean }) {
               <div className="conn-head">
                 <span>
                   {c.name} <span className={`tag ${c.defaultSensitivity}`}>{c.defaultSensitivity} by default</span>
+                  {c.kind !== 'obsidian' && <span className={`tag${c.canWrite ? ' ok' : ''}`}>{c.canWrite ? WRITE[c.kind].on : 'read-only'}</span>}
                 </span>
                 <div className="chips">
                   <button className="chip" disabled={busy} onClick={() => void act(c.id, () => api.syncConnector(c.id))}>
@@ -151,6 +157,20 @@ export function Connections({ active }: { active: boolean }) {
                   <button className="chip" disabled={busy} onClick={() => void act(c.id, () => api.updateConnector(c.id, { defaultSensitivity: other }))}>
                     Make {other} by default
                   </button>
+                  {c.kind !== 'obsidian' &&
+                    (c.canWrite ? (
+                      <button className="chip" disabled={busy} onClick={() => void act(c.id, () => api.updateConnector(c.id, { write: false }))}>
+                        Make read-only
+                      </button>
+                    ) : c.kind === 'trello' ? (
+                      <button className="chip" disabled={busy} title="She proposes a card and adds it only when you confirm. Your Trello token must allow writing." onClick={() => void act(c.id, () => api.updateConnector(c.id, { write: true }))}>
+                        {WRITE.trello.ask}
+                      </button>
+                    ) : (
+                      <button className="chip" disabled={busy} title="Takes you to Google to grant the extra permission. She still acts only when you confirm." onClick={() => void startGoogle(c.kind as 'gcal' | 'gmail', true)}>
+                        {WRITE[c.kind].ask}
+                      </button>
+                    ))}
                   {confirmRemove === c.id ? (
                     <button
                       className="chip danger"
@@ -236,7 +256,7 @@ export function Connections({ active }: { active: boolean }) {
                   At <code>trello.com/apps/admin</code>, create a Power-Up (any name), open it, and under “API key” generate a key.
                 </li>
                 <li>
-                  Open <code>https://trello.com/1/authorize?expiration=never&amp;scope=read&amp;response_type=token&amp;key=YOUR_KEY</code> with your key in place of YOUR_KEY, and allow it. <code>scope=read</code> makes the token
+                  Open <code>https://trello.com/1/authorize?expiration=never&amp;scope=read&amp;response_type=token&amp;key=YOUR_KEY</code> with your key in place of YOUR_KEY, and allow it. To let her add cards later, use <code>scope=read,write</code> instead; a read-only token will be refused when she tries. <code>scope=read</code> makes the token
                   read-only.
                 </li>
                 <li>Paste both here. The token is stored encrypted on your server and sent only to Trello.</li>

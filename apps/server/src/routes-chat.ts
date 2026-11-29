@@ -2,9 +2,11 @@ import { ChatInput, type ChatEvent } from '@ai-assist/core';
 import { decide, describeProviderError, type TaskClass } from '@ai-assist/router';
 import { and, asc, desc, eq, gt, inArray, isNull, sql as dsql } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
-import { itemsBlock, searchTerms } from './connectors.ts';
+import { actionsPrompt, extractProposal, proposalNote, withoutProposal, type ActionKind, type ActionPayload } from './actions.ts';
+import { itemsBlock, searchTerms, SourceError } from './connectors.ts';
 import { WEEK_INSTRUCTIONS } from './atlas.ts';
-import { connectors, conversations, factHistory, facts, items, messages } from './db/schema.ts';
+import { actions, connectors, conversations, factHistory, facts, items, messages, users } from './db/schema.ts';
+import { isTimezone } from './proactive.ts';
 import { fileBlock, MAX_PROMPT_FILE_TEXT } from './files.ts';
 import { HttpError, type Ctx } from './http.ts';
 import { CLASSIFY_SYSTEM, Classification, EXTRACT_SYSTEM, Extraction, extractionPrompt, redact, selectFacts, tokens } from './memory.ts';
@@ -224,6 +226,17 @@ export function chatRoutes(app: FastifyInstance, ctx: Ctx) {
     }
     const withheldAll = withheldTotal + weekPrivateHeld;
 
+    // ----- actions: what she may propose to do, and what time it is where the owner is -----
+    // The device's zone is trusted for telling the time unless the owner chose one themselves under Me.
+    let zone = user.timezone;
+    if (input.timezone && isTimezone(input.timezone) && !user.proactive && input.timezone !== user.timezone) {
+      zone = input.timezone;
+      await db.update(users).set({ timezone: zone }).where(eq(users.id, user.id));
+    }
+    // A brief or review is not a request to do anything, and the scheduled ones have no owner at the keyboard.
+    const can = !input.brief && !input.review && ctx.writer ? await ctx.writer.allowed(user.id) : null;
+    const localNow = new Intl.DateTimeFormat('en-GB', { timeZone: zone, weekday: 'long', year: 'numeric', month: 'long', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(new Date());
+
     const system = [
       PERSONA,
       memoryBlock({ facts: sentFacts, withheldPrivate: withheldAll, ownerName: user.name, now: new Date() }),
@@ -232,6 +245,7 @@ export function chatRoutes(app: FastifyInstance, ctx: Ctx) {
         : scope ? `This conversation is about ${scope.name} (a ${scope.kind} on their map). What they have told you about it comes first in your memory, and their notes, cards, events and mail that mention it are below.` : '',
       weekBlock,
       sourcesBlock({ connected, block: sourceBlock, count: allowed.length, brief: Boolean(input.brief), review: Boolean(input.review) }),
+      can ? actionsPrompt({ allowed: can.kinds, now: localNow, timezone: zone, boards: can.boards }) : '',
     ]
       .filter(Boolean)
       .join('\n\n');
@@ -248,9 +262,13 @@ export function chatRoutes(app: FastifyInstance, ctx: Ctx) {
       fileBudget -= used;
       fileText.set(m.id, block);
     }
+    // What became of anything she proposed earlier in this conversation, so she does not propose it twice or claim it was done.
+    const earlier = recent.length ? await db.select().from(actions).where(inArray(actions.messageId, recent.map((m) => m.id))) : [];
+    const notes = new Map<string, string>();
+    for (const a of earlier) notes.set(a.messageId, [notes.get(a.messageId), proposalNote(a.kind, a.payload as ActionPayload, a.status)].filter(Boolean).join('\n'));
     const modelMessages = recent.map((m) => ({
       role: m.role,
-      content: fileText.has(m.id) ? `${fileText.get(m.id)}\n\n${m.content}` : m.content,
+      content: [fileText.get(m.id), m.content, notes.get(m.id)].filter(Boolean).join('\n\n'),
     }));
 
     // ----- from here on the response is a stream -----
@@ -287,10 +305,27 @@ export function chatRoutes(app: FastifyInstance, ctx: Ctx) {
         system,
         messages: modelMessages,
         signal: abort.signal,
-        onText: (text) => send({ type: 'delta', text }),
+        // The proposal block, if she writes one, is held back from the screen and turned into a card below.
+        onText: withoutProposal((text) => send({ type: 'delta', text })),
       });
 
-      let content = result.text;
+      const read = extractProposal(result.text, new Set<ActionKind>(can?.kinds ?? []));
+      let content = read.text;
+      let place: { target: string; targetId: string | null } | null = null;
+      let problem = read.problem;
+      if (read.proposal && ctx.writer) {
+        try {
+          place = await ctx.writer.place(user.id, read.proposal.kind, read.proposal.payload);
+        } catch (err) {
+          problem = err instanceof SourceError ? err.message : 'I could not work out where that would go.';
+        }
+      }
+      if (place && !content.trim()) content = 'Here is what I would do. Nothing happens until you confirm it.';
+      if (problem) {
+        const note = `${content.trim() ? '\n\n' : ''}(I could not set that up as an action: ${problem})`;
+        content += note;
+        send({ type: 'delta', text: note });
+      }
       if (!content.trim()) {
         content = result.refused ? "I can't help with that one." : 'I came up empty on that. Try asking again.';
         send({ type: 'delta', text: content });
@@ -301,6 +336,7 @@ export function chatRoutes(app: FastifyInstance, ctx: Ctx) {
         .values({ conversationId: conversationId!, role: 'assistant', content, model: result.model, taskClass: decision.taskClass, withheldPrivate: withheldAll })
         .returning();
       await db.update(conversations).set({ updatedAt: new Date() }).where(eq(conversations.id, conversationId!));
+      if (read.proposal && place) await db.insert(actions).values({ userId: user.id, messageId: saved!.id, kind: read.proposal.kind, payload: read.proposal.payload, target: place.target, targetId: place.targetId });
       const cost = await logCall(db, {
         userId: user.id,
         purpose: 'chat',

@@ -3,6 +3,7 @@ import { and, desc, eq, notInArray, sql as dsql } from 'drizzle-orm';
 import { randomBytes } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
+import { calendarEvent, pickList, rawEmail, zonedInstant, type ActionKind, type CardPayload, type EmailPayload, type EventPayload } from './actions.ts';
 import { createTrello, loadSecretsKey, readVault, seal, SourceError, unseal, vaultAvailable, type RawItem } from './connectors.ts';
 import type { Db } from './db/index.ts';
 import { connectors, items } from './db/schema.ts';
@@ -30,6 +31,7 @@ async function toInfo(db: Db, row: ConnectorRow): Promise<ConnectorInfo> {
     itemCount: Number(count?.total ?? 0),
     privateCount: Number(count?.priv ?? 0),
     boards: row.config.boards ?? [],
+    canWrite: Boolean(row.config.write),
   };
 }
 
@@ -183,19 +185,20 @@ export async function connectorRoutes(app: FastifyInstance, ctx: Ctx) {
   });
 
   // ----- Google: sign-in happens in the owner's browser, then Google sends them back here with a code -----
-  const pending = new Map<string, { userId: string; kind: 'gcal' | 'gmail'; at: number }>();
+  const pending = new Map<string, { userId: string; write: boolean; kind: 'gcal' | 'gmail'; at: number }>();
   const home = new URL(env.googleRedirectUrl).origin;
 
   app.post('/connectors/google/start', async (req) => {
     const user = await ctx.requireUser(req);
-    const { kind } = z.object({ kind: z.enum(['gcal', 'gmail']) }).parse(req.body);
+    const { kind, write } = z.object({ kind: z.enum(['gcal', 'gmail']), write: z.boolean().optional() }).parse(req.body);
     if (!ctx.google) throw new HttpError(409, 'no_google', 'Google is not set up on this server. Add GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET to .env and restart.');
     const existing = await db.select({ id: connectors.id }).from(connectors).where(and(eq(connectors.userId, user.id), eq(connectors.kind, kind))).limit(1);
-    if (existing.length) throw new HttpError(409, 'already_connected', `${NAMES[kind]} is already connected.`);
+    // Connected already: only a request for write permission sends the owner back through Google.
+    if (existing.length && !write) throw new HttpError(409, 'already_connected', `${NAMES[kind]} is already connected.`);
     for (const [s, p] of pending) if (Date.now() - p.at > STATE_MS) pending.delete(s);
     const state = randomBytes(24).toString('base64url');
-    pending.set(state, { userId: user.id, kind, at: Date.now() });
-    return { url: ctx.google.authUrl(kind, state, env.googleRedirectUrl) };
+    pending.set(state, { userId: user.id, kind, write: Boolean(write), at: Date.now() });
+    return { url: ctx.google.authUrl(kind, state, env.googleRedirectUrl, Boolean(write)) };
   });
 
   app.get<{ Querystring: { code?: string; state?: string; error?: string } }>('/connectors/google/callback', async (req, reply) => {
@@ -214,10 +217,16 @@ export async function connectorRoutes(app: FastifyInstance, ctx: Ctx) {
     if (!ctx.google) return back('connect_error=failed');
     try {
       const { refreshToken } = await ctx.google.exchange(req.query.code, env.googleRedirectUrl);
+      const [had] = await db.select().from(connectors).where(and(eq(connectors.userId, user.id), eq(connectors.kind, wait.kind))).limit(1);
+      if (had) {
+        // The same connection, now with the wider permission the owner just granted.
+        await db.update(connectors).set({ secret: seal(key, JSON.stringify({ refreshToken })), config: { ...had.config, write: wait.write }, lastError: null }).where(eq(connectors.id, had.id));
+        return back(`connected=${wait.kind}`);
+      }
       const [row] = await db
         .insert(connectors)
         // Mail starts private: it is the most personal source, and much of it is written by other people.
-        .values({ userId: user.id, kind: wait.kind, name: NAMES[wait.kind], secret: seal(key, JSON.stringify({ refreshToken })), defaultSensitivity: wait.kind === 'gmail' ? 'private' : 'normal' })
+        .values({ userId: user.id, kind: wait.kind, name: NAMES[wait.kind], secret: seal(key, JSON.stringify({ refreshToken })), config: { write: wait.write }, defaultSensitivity: wait.kind === 'gmail' ? 'private' : 'normal' })
         .returning();
       await sync(row!);
       return back(`connected=${wait.kind}`);
@@ -257,9 +266,15 @@ export async function connectorRoutes(app: FastifyInstance, ctx: Ctx) {
       const wanted = new Set(patch.boardIds);
       set.config = { ...row.config, boards: all.filter((b) => wanted.has(b.id)).map((b) => ({ id: b.id, name: b.name })) };
     }
+    if (patch.write !== undefined) {
+      if (row.kind === 'obsidian') throw new HttpError(400, 'invalid_input', 'She only reads the vault.');
+      // Google's permission is granted on Google's own screen, so it can be withdrawn here but not given.
+      if (patch.write && row.kind !== 'trello') throw new HttpError(400, 'invalid_input', 'Turn this on with the button that takes you to Google.');
+      set.config = { ...(set.config ?? row.config), write: patch.write };
+    }
     if (Object.keys(set).length) await db.update(connectors).set(set).where(eq(connectors.id, row.id));
-    // Both settings change what is stored, so read the source again now.
-    await sync((await find(user.id, row.id))!);
+    // The other settings change what is stored, so read the source again; a change of permission alone does not.
+    if (patch.defaultSensitivity || patch.boardIds) await sync((await find(user.id, row.id))!);
     return fresh(row.id);
   });
 
@@ -304,6 +319,64 @@ export async function connectorRoutes(app: FastifyInstance, ctx: Ctx) {
       updatedAt: i.sourceUpdatedAt.toISOString(),
     }));
   });
+
+  // ----- writing: the one place anything outside this server is changed, and only from the confirm route -----
+  const mine = (userId: string) => db.select().from(connectors).where(eq(connectors.userId, userId));
+  const need = (rows: ConnectorRow[], kind: ConnectorRow['kind'], what: string) => {
+    const row = rows.find((r) => r.kind === kind);
+    if (!row?.config.write) throw new SourceError(`${what} is not allowed yet. Turn it on under Me → Connections.`);
+    return row;
+  };
+  ctx.writer = {
+    async allowed(userId) {
+      const rows = await mine(userId);
+      const kinds: ActionKind[] = [];
+      let boards: string[] = [];
+      for (const r of rows) {
+        if (!r.config.write) continue;
+        if (r.kind === 'gcal' && ctx.google) kinds.push('create_event');
+        if (r.kind === 'gmail' && ctx.google) kinds.push('draft_email', 'send_email');
+        if (r.kind === 'trello' && (r.config.boards ?? []).length) {
+          kinds.push('create_card');
+          boards = (r.config.boards ?? []).map((b) => b.name);
+        }
+      }
+      return { kinds, boards };
+    },
+
+    async place(userId, kind, payload) {
+      const rows = await mine(userId);
+      if (kind === 'create_event') {
+        need(rows, 'gcal', 'Adding events');
+        return { target: 'Your Google Calendar', targetId: null };
+      }
+      if (kind === 'create_card') {
+        const row = need(rows, 'trello', 'Adding cards');
+        const card = payload as CardPayload;
+        const where = pickList(await trelloFor(row).lists(row.config.boards ?? []), { board: card.board, list: card.list });
+        if (!where) throw new SourceError(card.board || card.list ? `I could not find ${[card.board, card.list].filter(Boolean).join(' › ')} among the boards I read.` : 'None of the boards I read has a list to put a card on.');
+        return { target: `${where.boardName} › ${where.listName}`, targetId: where.listId };
+      }
+      need(rows, 'gmail', kind === 'send_email' ? 'Sending mail' : 'Drafting mail');
+      return { target: kind === 'send_email' ? 'Sent from your Gmail address' : 'Your Gmail drafts', targetId: null };
+    },
+
+    async run(userId, kind, payload, targetId, timezone) {
+      const rows = await mine(userId);
+      if (kind === 'create_card') {
+        const row = need(rows, 'trello', 'Adding cards');
+        const card = payload as CardPayload;
+        if (!targetId) throw new SourceError('The list for this card is no longer known. Ask me again.');
+        // A date alone is due at the end of that day; Trello wants an instant.
+        const due = card.due ? (card.due.length === 10 ? `${card.due}T23:59:00` : `${card.due}:00`) : null;
+        return trelloFor(row).createCard({ listId: targetId, title: card.title, notes: card.notes, due: due ? zonedInstant(due, timezone) : null });
+      }
+      if (!ctx.google) throw new SourceError('Google is not set up on this server.');
+      if (kind === 'create_event') return ctx.google.createEvent(googleToken(need(rows, 'gcal', 'Adding events')), calendarEvent(payload as EventPayload, timezone));
+      const token = googleToken(need(rows, 'gmail', kind === 'send_email' ? 'Sending mail' : 'Drafting mail'));
+      return kind === 'send_email' ? ctx.google.sendMail(token, rawEmail(payload as EmailPayload)) : ctx.google.createDraft(token, rawEmail(payload as EmailPayload));
+    },
+  };
 
   // Keep everything fresh in the background. One pass at a time; errors are recorded on the connection.
   const timer = setInterval(async () => {

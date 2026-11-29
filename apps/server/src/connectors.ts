@@ -136,13 +136,20 @@ export function createTrello(opts: { key: string; token: string; fetch?: typeof 
   // Key and token ride in a header, never in the URL, so they stay out of logs.
   const headers = { authorization: `OAuth oauth_consumer_key="${opts.key}", oauth_token="${opts.token}"`, accept: 'application/json' };
 
-  async function get<T>(pathAndQuery: string): Promise<T> {
+  async function get<T>(pathAndQuery: string, body?: unknown): Promise<T> {
     let res: Response;
     try {
-      res = await doFetch(TRELLO + pathAndQuery, { headers, signal: AbortSignal.timeout(30_000) });
+      res = await doFetch(TRELLO + pathAndQuery, {
+        method: body === undefined ? 'GET' : 'POST',
+        headers: body === undefined ? headers : { ...headers, 'content-type': 'application/json' },
+        body: body === undefined ? undefined : JSON.stringify(body),
+        signal: AbortSignal.timeout(30_000),
+      });
     } catch {
       throw new SourceError('Could not reach Trello.');
     }
+    // A read-only token can list boards but is refused here.
+    if (res.status === 401 && body !== undefined) throw new SourceError('This Trello token cannot add cards. Make a token that allows writing and reconnect Trello.');
     if (res.status === 401) throw new SourceError('Trello rejected the key or token.');
     if (res.status === 429) throw new SourceError('Trello is rate-limiting this key. Try again in a minute.');
     if (!res.ok) throw new SourceError(`Trello answered ${res.status}.`);
@@ -153,6 +160,22 @@ export function createTrello(opts: { key: string; token: string; fetch?: typeof 
     async boards(): Promise<TrelloBoard[]> {
       const rows = await get<{ id: string; name: string; url?: string; closed?: boolean }[]>('/members/me/boards?fields=name,url,closed');
       return rows.filter((b) => !b.closed).map((b) => ({ id: b.id, name: b.name, url: b.url ?? null }));
+    },
+
+    /** The open lists on the given boards, in the order Trello shows them. */
+    async lists(boards: { id: string; name: string }[]): Promise<{ id: string; name: string; lists: { id: string; name: string }[] }[]> {
+      const out = [];
+      for (const board of boards) {
+        const lists = await get<{ id: string; name: string; closed?: boolean }[]>(`/boards/${encodeURIComponent(board.id)}/lists`);
+        out.push({ id: board.id, name: board.name, lists: lists.filter((l) => !l.closed).map((l) => ({ id: l.id, name: l.name })) });
+      }
+      return out;
+    },
+
+    /** Adds a card to the top of a list. */
+    async createCard(card: { listId: string; title: string; notes?: string; due?: string | null }): Promise<{ url: string | null }> {
+      const made = await get<{ shortUrl?: string }>('/cards', { idList: card.listId, name: card.title, desc: card.notes ?? '', due: card.due ?? null, pos: 'top' });
+      return { url: typeof made.shortUrl === 'string' && made.shortUrl.startsWith('https://') ? made.shortUrl : null };
     },
 
     /** The open cards on the given boards. */
@@ -189,6 +212,9 @@ export function createTrello(opts: { key: string; token: string; fetch?: typeof 
   };
 }
 
+/** What the pretend Trello account was asked to add, newest last. Tests read it. */
+export const mockTrelloWrites: { listId: string; title: string; notes?: string; due?: string | null }[] = [];
+
 /** A pretend Trello account for testing: two boards, a few cards, no network. */
 export function createMockTrello(): ReturnType<typeof createTrello> {
   const day = 86_400_000;
@@ -210,6 +236,13 @@ export function createMockTrello(): ReturnType<typeof createTrello> {
   return {
     async boards() {
       return boards;
+    },
+    async lists(chosen) {
+      return chosen.map((b) => ({ id: b.id, name: b.name, lists: b.id === 'mockboard1' ? [{ id: 'ml1', name: 'To do' }, { id: 'ml2', name: 'Done' }] : [{ id: 'ml3', name: 'Doing' }, { id: 'ml4', name: 'Done' }] }));
+    },
+    async createCard(card) {
+      mockTrelloWrites.push(card);
+      return { url: 'https://trello.com/c/mock' };
     },
     async cards(chosen) {
       const ids = new Set(chosen.map((b) => b.id));
