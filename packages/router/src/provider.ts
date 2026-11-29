@@ -6,6 +6,31 @@ export interface ChatTurn {
   content: string;
 }
 
+/** Lets the model search the web and read pages for this one call. Absent: it cannot reach the internet at all. */
+export interface WebRequest {
+  /** The most searches, and separately the most pages read, in one reply. */
+  maxUses: number;
+  /** Sites never searched or read. */
+  blockedDomains?: string[];
+}
+
+export interface WebSource {
+  url: string;
+  title: string;
+}
+
+/** What actually left for the web during a call: kept so the owner can see every query and address. */
+export interface WebUse {
+  searches: number;
+  fetches: number;
+  /** The search queries, as sent. */
+  queries: string[];
+  /** The addresses of pages that were read. */
+  fetched: string[];
+  /** Pages the answer cites or read. */
+  sources: WebSource[];
+}
+
 export interface StreamRequest {
   model: string;
   effort: Effort;
@@ -13,6 +38,9 @@ export interface StreamRequest {
   messages: ChatTurn[];
   signal?: AbortSignal;
   onText: (delta: string) => void;
+  web?: WebRequest;
+  /** Called as each search or page read starts, so the owner can watch. */
+  onWeb?: (step: { kind: 'search' | 'fetch'; text: string }) => void;
 }
 
 export interface StreamResult {
@@ -23,6 +51,8 @@ export interface StreamResult {
   /** True when the provider declined to answer. */
   refused: boolean;
   truncated: boolean;
+  /** Set when the call was allowed to use the web, even if it did not. */
+  web?: WebUse;
 }
 
 export interface JsonRequest<T> {

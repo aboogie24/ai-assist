@@ -39,6 +39,7 @@ export async function toMessages(db: Db, userId: string, rows: MessageRow[]): Pr
     // A file deleted since then simply drops off the message.
     files: m.fileIds.filter((id) => names.has(id)).map((id) => ({ id, name: names.get(id)! })),
     actions: proposed.filter((a) => a.messageId === m.id).map(toAction),
+    web: m.web ?? null,
     createdAt: m.createdAt.toISOString(),
   }));
 }
@@ -93,6 +94,7 @@ export async function logCall(
     factIds?: string[];
     privateSent?: number;
     itemsSent?: number;
+    web?: { searches: number; fetches: number; queries: string[]; fetched: string[] };
   },
 ): Promise<number> {
   const cost = costUsd(call.model, call.usage);
@@ -108,6 +110,9 @@ export async function logCall(
     factIds: call.factIds ?? [],
     privateSent: call.privateSent ?? 0,
     itemsSent: call.itemsSent ?? 0,
+    webSearches: call.web?.searches ?? 0,
+    webFetches: call.web?.fetches ?? 0,
+    webLog: call.web ? [...call.web.queries.map((text) => ({ kind: 'search' as const, text: text.slice(0, 500) })), ...call.web.fetched.map((text) => ({ kind: 'fetch' as const, text: text.slice(0, 500) }))] : [],
   });
   return cost;
 }

@@ -8,6 +8,7 @@ import { Connections } from './connections';
 import { useEscape } from './escape';
 import { Inferences } from './inferences';
 import { ProactivePanel } from './proactive';
+import { shortUrl, WebAccess } from './webaccess';
 
 const money = (n: number) => (n > 0 && n < 0.01 ? '<$0.01' : `$${n.toFixed(2)}`);
 const when = (iso: string) => new Date(iso).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
@@ -257,7 +258,12 @@ export function Me({ user, version, active, onChanged }: { user: User; version: 
         </>
       )}
 
-      {tab === 'connections' && <Connections active={active} />}
+      {tab === 'connections' && (
+        <>
+          <Connections active={active} />
+          <WebAccess active={active} />
+        </>
+      )}
 
       {tab === 'proactive' && <ProactivePanel active={active} />}
 
@@ -371,16 +377,27 @@ export function Me({ user, version, active, onChanged }: { user: User; version: 
           </div>
         </div>
       </div>
-      <p className="hint">Every model and speech call, newest first: what it was for, which model, and how many memories went with it.</p>
+      <p className="hint">Every model and speech call, newest first: what it was for, which model, how many memories went with it, and anything searched for or read on the web.</p>
       {usage && usage.calls.length === 0 && <p className="hint pad">No model calls yet.</p>}
       <ul className="facts">
         {(allCalls ? usage?.calls : usage?.calls.slice(0, CALLS_SHOWN))?.map((c) => (
           <li key={c.id} className="fact">
             {PURPOSE[c.purpose] ?? c.purpose} → {c.model}
             {c.privateSent > 0 && <span className="tag private">{c.privateSent} private sent</span>}
+            {c.webSearches + c.webFetches > 0 && <span className="tag">web</span>}
             <div className="src">
               {when(c.createdAt)} · {c.inputTokens + c.outputTokens > 0 ? `${c.factsSent} ${c.factsSent === 1 ? 'memory' : 'memories'}${c.itemsSent > 0 ? ` · ${c.itemsSent} ${c.itemsSent === 1 ? 'note or card' : 'notes or cards'}` : ''} · ${c.inputTokens + c.outputTokens} tokens` : c.provider} · {money(c.costUsd)}
             </div>
+            {c.webLog.length > 0 && (
+              <div className="src">
+                {c.webLog.map((w, i) => (
+                  <span key={i} title={w.text}>
+                    {i > 0 ? ' · ' : ''}
+                    {w.kind === 'search' ? `searched “${w.text}”` : `read ${shortUrl(w.text)}`}
+                  </span>
+                ))}
+              </div>
+            )}
           </li>
         ))}
       </ul>

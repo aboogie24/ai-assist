@@ -58,6 +58,10 @@ export const env = {
   pushMode: process.env.PUSH_MODE || 'live',
   // Who the relays may contact about this server's pushes. Required by the protocol; set it to an address you read if you like.
   pushSubject: process.env.PUSH_SUBJECT || 'mailto:admin@example.com',
+  // Web access (off per owner until turned on under Me). The most searches, and separately pages read, in one reply.
+  webMaxUses: Math.min(10, Math.max(1, Number(process.env.WEB_MAX_USES ?? 3))),
+  // Sites she never searches or reads: host names, comma separated.
+  webBlockedDomains: process.env.WEB_BLOCKED_DOMAINS || '',
   monthlyBudgetUsd: Number(process.env.MONTHLY_BUDGET_USD ?? 250),
 };
 export type Env = typeof env;

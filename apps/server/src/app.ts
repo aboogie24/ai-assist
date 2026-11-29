@@ -12,6 +12,7 @@ import { pushSubscriptions, sessions, users } from './db/schema.ts';
 import { createMockPush, createPush, loadVapidKeys } from './push.ts';
 import { actionRoutes } from './routes-actions.ts';
 import { backupRoutes } from './routes-backup.ts';
+import { webRoutes } from './routes-web.ts';
 import { pushRoutes } from './routes-push.ts';
 import type { Env } from './env.ts';
 import { HttpError, type Ctx } from './http.ts';
@@ -227,6 +228,7 @@ export async function buildApp({ db, sql, env }: { db: Db; sql: Sql; env: Env })
   pushRoutes(app, ctx);
   actionRoutes(app, ctx);
   backupRoutes(app, ctx);
+  webRoutes(app, ctx);
 
   return app;
 }

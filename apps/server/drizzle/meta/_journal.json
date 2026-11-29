@@ -71,6 +71,13 @@
       "when": 1795982312246,
       "tag": "0009_lethal_clea",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1795984905912,
+      "tag": "0010_futuristic_shatterstar",
+      "breakpoints": true
     }
   ]
 }

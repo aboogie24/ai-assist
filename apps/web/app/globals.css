@@ -369,3 +369,10 @@ a.chip { text-decoration: none; }
 .fact.inference { display: flex; gap: 12px; align-items: flex-start; justify-content: space-between; }
 .fact.inference .chip { flex: none; }
 .struck { text-decoration: line-through; color: var(--muted); }
+
+/* The web: sources under a reply, what she is doing while it is written, and the switch under Me */
+.sources { display: flex; flex-direction: column; gap: 6px; align-self: stretch; }
+.chip.source { border-color: var(--lapis); text-decoration: none; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.webstep { margin-top: 6px; font-size: 12.5px; color: var(--muted); font-style: italic; }
+.webaccess { margin-top: 28px; border-top: 1px solid var(--line); padding-top: 4px; }
+.webaccess .panel-head h2 { margin: 12px 0 0; }

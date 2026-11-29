@@ -33,17 +33,27 @@ export function createMockProvider(): Provider {
       else if (card) text = block({ kind: 'create_card', title: card[1], ...(card[2] ? { board: card[2], list: card[3] } : {}) });
       else if (mail) text = block({ kind: mail[1]!.toLowerCase() === 'send' ? 'send_email' : 'draft_email', to: [mail[2]], subject: mail[3], body: mail[4] });
       else if (/^propose nonsense$/i.test(last)) text = 'Trying.\n\n<propose_action>\n{"kind":"delete_everything"}\n</propose_action>';
+      // Canned web use, so the web path can be tested: one pretend search for the message, and a pretend read of any address in it.
+      let web: StreamResult['web'];
+      if (req.web) {
+        const query = last.replace(/\s+/g, ' ').slice(0, 80);
+        const urls = (last.match(/https?:\/\/[^\s"<>]+/g) ?? []).slice(0, req.web.maxUses);
+        web = { searches: 1, fetches: urls.length, queries: [query], fetched: urls, sources: [{ url: 'https://example.com/mock-result', title: 'Mock search result' }, ...urls.map((url) => ({ url, title: url }))] };
+        req.onWeb?.({ kind: 'search', text: query });
+        for (const url of urls) req.onWeb?.({ kind: 'fetch', text: url });
+        text = `[mock web] ${text}`;
+      }
       for (const word of text.split(/(?<= )/)) {
         if (req.signal?.aborted) break;
         req.onText(word);
       }
-      return { text, model: req.model, usage: usage(req.system + last, text), refused: false, truncated: false };
+      return { text, model: req.model, usage: { ...usage(req.system + last, text), webSearches: web?.searches ?? 0 }, refused: false, truncated: false, web };
     },
 
     async json<T>(req: JsonRequest<T>): Promise<JsonResult<T>> {
       let value: unknown;
       if (req.purpose === 'classify') {
-        value = { taskClass: /think hard|step by step|plan/i.test(req.prompt) ? 'deep' : 'general' };
+        value = { taskClass: /think hard|step by step|plan/i.test(req.prompt) ? 'deep' : 'general', web: /\b(latest|news|look up|search|today's|price of|weather)\b/i.test(req.prompt) };
       } else if (req.purpose === 'nudge') {
         // Canned: one observation, so the daily look-over can be tested.
         const due = (req.prompt.match(/^- \[(?:card|event)\]/gm) ?? []).length;

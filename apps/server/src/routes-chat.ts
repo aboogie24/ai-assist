@@ -14,6 +14,7 @@ import { PERSONA, inferenceBlock, memoryBlock, sourcesBlock } from './persona.ts
 import { entityScope } from './routes-atlas.ts';
 import { filesByIds } from './routes-stream.ts';
 import { activeFacts, applyExtraction, inferencesFor, logCall, monthSpendUsd, toMessages } from './store.ts';
+import { blockedDomains, hasUrl, webBlock, webTurn } from './web.ts';
 
 const HISTORY_LIMIT = 40;
 /** How many notes and cards can go with one ordinary message, and with a brief. */
@@ -101,7 +102,13 @@ export function chatRoutes(app: FastifyInstance, ctx: Ctx) {
     const forced = input.taskClass && input.taskClass !== 'auto' ? input.taskClass : input.review ? 'deep' : null;
     const spent = await monthSpendUsd(db, user.id);
     let wanted: TaskClass = forced ?? 'general';
-    if (!forced && (env.monthlyBudgetUsd <= 0 || spent < env.monthlyBudgetUsd)) {
+    // ----- the web: is this a question for it? The owner's own choice, or an address in the message, settles it without asking. -----
+    const scheduled = Boolean(input.brief || input.review);
+    const budgetSpent = env.monthlyBudgetUsd > 0 && spent >= env.monthlyBudgetUsd;
+    const pasted = hasUrl(lastUser.content);
+    const askWeb = user.webAccess && input.web === undefined && !pasted && !scheduled && !input.allowPrivate;
+    let suggested = false;
+    if ((!forced || askWeb) && !budgetSpent) {
       try {
         const quick = env.models.quick;
         const result = await provider.json({
@@ -114,13 +121,15 @@ export function chatRoutes(app: FastifyInstance, ctx: Ctx) {
           schema: Classification,
         });
         await logCall(db, { userId: user.id, purpose: 'classify', provider: provider.name, model: result.model, taskClass: 'quick', usage: result.usage });
-        if (result.value) wanted = result.value.taskClass;
+        if (result.value && !forced) wanted = result.value.taskClass;
+        if (result.value && askWeb) suggested = result.value.web;
       } catch (err) {
         req.log.warn({ err }, 'classification failed; using the general model');
       }
     }
     const decision = decide({ wanted, forced: Boolean(forced), spentUsd: spent, monthlyBudgetUsd: env.monthlyBudgetUsd });
     const choice = env.models[decision.taskClass];
+    const web = webTurn({ enabled: user.webAccess, asked: input.web, suggested, hasUrl: pasted, allowPrivate: Boolean(input.allowPrivate), scheduled, budgetSpent });
 
     // ----- memory: choose what she is told, holding back private facts unless approved -----
     const all = await activeFacts(db, user.id);
@@ -247,7 +256,8 @@ export function chatRoutes(app: FastifyInstance, ctx: Ctx) {
       await db.update(users).set({ timezone: zone }).where(eq(users.id, user.id));
     }
     // A brief or review is not a request to do anything, and the scheduled ones have no owner at the keyboard.
-    const can = !input.brief && !input.review && ctx.writer ? await ctx.writer.allowed(user.id) : null;
+    // Nor does a reply that can read the web get to propose anything: a page must never be able to talk her into an action.
+    const can = !scheduled && !web.on && ctx.writer ? await ctx.writer.allowed(user.id) : null;
     const localNow = new Intl.DateTimeFormat('en-GB', { timeZone: zone, weekday: 'long', year: 'numeric', month: 'long', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(new Date());
 
     const system = [
@@ -260,6 +270,7 @@ export function chatRoutes(app: FastifyInstance, ctx: Ctx) {
       weekBlock,
       sourcesBlock({ connected, block: sourceBlock, count: allowed.length, brief: Boolean(input.brief), review: Boolean(input.review) }),
       can ? actionsPrompt({ allowed: can.kinds, now: localNow, timezone: zone, boards: can.boards }) : '',
+      web.on ? webBlock({ maxUses: env.webMaxUses, privateHeld: withheldAll > 0 }) : '',
     ]
       .filter(Boolean)
       .join('\n\n');
@@ -309,7 +320,8 @@ export function chatRoutes(app: FastifyInstance, ctx: Ctx) {
       taskClass: decision.taskClass,
       model: choice.model,
       withheldPrivate: withheldAll,
-      notice: decision.reason ?? null,
+      notice: [decision.reason, web.note].filter(Boolean).join(' ') || null,
+      web: web.on,
     });
 
     try {
@@ -321,7 +333,9 @@ export function chatRoutes(app: FastifyInstance, ctx: Ctx) {
         signal: abort.signal,
         // The proposal block, if she writes one, is held back from the screen and turned into a card below.
         onText: withoutProposal((text) => send({ type: 'delta', text })),
+        ...(web.on ? { web: { maxUses: env.webMaxUses, blockedDomains: blockedDomains(env.webBlockedDomains) }, onWeb: (step: { kind: 'search' | 'fetch'; text: string }) => send({ type: 'web', ...step }) } : {}),
       });
+      const usedWeb = result.web && result.web.searches + result.web.fetches > 0 ? result.web : null;
 
       const read = extractProposal(result.text, new Set<ActionKind>(can?.kinds ?? []));
       let content = read.text;
@@ -347,7 +361,7 @@ export function chatRoutes(app: FastifyInstance, ctx: Ctx) {
 
       const [saved] = await db
         .insert(messages)
-        .values({ conversationId: conversationId!, role: 'assistant', content, model: result.model, taskClass: decision.taskClass, withheldPrivate: withheldAll })
+        .values({ conversationId: conversationId!, role: 'assistant', content, model: result.model, taskClass: decision.taskClass, withheldPrivate: withheldAll, web: usedWeb ? { searches: usedWeb.searches, fetches: usedWeb.fetches, sources: usedWeb.sources } : null })
         .returning();
       await db.update(conversations).set({ updatedAt: new Date() }).where(eq(conversations.id, conversationId!));
       if (read.proposal && place) await db.insert(actions).values({ userId: user.id, messageId: saved!.id, kind: read.proposal.kind, payload: read.proposal.payload, target: place.target, targetId: place.targetId });
@@ -361,6 +375,7 @@ export function chatRoutes(app: FastifyInstance, ctx: Ctx) {
         factIds: sentFacts.map((f) => f.id),
         privateSent,
         itemsSent: allowed.length,
+        web: usedWeb ?? undefined,
       });
       send({ type: 'done', message: (await toMessages(db, user.id, [saved!]))[0]!, costUsd: cost });
 
@@ -376,7 +391,7 @@ export function chatRoutes(app: FastifyInstance, ctx: Ctx) {
             model: quick.model,
             effort: quick.effort,
             system: EXTRACT_SYSTEM,
-            prompt: extractionPrompt({ ownerMessage: lastUser.content, assistantReply: content, existing: visible, today: new Date().toDateString() }),
+            prompt: extractionPrompt({ ownerMessage: lastUser.content, assistantReply: usedWeb ? '(not shown: this reply drew on web pages)' : content, existing: visible, today: new Date().toDateString() }),
             schema: Extraction,
           });
           await logCall(db, {
