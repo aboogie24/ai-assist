@@ -13,9 +13,9 @@ const CONNECT_ERROR: Record<string, string> = {
   failed: 'Google sign-in did not complete. Check the client ID, secret and redirect address, then try again.',
 };
 const WRITE: Record<Exclude<ConnectorInfo['kind'], 'obsidian'>, { on: string; ask: string }> = {
-  gcal: { on: 'can add events', ask: 'Let her add events' },
-  gmail: { on: 'can draft and send', ask: 'Let her draft and send mail' },
-  trello: { on: 'can add cards', ask: 'Let her add cards' },
+  gcal: { on: 'can add and change events', ask: 'Let her add and change events' },
+  gmail: { on: 'can draft and send', ask: 'Let her draft, send and file mail' },
+  trello: { on: 'can add and change cards', ask: 'Let her add and change cards' },
 };
 const NOUN: Record<ConnectorInfo['kind'], [string, string]> = { obsidian: ['note', 'notes'], trello: ['card', 'cards'], gcal: ['event', 'events'], gmail: ['message', 'messages'] };
 const when = (iso: string) => new Date(iso).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
@@ -164,7 +164,7 @@ export function Connections({ active }: { active: boolean }) {
               <div className="conn-head">
                 <span>
                   {c.name} <span className={`tag ${c.defaultSensitivity}`}>{c.defaultSensitivity} by default</span>
-                  {c.kind !== 'obsidian' && <span className={`tag${c.canWrite ? ' ok' : ''}`}>{c.canWrite ? WRITE[c.kind].on : 'read-only'}</span>}
+                  {c.kind !== 'obsidian' && <span className={`tag${c.canWrite ? ' ok' : ''}`}>{c.canWrite ? WRITE[c.kind].on + (c.kind === 'gmail' && c.canFile ? ' and file' : '') : 'read-only'}</span>}
                 </span>
                 <button
                   className={`chip${managing === c.id ? ' on' : ''}`}
@@ -198,6 +198,11 @@ export function Connections({ active }: { active: boolean }) {
                   <button className="chip" disabled={busy} onClick={() => void act(c.id, () => api.updateConnector(c.id, { defaultSensitivity: other }))}>
                     Make {other} by default
                   </button>
+                  {c.kind === 'gmail' && c.canWrite && !c.canFile && (
+                    <button className="chip gold" disabled={busy} title="Takes you to Google to grant one more permission: marking mail read, starring, archiving and moving to Trash. She still acts only when you confirm, and cannot delete mail for good." onClick={() => void startGoogle('gmail', true)}>
+                      Let her file mail
+                    </button>
+                  )}
                   {c.kind !== 'obsidian' &&
                     (c.canWrite ? (
                       <button className="chip" disabled={busy} onClick={() => void act(c.id, () => api.updateConnector(c.id, { write: false }))}>

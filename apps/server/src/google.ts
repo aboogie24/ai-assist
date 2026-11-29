@@ -8,10 +8,13 @@ export const GOOGLE_SCOPES: Record<GoogleKind, string> = {
   gcal: 'https://www.googleapis.com/auth/calendar.readonly',
   gmail: 'https://www.googleapis.com/auth/gmail.readonly',
 };
-/** Asked for only when the owner turns on write access: adding and changing events; creating drafts and sending mail. */
+/**
+ * Asked for only when the owner turns on write access: adding and changing events; creating drafts, sending mail,
+ * and filing it (read, star, archive, Trash). gmail.modify cannot delete mail for good.
+ */
 export const GOOGLE_WRITE_SCOPES: Record<GoogleKind, string> = {
   gcal: 'https://www.googleapis.com/auth/calendar.events',
-  gmail: 'https://www.googleapis.com/auth/gmail.compose',
+  gmail: 'https://www.googleapis.com/auth/gmail.compose https://www.googleapis.com/auth/gmail.modify',
 };
 
 /** How far the calendar is read, and how far back mail is read. */
@@ -38,6 +41,8 @@ export interface GoogleClient {
   getEvent(refreshToken: string, calendarId: string, eventId: string): Promise<{ start?: { date?: string; dateTime?: string }; end?: { date?: string; dateTime?: string }; url: string | null }>;
   /** Changes the given fields of one event. Guests are not notified. */
   patchEvent(refreshToken: string, calendarId: string, eventId: string, body: Record<string, unknown>): Promise<{ url: string | null }>;
+  /** Files one conversation ("thread:ID") or one message ("message:ID"): labels added and removed, or moved to Trash. */
+  fileMail(refreshToken: string, target: string, change: { add: string[]; remove: string[]; trash: boolean }): Promise<{ url: string | null }>;
   /** Saves a draft. `raw` is the whole message, base64url. */
   createDraft(refreshToken: string, raw: string): Promise<{ url: string | null }>;
   /** Sends a message from the owner's address. */
@@ -287,6 +292,15 @@ export function createGoogle(opts: { clientId: string; clientSecret: string; fet
       return { url: typeof made.htmlLink === 'string' && made.htmlLink.startsWith('https://') ? made.htmlLink : null };
     },
 
+    async fileMail(refreshToken, target, change) {
+      const m = /^(thread|message):([A-Za-z0-9_-]{6,64})$/.exec(target);
+      if (!m) throw new SourceError('Which message this was for is no longer known. Ask me again.');
+      const base = `https://gmail.googleapis.com/gmail/v1/users/me/${m[1] === 'thread' ? 'threads' : 'messages'}/${encodeURIComponent(m[2]!)}`;
+      if (change.add.length || change.remove.length) await post(refreshToken, `${base}/modify`, { addLabelIds: change.add, removeLabelIds: change.remove });
+      if (change.trash) await post(refreshToken, `${base}/trash`, {});
+      return { url: change.trash ? 'https://mail.google.com/mail/u/0/#trash' : `https://mail.google.com/mail/u/0/#all/${encodeURIComponent(m[2]!)}` };
+    },
+
     async createDraft(refreshToken, raw) {
       await post(refreshToken, 'https://gmail.googleapis.com/gmail/v1/users/me/drafts', { message: { raw } });
       return { url: 'https://mail.google.com/mail/u/0/#drafts' };
@@ -300,7 +314,7 @@ export function createGoogle(opts: { clientId: string; clientSecret: string; fet
 }
 
 /** What the pretend Google account was asked to write, newest last. Tests read it. */
-export const mockGoogleWrites: { kind: 'event' | 'change' | 'draft' | 'send'; body: unknown }[] = [];
+export const mockGoogleWrites: { kind: 'event' | 'change' | 'file' | 'draft' | 'send'; body: unknown }[] = [];
 
 /** A pretend Google account for testing: no network, and "signing in" comes straight back. */
 export function createMockGoogle(): GoogleClient {
@@ -336,6 +350,10 @@ export function createMockGoogle(): GoogleClient {
         { externalId: 'm5', kind: 'email', title: 'More travel', text: 'From: Travel Weekly <newsletter@news.test>\nTo: you\n\nTen more.', url: null, place: 'Travel Weekly', dueAt: null, done: false, updatedAt: new Date(Date.now() - 6 * hour) },
       ];
       return { items: all.filter((m) => !known.has(m.externalId)), listed: all.map((m) => m.externalId) };
+    },
+    async fileMail(_token, target, change) {
+      mockGoogleWrites.push({ kind: 'file', body: { target, ...change } });
+      return { url: 'https://mail.google.com/mail/u/0/#all/mock' };
     },
     async getEvent(_token, _calendarId, eventId) {
       if (eventId === 'gone') throw new SourceError('Google no longer has that. It may have been deleted or moved.');

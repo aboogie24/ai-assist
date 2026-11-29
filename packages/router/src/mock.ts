@@ -30,7 +30,16 @@ export function createMockProvider(): Provider {
       const card = /^add card: (.+?)(?: on (.+?) › (.+))?$/i.exec(last);
       const mail = /^(draft|send) email to (\S+): (.+?) \| (.+)$/i.exec(last);
       const change = /^change event: (.+?)(?: on (\d{4}-\d{2}-\d{2}))? \| (notes|title|start|location): (.+)$/i.exec(last);
-      if (change) text = block({ kind: 'update_event', event: change[1], ...(change[2] ? { on: change[2] } : {}), [change[3]!.toLowerCase()]: change[4] });
+      // "change card: Title | list: Done", "change card: Title on Work | done: true", "change email: Subject | archive" (or read, unread, star, trash).
+      const cardChange = /^change card: (.+?)(?: on (.+?))? \| (title|notes|due|list|done|archive|comment): (.*)$/i.exec(last);
+      const mailChange = /^change email: (.+?)(?: from (.+?))? \| (read|unread|star|archive|trash)$/i.exec(last);
+      if (cardChange) {
+        const field = cardChange[3]!.toLowerCase();
+        text = block({ kind: 'update_card', card: cardChange[1], ...(cardChange[2] ? { board: cardChange[2] } : {}), [field]: field === 'done' || field === 'archive' ? cardChange[4] === 'true' : cardChange[4] });
+      } else if (mailChange) {
+        const what = mailChange[3]!.toLowerCase();
+        text = block({ kind: 'update_email', email: mailChange[1], ...(mailChange[2] ? { from: mailChange[2] } : {}), ...(what === 'unread' ? { read: false } : { [what]: true }) });
+      } else if (change) text = block({ kind: 'update_event', event: change[1], ...(change[2] ? { on: change[2] } : {}), [change[3]!.toLowerCase()]: change[4] });
       else if (event) text = block({ kind: 'create_event', title: event[1], start: event[2] });
       else if (card) text = block({ kind: 'create_card', title: card[1], ...(card[2] ? { board: card[2], list: card[3] } : {}) });
       else if (mail) text = block({ kind: mail[1]!.toLowerCase() === 'send' ? 'send_email' : 'draft_email', to: [mail[2]], subject: mail[3], body: mail[4] });

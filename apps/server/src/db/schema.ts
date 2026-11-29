@@ -159,7 +159,7 @@ export const connectors = pgTable('connectors', {
   kind: text('kind', { enum: ['obsidian', 'trello', 'gcal', 'gmail'] }).notNull(),
   name: text('name').notNull(),
   // `write` is true once the owner has granted this connection permission to change things, not only read.
-  config: jsonb('config').$type<{ boards?: { id: string; name: string }[]; write?: boolean }>().notNull().default({}),
+  config: jsonb('config').$type<{ boards?: { id: string; name: string }[]; write?: boolean; /** Gmail: the wider permission to file mail was granted too. */ modify?: boolean }>().notNull().default({}),
   // Keys and tokens, encrypted with the server's secrets key. Never returned by the API.
   secret: text('secret'),
   // What everything from this source is tagged unless the filter layer finds a reason to mark it private.
@@ -280,7 +280,7 @@ export const actions = pgTable(
     messageId: uuid('message_id')
       .notNull()
       .references(() => messages.id, { onDelete: 'cascade' }),
-    kind: text('kind', { enum: ['create_event', 'update_event', 'create_card', 'draft_email', 'send_email'] }).notNull(),
+    kind: text('kind', { enum: ['create_event', 'update_event', 'create_card', 'update_card', 'draft_email', 'send_email', 'update_email'] }).notNull(),
     payload: jsonb('payload').$type<Record<string, unknown>>().notNull(),
     // Where it will go, in words the owner can check: "Work › Doing", "Your calendar".
     target: text('target').notNull().default(''),

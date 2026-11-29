@@ -269,7 +269,7 @@ export function chatRoutes(app: FastifyInstance, ctx: Ctx) {
         : scope ? `This conversation is about ${scope.name} (a ${scope.kind} on their map). What they have told you about it comes first in your memory, and their notes, cards, events and mail that mention it are below.` : '',
       weekBlock,
       sourcesBlock({ connected, block: sourceBlock, count: allowed.length, brief: Boolean(input.brief), review: Boolean(input.review) }),
-      can ? actionsPrompt({ allowed: can.kinds, now: localNow, timezone: zone, boards: can.boards }) : '',
+      can ? actionsPrompt({ allowed: can.kinds, now: localNow, timezone: zone, boards: can.boards, more: can.more }) : '',
       web.on ? webBlock({ maxUses: env.webMaxUses, privateHeld: withheldAll > 0 }) : '',
     ]
       .filter(Boolean)
