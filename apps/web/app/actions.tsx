@@ -4,9 +4,9 @@ import type { Action } from '@ai-assist/core';
 import { useState } from 'react';
 import { api, errorText } from './api';
 
-const TITLE: Record<Action['kind'], string> = { create_event: 'Add to your calendar', create_card: 'Add a Trello card', draft_email: 'Save an email draft', send_email: 'Send an email' };
-const CONFIRM: Record<Action['kind'], string> = { create_event: 'Add event', create_card: 'Add card', draft_email: 'Save draft', send_email: 'Send it' };
-const DONE: Record<Action['kind'], string> = { create_event: 'Added to your calendar.', create_card: 'Card added.', draft_email: 'Draft saved. Nothing was sent.', send_email: 'Sent.' };
+const TITLE: Record<Action['kind'], string> = { create_event: 'Add to your calendar', update_event: 'Change a calendar event', create_card: 'Add a Trello card', draft_email: 'Save an email draft', send_email: 'Send an email' };
+const CONFIRM: Record<Action['kind'], string> = { create_event: 'Add event', update_event: 'Change event', create_card: 'Add card', draft_email: 'Save draft', send_email: 'Send it' };
+const DONE: Record<Action['kind'], string> = { create_event: 'Added to your calendar.', update_event: 'Event changed.', create_card: 'Card added.', draft_email: 'Draft saved. Nothing was sent.', send_email: 'Sent.' };
 
 const str = (v: unknown) => (typeof v === 'string' ? v : '');
 /** "2026-12-02T15:00" as the owner would say it. The string is already on their clock, so no zone is applied. */
@@ -24,6 +24,18 @@ function rows(a: Action): [string, string][] {
   if (a.kind === 'create_event') {
     const end = str(p.end);
     return [['What', str(p.title)], ['When', end ? `${when(str(p.start))} to ${when(end)}` : when(str(p.start)) + (str(p.start).length > 10 ? ' (one hour)' : ' (all day)')], ['Where', str(p.location)], ['Notes', str(p.notes)], ['Goes to', a.target]];
+  }
+  if (a.kind === 'update_event') {
+    const start = str(p.start);
+    const end = str(p.end);
+    return [
+      ['Event', a.target],
+      ['New title', str(p.title)],
+      ['New time', start ? (end ? `${when(start)} to ${when(end)}` : `${when(start)} (same length as now)`) : ''],
+      ['New place', str(p.location)],
+      ['New notes', typeof p.notes === 'string' ? (p.notes ? p.notes : '(cleared)') : ''],
+      ['Mind', typeof p.notes === 'string' ? 'These notes replace everything in the event’s description now.' : ''],
+    ];
   }
   if (a.kind === 'create_card') return [['Card', str(p.title)], ['Due', when(str(p.due))], ['Notes', str(p.notes)], ['Goes to', a.target]];
   return [['To', Array.isArray(p.to) ? p.to.join(', ') : ''], ['Subject', str(p.subject)], ['Message', str(p.body)], ['Goes to', a.target]];

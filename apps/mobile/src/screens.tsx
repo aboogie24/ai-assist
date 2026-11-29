@@ -71,8 +71,8 @@ function ScopeChip({ talk }: { talk: Talk }) {
   );
 }
 
-const ACTION_TITLE = { create_event: 'Add to your calendar', create_card: 'Add a Trello card', draft_email: 'Save an email draft', send_email: 'Send an email' } as const;
-const ACTION_CONFIRM = { create_event: 'Add event', create_card: 'Add card', draft_email: 'Save draft', send_email: 'Send it' } as const;
+const ACTION_TITLE = { create_event: 'Add to your calendar', update_event: 'Change a calendar event', create_card: 'Add a Trello card', draft_email: 'Save an email draft', send_email: 'Send an email' } as const;
+const ACTION_CONFIRM = { create_event: 'Add event', update_event: 'Change event', create_card: 'Add card', draft_email: 'Save draft', send_email: 'Send it' } as const;
 const ACTION_STATE = { proposed: 'Not done yet', running: 'Working…', done: 'Done', cancelled: 'Cancelled', failed: 'Did not go through' } as const;
 
 /** Something she proposed, with exactly what it will do. Nothing has happened until Confirm is pressed. */
@@ -83,6 +83,8 @@ function ActionCard({ action, onDecide }: { action: MessageRow['actions'][number
   const lines: [string, string][] =
     action.kind === 'create_event'
       ? [['What', str(p.title)], ['When', [str(p.start), str(p.end)].filter(Boolean).join(' to ').replace(/T/g, ' ')], ['Where', str(p.location)], ['Notes', str(p.notes)]]
+      : action.kind === 'update_event'
+        ? [['Event', action.target], ['New title', str(p.title)], ['New time', [str(p.start), str(p.end)].filter(Boolean).join(' to ').replace(/T/g, ' ')], ['New place', str(p.location)], ['New notes', typeof p.notes === 'string' ? p.notes || '(cleared)' : ''], ['Mind', typeof p.notes === 'string' ? 'These notes replace the event’s description.' : '']]
       : action.kind === 'create_card'
         ? [['Card', str(p.title)], ['Due', str(p.due).replace('T', ' ')], ['Notes', str(p.notes)]]
         : [['To', Array.isArray(p.to) ? p.to.join(', ') : ''], ['Subject', str(p.subject)], ['Message', str(p.body)]];
