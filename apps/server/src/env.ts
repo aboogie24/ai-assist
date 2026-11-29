@@ -20,7 +20,8 @@ export const env = {
   setupToken: process.env.SETUP_TOKEN || '',
   cookieSecure: process.env.COOKIE_SECURE === 'true',
   sessionDays: Number(process.env.SESSION_DAYS ?? 30),
-  version: process.env.APP_VERSION ?? '0.11.0',
+  // Set by the build workflow to the release this image was built as. A local build has none.
+  version: process.env.APP_VERSION || 'dev',
   // Where uploaded files are kept. In Docker this is a named volume.
   filesDir: process.env.FILES_DIR ?? './data/files',
   maxUploadMb: Number(process.env.MAX_UPLOAD_MB ?? 25),

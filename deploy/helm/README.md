@@ -58,12 +58,12 @@ a machine without the repo can install it straight from the registry (sign in fi
 
 ```bash
 helm registry login ghcr.io -u aboogie24        # password: the read:packages token
-helm upgrade --install nefertiti oci://ghcr.io/aboogie24/charts/nefertiti -n nefertiti --devel
+helm upgrade --install nefertiti oci://ghcr.io/aboogie24/charts/nefertiti -n nefertiti
 ```
 
-Every published chart installs exactly the images built from the same commit. A build from `main` is published
-as `0.1.0-main.<run number>` (a pre-release, which is why `--devel` is needed to pick the newest). A `v1.2.3` tag
-publishes chart version `1.2.3`; add `--version 1.2.3` to get it.
+Every merge to `main` is a release with its own version (see "Versions" in the main README). The chart and the
+two images carry the same number, and each chart installs exactly its own images. That command takes the
+newest; add `--version 0.2.3` for a particular one.
 
 To have the cluster follow new builds by itself, see the Flux example in [`examples/flux`](../../examples/flux).
 

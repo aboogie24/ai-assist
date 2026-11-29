@@ -86,12 +86,13 @@ Then point your proxy at the `nefertiti-web` Service and carry on from "After it
 
 ## How updates reach the cluster
 
-Every merge to `main` publishes a chart version like `0.1.0-main.57` that installs exactly the images built from
-that commit. `source.yaml` follows those (`semver: ">=0.1.0-0"`), so a few minutes after a merge Flux upgrades
-the release. If the new build does not become healthy, the release is rolled back to the one that was running.
+Every merge to `main` publishes the next version (see "Versions" in the main README) as a chart that installs
+exactly the images built for it. `source.yaml` follows those (`semver: ">=0.1.0"`), so a few minutes after a merge
+Flux upgrades the release. If the new version does not become healthy, the release is rolled back to the one
+that was running.
 
-- **Follow releases only:** set `semver: ">=0.1.0"`. Then only `v1.2.3` tags roll out.
-- **Stay on one build:** set `tag: 0.1.0-main.57` in place of `semver`.
+- **Take fixes but hold back bigger changes:** set `semver: "~0.2.0"` to stay on 0.2.x.
+- **Stay on one version:** set `tag: 0.2.3` in place of `semver`.
 - **Stop updates for a while:** `flux suspend helmrelease nefertiti -n nefertiti`, then `flux resume …`.
 
 An upgrade restarts the server, which takes it offline for the half minute it needs to start: it runs as a

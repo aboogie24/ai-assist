@@ -15,14 +15,17 @@ RUN pnpm install --frozen-lockfile --filter "@ai-assist/server..." --filter "@ai
 COPY packages packages
 
 FROM base AS server
+# The release version, set by the build workflow. Empty for a local build.
+ARG APP_VERSION=""
 # For backups: pg_dump and psql matching the database's version, and gpg to encrypt them.
 RUN apk add --no-cache postgresql17-client gnupg
 COPY apps/server apps/server
-ENV NODE_ENV=production
+ENV NODE_ENV=production APP_VERSION=$APP_VERSION
 EXPOSE 4000
 CMD ["pnpm", "--filter", "@ai-assist/server", "start"]
 
 FROM base AS web
+ARG APP_VERSION=""
 COPY apps/web apps/web
 ENV NEXT_TELEMETRY_DISABLED=1
 RUN pnpm --filter @ai-assist/web build
