@@ -8,6 +8,7 @@ import { Connections } from './connections';
 import { useEscape } from './escape';
 import { Inferences } from './inferences';
 import { ProactivePanel } from './proactive';
+import { McpServers } from './mcp';
 import { Profile } from './profile';
 import { shortUrl, WebAccess } from './webaccess';
 
@@ -264,6 +265,7 @@ export function Me({ user, version, active, onChanged }: { user: User; version: 
         <>
           <Connections active={active} />
           <WebAccess active={active} />
+          <McpServers active={active} />
         </>
       )}
 
@@ -389,9 +391,20 @@ export function Me({ user, version, active, onChanged }: { user: User; version: 
             {PURPOSE[c.purpose] ?? c.purpose} → {c.model}
             {c.privateSent > 0 && <span className="tag private">{c.privateSent} private sent</span>}
             {c.webSearches + c.webFetches > 0 && <span className="tag">web</span>}
+            {c.toolLog.length > 0 && <span className="tag">tools</span>}
             <div className="src">
               {when(c.createdAt)} · {c.inputTokens + c.outputTokens > 0 ? `${c.factsSent} ${c.factsSent === 1 ? 'memory' : 'memories'}${c.itemsSent > 0 ? ` · ${c.itemsSent} ${c.itemsSent === 1 ? 'note or card' : 'notes or cards'}` : ''} · ${c.inputTokens + c.outputTokens} tokens` : c.provider} · {money(c.costUsd)}
             </div>
+            {c.toolLog.length > 0 && (
+              <div className="src">
+                {c.toolLog.map((t, i) => (
+                  <span key={i}>
+                    {i > 0 ? ' · ' : ''}
+                    {t.ran ? 'called' : 'proposed'} {t.server} · {t.tool}
+                  </span>
+                ))}
+              </div>
+            )}
             {c.webLog.length > 0 && (
               <div className="src">
                 {c.webLog.map((w, i) => (

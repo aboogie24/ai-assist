@@ -13,6 +13,8 @@ import { createMockPush, createPush, loadVapidKeys } from './push.ts';
 import { actionRoutes } from './routes-actions.ts';
 import { backupRoutes } from './routes-backup.ts';
 import { profileRoutes } from './routes-profile.ts';
+import { mcpRoutes } from './routes-mcp.ts';
+import { createMcp, createMockMcp, parseServers, parseTokens } from './mcp.ts';
 import { webRoutes } from './routes-web.ts';
 import { pushRoutes } from './routes-push.ts';
 import type { Env } from './env.ts';
@@ -184,8 +186,13 @@ export async function buildApp({ db, sql, env }: { db: Db; sql: Sql; env: Env })
 
   const push = env.pushMode === 'mock' ? createMockPush((line) => app.log.info(line)) : createPush(await loadVapidKeys(env.filesDir), env.pushSubject);
 
+  const named = parseServers(env.mcpServers);
+  for (const problem of named.problems) app.log.warn(problem);
+
   const ctx: Ctx = {
     writer: null,
+    tools: null,
+    mcp: env.mcpMode === 'mock' ? createMockMcp() : named.servers.length ? createMcp(named.servers, parseTokens(env.mcpTokens)) : null,
     push,
     async notify(userId, message) {
       let accepted = 0;
@@ -224,6 +231,7 @@ export async function buildApp({ db, sql, env }: { db: Db; sql: Sql; env: Env })
   streamRoutes(app, ctx);
   voiceRoutes(app, ctx);
   await connectorRoutes(app, ctx);
+  mcpRoutes(app, ctx);
   atlasRoutes(app, ctx);
   proactiveRoutes(app, { ...ctx, internalToken });
   pushRoutes(app, ctx);

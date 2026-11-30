@@ -18,6 +18,7 @@ export const toAction = (a: typeof actions.$inferSelect): Action => ({
   status: a.status,
   resultUrl: a.resultUrl?.startsWith('https://') ? a.resultUrl : null,
   error: a.error,
+  result: a.result,
   createdAt: a.createdAt.toISOString(),
 });
 
@@ -95,6 +96,7 @@ export async function logCall(
     privateSent?: number;
     itemsSent?: number;
     web?: { searches: number; fetches: number; queries: string[]; fetched: string[] };
+    tools?: { server: string; tool: string; ran: boolean }[];
   },
 ): Promise<number> {
   const cost = costUsd(call.model, call.usage);
@@ -113,6 +115,7 @@ export async function logCall(
     webSearches: call.web?.searches ?? 0,
     webFetches: call.web?.fetches ?? 0,
     webLog: call.web ? [...call.web.queries.map((text) => ({ kind: 'search' as const, text: text.slice(0, 500) })), ...call.web.fetched.map((text) => ({ kind: 'fetch' as const, text: text.slice(0, 500) }))] : [],
+    toolLog: call.tools ?? [],
   });
   return cost;
 }

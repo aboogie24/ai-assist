@@ -31,6 +31,13 @@ export function createMockProvider(): Provider {
         const own = /In their own words\.[^\n]*\n\n([\s\S]*?)\n\nYour memory:/.exec(req.system);
         text = `[mock ${req.model}] ${own ? own[1]!.replace(/\n+/g, ' / ') : 'Nothing written yet.'}`;
       }
+      // "use tool: name {json}" calls one of the caller's tools and reads back what it said, so that path can be tested.
+      const tool = /^use tool: (\S+)(?: (\{.*\}))?$/i.exec(last);
+      if (tool) {
+        const known = req.tools?.some((t) => t.name === tool[1]);
+        const answer = known && req.onTool ? await req.onTool({ name: tool[1]!, input: tool[2] ? JSON.parse(tool[2]) : {} }) : null;
+        text = `[mock ${req.model}] ${answer ? `${answer.isError ? 'Tool refused' : 'Tool said'}: ${answer.text}` : 'I do not have that tool.'}`;
+      }
       const event = /^add event: (.+?) at (\S+)$/i.exec(last);
       const card = /^add card: (.+?)(?: on (.+?) › (.+))?$/i.exec(last);
       const mail = /^(draft|send) email to (\S+): (.+?) \| (.+)$/i.exec(last);

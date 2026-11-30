@@ -118,7 +118,7 @@ export const FileInfo = z.object({
 export type FileInfo = z.infer<typeof FileInfo>;
 
 /** Something she proposed to do outside the app. Nothing happens until the owner confirms it. */
-export const ActionKind = z.enum(['create_event', 'update_event', 'create_card', 'update_card', 'draft_email', 'send_email', 'update_email']);
+export const ActionKind = z.enum(['create_event', 'update_event', 'create_card', 'update_card', 'draft_email', 'send_email', 'update_email', 'use_tool']);
 export type ActionKind = z.infer<typeof ActionKind>;
 
 export const Action = z.object({
@@ -132,6 +132,8 @@ export const Action = z.object({
   /** After it is done: a link to what was made, when the service gives one. */
   resultUrl: z.string().nullable(),
   error: z.string().nullable(),
+  /** What an outside tool answered when it ran. */
+  result: z.string().nullable().default(null),
   createdAt: z.string(),
 });
 export type Action = z.infer<typeof Action>;
@@ -183,6 +185,8 @@ export const ChatEvent = z.discriminatedUnion('type', [
   z.object({ type: z.literal('delta'), text: z.string() }),
   /** A search or a page read is starting. `text` is the query or the address. */
   z.object({ type: z.literal('web'), kind: z.enum(['search', 'fetch']), text: z.string() }),
+  /** She called an outside tool. `asks`: it was not run, only put to the owner. */
+  z.object({ type: z.literal('tool'), server: z.string(), tool: z.string(), asks: z.boolean() }),
   z.object({ type: z.literal('done'), message: ChatMessage, costUsd: z.number() }),
   z.object({ type: z.literal('memory'), changes: z.array(MemoryChange) }),
   z.object({ type: z.literal('error'), message: z.string() }),
@@ -230,6 +234,8 @@ export const ModelCall = z.object({
   webFetches: z.number().default(0),
   /** Every search query and every address read during the call, in order. */
   webLog: z.array(z.object({ kind: z.enum(['search', 'fetch']), text: z.string() })).default([]),
+  /** Every outside tool she called, in order. `ran` is false for one that only became a card. */
+  toolLog: z.array(z.object({ server: z.string(), tool: z.string(), ran: z.boolean() })).default([]),
   createdAt: z.string(),
 });
 export type ModelCall = z.infer<typeof ModelCall>;
@@ -244,6 +250,32 @@ export const WebSettings = z.object({
   blockedDomains: z.array(z.string()),
 });
 export type WebSettings = z.infer<typeof WebSettings>;
+
+/** Me → Connections: one tool of an MCP server, and what she may do with it. */
+export const McpToolInfo = z.object({
+  name: z.string(),
+  description: z.string(),
+  /** The server says it only reads. Only such a tool can be set to "read". */
+  readOnly: z.boolean(),
+  destructive: z.boolean(),
+  level: z.enum(['off', 'read', 'ask']),
+});
+export type McpToolInfo = z.infer<typeof McpToolInfo>;
+export const McpServerInfo = z.object({
+  name: z.string(),
+  /** Where it is, without the path. */
+  host: z.string(),
+  hasToken: z.boolean(),
+  /** The owner says it runs on their own machines. */
+  trusted: z.boolean(),
+  /** Why its tools could not be listed, when they could not. */
+  problem: z.string().nullable(),
+  tools: z.array(McpToolInfo),
+});
+export type McpServerInfo = z.infer<typeof McpServerInfo>;
+export const McpPage = z.object({ servers: z.array(McpServerInfo), maxCalls: z.number() });
+export type McpPage = z.infer<typeof McpPage>;
+export type McpPatch = { trusted?: boolean; tools?: Record<string, 'off' | 'read' | 'ask'> };
 
 /** Me → Nefertiti: the owner's own words, sent with every message. */
 export const OwnerProfile = z.object({
@@ -696,6 +728,8 @@ export function createClient(opts: ClientOptions) {
     runBackup: () => call(BackupStatus, 'POST', '/backups/run'),
     webAccess: () => call(WebSettings, 'GET', '/web'),
     setWebAccess: (enabled: boolean) => call(WebSettings, 'PUT', '/web', { enabled }),
+    mcp: () => call(McpPage, 'GET', '/mcp'),
+    setMcp: (name: string, patch: McpPatch) => call(McpPage, 'PUT', `/mcp/${encodeURIComponent(name)}`, patch),
     profile: () => call(OwnerProfile, 'GET', '/profile'),
     setProfile: (patch: OwnerProfilePatch) => call(OwnerProfile, 'PUT', '/profile', patch),
     proactive: () => call(ProactiveSettings, 'GET', '/proactive'),

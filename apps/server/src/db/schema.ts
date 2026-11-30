@@ -131,6 +131,8 @@ export const modelCalls = pgTable(
     webSearches: integer('web_searches').notNull().default(0),
     webFetches: integer('web_fetches').notNull().default(0),
     webLog: jsonb('web_log').$type<{ kind: 'search' | 'fetch'; text: string }[]>().notNull().default([]),
+    // Outside tools: every call she made, in order. `ran` is false for one that was only proposed and waits for Confirm.
+    toolLog: jsonb('tool_log').$type<{ server: string; tool: string; ran: boolean }[]>().notNull().default([]),
     createdAt: createdAt(),
   },
   (t) => [index('model_calls_user_idx').on(t.userId, t.createdAt)],
@@ -172,6 +174,24 @@ export const connectors = pgTable('connectors', {
   lastError: text('last_error'),
   createdAt: createdAt(),
 });
+
+// The owner's choices for each MCP server named in the environment. The address and token are never stored here.
+export const mcpServers = pgTable(
+  'mcp_servers',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    name: text('name').notNull(),
+    // Tool name → what she may do with it. A tool not listed is off.
+    tools: jsonb('tools').$type<Record<string, 'read' | 'ask'>>().notNull().default({}),
+    // The owner says this server runs on their own machines, so it may be used in a reply that includes private memories.
+    trusted: boolean('trusted').notNull().default(false),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [uniqueIndex('mcp_servers_user_name').on(t.userId, t.name)],
+);
 
 // What the connectors brought in: notes and cards, after the filter layer.
 export const items = pgTable(
@@ -284,7 +304,7 @@ export const actions = pgTable(
     messageId: uuid('message_id')
       .notNull()
       .references(() => messages.id, { onDelete: 'cascade' }),
-    kind: text('kind', { enum: ['create_event', 'update_event', 'create_card', 'update_card', 'draft_email', 'send_email', 'update_email'] }).notNull(),
+    kind: text('kind', { enum: ['create_event', 'update_event', 'create_card', 'update_card', 'draft_email', 'send_email', 'update_email', 'use_tool'] }).notNull(),
     payload: jsonb('payload').$type<Record<string, unknown>>().notNull(),
     // Where it will go, in words the owner can check: "Work › Doing", "Your calendar".
     target: text('target').notNull().default(''),
@@ -292,6 +312,8 @@ export const actions = pgTable(
     targetId: text('target_id'),
     status: text('status', { enum: ['proposed', 'running', 'done', 'cancelled', 'failed'] }).notNull().default('proposed'),
     resultUrl: text('result_url'),
+    // What an outside tool answered when it was run, cut to a length worth keeping.
+    result: text('result'),
     error: text('error'),
     createdAt: createdAt(),
     decidedAt: timestamp('decided_at', { withTimezone: true }),

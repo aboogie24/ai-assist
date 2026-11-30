@@ -85,6 +85,13 @@
       "when": 1796015906501,
       "tag": "0011_shocking_proemial_gods",
       "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "7",
+      "when": 1796020295011,
+      "tag": "0012_late_menace",
+      "breakpoints": true
     }
   ]
 }

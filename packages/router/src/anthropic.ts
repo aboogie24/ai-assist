@@ -1,6 +1,6 @@
 import Anthropic from '@anthropic-ai/sdk';
 import { zodOutputFormat } from '@anthropic-ai/sdk/helpers/zod';
-import type { JsonRequest, JsonResult, Provider, StreamRequest, StreamResult, WebRequest, WebSource, WebUse } from './provider.ts';
+import type { ClientTool, JsonRequest, JsonResult, Provider, StreamRequest, StreamResult, WebRequest, WebSource, WebUse } from './provider.ts';
 
 // Models whose safety classifiers can decline a request and that support server-side fallback.
 // With `fallbacks: "default"` the API re-runs a declined request on another model inside the same call.
@@ -9,6 +9,8 @@ const FALLBACK_BETA = 'server-side-fallback-2026-07-01';
 
 /** How many times a paused turn is picked up again before giving the owner what there is. */
 const MAX_RESUMES = 3;
+/** How many times she may go back to the caller's tools in one reply before she has to answer. */
+export const MAX_TOOL_ROUNDS = 8;
 
 /**
  * Anthropic runs both tools on its side: this server never fetches a page itself, so a web page cannot reach
@@ -22,6 +24,19 @@ export function webTools(web: WebRequest): Anthropic.ToolUnion[] {
     { type: 'web_search_20250305', name: 'web_search', max_uses: web.maxUses, ...blocked },
     { type: 'web_fetch_20250910', name: 'web_fetch', max_uses: web.maxUses, max_content_tokens: 20000, citations: { enabled: true }, ...blocked },
   ];
+}
+
+/**
+ * The caller's own tools in the shape the API wants. The last one carries a cache mark: the list is the same from
+ * one message to the next, so after the first message it is read from the cache at a fraction of the price.
+ */
+export function clientTools(tools: ClientTool[]): Anthropic.ToolUnion[] {
+  return tools.map((t, i) => ({
+    name: t.name,
+    description: t.description,
+    input_schema: { ...t.inputSchema, type: 'object' as const },
+    ...(i === tools.length - 1 ? { cache_control: { type: 'ephemeral' as const } } : {}),
+  }));
 }
 
 /** The pages an answer rests on: the ones it cites first, then any it read in full. Each address once. */
@@ -49,7 +64,9 @@ export function createAnthropicProvider(opts: { apiKey?: string } = {}): Provide
     name: 'anthropic',
 
     async stream(req: StreamRequest): Promise<StreamResult> {
-      const tools = req.web ? webTools(req.web) : undefined;
+      const own = req.tools?.length && req.onTool ? clientTools(req.tools) : [];
+      const all = [...own, ...(req.web ? webTools(req.web) : [])];
+      const tools = all.length ? all : undefined;
       const web: WebUse | undefined = req.web ? { searches: 0, fetches: 0, queries: [], fetched: [], sources: [] } : undefined;
       const usage = { inputTokens: 0, outputTokens: 0, webSearches: 0 };
       // The text is built from what was streamed, so the stored reply is exactly what the owner watched arrive.
@@ -75,10 +92,16 @@ export function createAnthropicProvider(opts: { apiKey?: string } = {}): Provide
         }
       };
 
-      let messages: Anthropic.MessageParam[] = req.messages;
+      // The conversation as it grows: each round of her own tools adds what she asked for and what came back.
+      const convo: Anthropic.MessageParam[] = [...req.messages];
+      // What she has said in a turn that paused, to be handed back so the server carries on where it stopped.
+      let partial: unknown[] = [];
       const said: unknown[] = [];
+      let resumes = 0;
+      let rounds = 0;
       let final: { content: unknown[]; model: string; stop_reason: string | null; usage: { input_tokens: number; output_tokens: number; server_tool_use?: { web_search_requests: number; web_fetch_requests: number } | null } };
-      for (let round = 0; ; round++) {
+      for (;;) {
+        const messages = partial.length ? [...convo, { role: 'assistant' as const, content: partial as Anthropic.ContentBlockParam[] }] : convo;
         const base = {
           model: req.model,
           // Streaming, so a generous ceiling is safe; thinking is adaptive by default on these models.
@@ -103,8 +126,28 @@ export function createAnthropicProvider(opts: { apiKey?: string } = {}): Provide
         }
         said.push(...final.content);
         // A long run of searches can pause; sending back what she has so far lets the server carry on where it stopped.
-        if (final.stop_reason !== 'pause_turn' || round >= MAX_RESUMES) break;
-        messages = [...req.messages, { role: 'assistant', content: said as Anthropic.ContentBlockParam[] }];
+        if (final.stop_reason === 'pause_turn' && resumes < MAX_RESUMES) {
+          partial.push(...final.content);
+          resumes++;
+          continue;
+        }
+        // She asked for one of the caller's tools: run each, hand back the answers, and let her go on.
+        if (final.stop_reason === 'tool_use' && req.onTool && rounds <= MAX_TOOL_ROUNDS) {
+          const turn = [...partial, ...final.content];
+          partial = [];
+          const answers: Anthropic.ToolResultBlockParam[] = [];
+          for (const block of final.content as { type?: string; id?: string; name?: string; input?: unknown }[]) {
+            if (block.type !== 'tool_use' || !block.id || !block.name) continue;
+            // Past the limit nothing more is run; she is told so and gets one last turn to answer with what she has.
+            const answer = rounds >= MAX_TOOL_ROUNDS ? { text: 'Not run: you have used all the tool calls allowed in one reply. Answer with what you have.', isError: true } : await req.onTool({ name: block.name, input: block.input ?? {} });
+            answers.push({ type: 'tool_result', tool_use_id: block.id, content: answer.text, ...(answer.isError ? { is_error: true } : {}) });
+          }
+          convo.push({ role: 'assistant', content: turn as Anthropic.ContentBlockParam[] }, { role: 'user', content: answers });
+          rounds++;
+          gap = true;
+          continue;
+        }
+        break;
       }
 
       if (web) {
