@@ -10,7 +10,7 @@ import { isTimezone } from './proactive.ts';
 import { fileBlock, MAX_PROMPT_FILE_TEXT } from './files.ts';
 import { HttpError, type Ctx } from './http.ts';
 import { CLASSIFY_SYSTEM, Classification, EXTRACT_SYSTEM, Extraction, extractionPrompt, redact, selectFacts, tokens } from './memory.ts';
-import { PERSONA, inferenceBlock, memoryBlock, sourcesBlock } from './persona.ts';
+import { persona, inferenceBlock, memoryBlock, sourcesBlock } from './persona.ts';
 import { entityScope } from './routes-atlas.ts';
 import { filesByIds } from './routes-stream.ts';
 import { activeFacts, applyExtraction, inferencesFor, logCall, monthSpendUsd, toMessages } from './store.ts';
@@ -261,8 +261,8 @@ export function chatRoutes(app: FastifyInstance, ctx: Ctx) {
     const localNow = new Intl.DateTimeFormat('en-GB', { timeZone: zone, weekday: 'long', year: 'numeric', month: 'long', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(new Date());
 
     const system = [
-      PERSONA,
-      memoryBlock({ facts: sentFacts, withheldPrivate: withheldAll, ownerName: user.name, now: new Date() }),
+      persona({ mission: user.mission, about: user.aboutOwner, style: user.workStyle }),
+      memoryBlock({ facts: sentFacts, withheldPrivate: withheldAll, ownerName: user.name, now: new Date(), local: `${localNow} (${zone})` }),
       inferenceBlock(sentConclusions.map((c) => ({ text: c.said, because: c.because }))),
       scope?.me
         ? 'This conversation is about them: what they have told you about themselves comes first in your memory.'

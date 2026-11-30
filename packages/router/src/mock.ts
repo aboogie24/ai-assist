@@ -26,6 +26,11 @@ export function createMockProvider(): Provider {
       // Canned proposals, so the confirm-before-acting path can be tested: "add event: Title at 2026-12-02T15:00",
       // "add card: Title", "draft email to a@b.c: Subject | Body", "send email to a@b.c: Subject | Body".
       const block = (action: unknown) => `I can set that up.\n\n<propose_action>\n${JSON.stringify(action)}\n</propose_action>`;
+      // "who are you": reads back what the owner wrote under Me, so the path from that page to her prompt can be tested.
+      if (/^who are you\??$/i.test(last)) {
+        const own = /In their own words\.[^\n]*\n\n([\s\S]*?)\n\nYour memory:/.exec(req.system);
+        text = `[mock ${req.model}] ${own ? own[1]!.replace(/\n+/g, ' / ') : 'Nothing written yet.'}`;
+      }
       const event = /^add event: (.+?) at (\S+)$/i.exec(last);
       const card = /^add card: (.+?)(?: on (.+?) › (.+))?$/i.exec(last);
       const mail = /^(draft|send) email to (\S+): (.+?) \| (.+)$/i.exec(last);

@@ -26,6 +26,10 @@ export const users = pgTable('users', {
   lastNoticeDay: text('last_notice_day'),
   // Whether she may search the web and read pages. Off until the owner turns it on: queries leave the server.
   webAccess: boolean('web_access').notNull().default(false),
+  // In the owner's own words, sent with every message: what she is for, who they are, how to work with them.
+  mission: text('mission').notNull().default(''),
+  aboutOwner: text('about_owner').notNull().default(''),
+  workStyle: text('work_style').notNull().default(''),
   createdAt: createdAt(),
 });
 
