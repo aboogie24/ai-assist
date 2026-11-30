@@ -65,6 +65,13 @@ export const env = {
   webMaxUses: Math.min(10, Math.max(1, Number(process.env.WEB_MAX_USES ?? 3))),
   // Sites she never searches or reads: host names, comma separated.
   webBlockedDomains: process.env.WEB_BLOCKED_DOMAINS || '',
+  // MCP servers she may use, as "name=address" pairs separated by commas, and their bearer tokens as "name=token" pairs.
+  mcpServers: process.env.MCP_SERVERS || '',
+  mcpTokens: process.env.MCP_TOKENS || '',
+  // "mock" replaces them with a pretend server (testing).
+  mcpMode: process.env.MCP_MODE || 'live',
+  // The most outside tool calls in one reply.
+  mcpMaxCalls: Math.min(20, Math.max(1, Number(process.env.MCP_MAX_CALLS ?? 6))),
   monthlyBudgetUsd: Number(process.env.MONTHLY_BUDGET_USD ?? 250),
 };
 export type Env = typeof env;

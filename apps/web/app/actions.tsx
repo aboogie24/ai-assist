@@ -4,9 +4,9 @@ import type { Action } from '@ai-assist/core';
 import { useState } from 'react';
 import { api, errorText } from './api';
 
-const TITLE: Record<Action['kind'], string> = { create_event: 'Add to your calendar', update_event: 'Change a calendar event', create_card: 'Add a Trello card', update_card: 'Change a Trello card', update_email: 'File an email', draft_email: 'Save an email draft', send_email: 'Send an email' };
-const CONFIRM: Record<Action['kind'], string> = { create_event: 'Add event', update_event: 'Change event', create_card: 'Add card', update_card: 'Change card', update_email: 'Do it', draft_email: 'Save draft', send_email: 'Send it' };
-const DONE: Record<Action['kind'], string> = { create_event: 'Added to your calendar.', update_event: 'Event changed.', create_card: 'Card added.', update_card: 'Card changed.', update_email: 'Done.', draft_email: 'Draft saved. Nothing was sent.', send_email: 'Sent.' };
+const TITLE: Record<Action['kind'], string> = { create_event: 'Add to your calendar', update_event: 'Change a calendar event', create_card: 'Add a Trello card', update_card: 'Change a Trello card', update_email: 'File an email', draft_email: 'Save an email draft', send_email: 'Send an email', use_tool: 'Run an outside tool' };
+const CONFIRM: Record<Action['kind'], string> = { create_event: 'Add event', update_event: 'Change event', create_card: 'Add card', update_card: 'Change card', update_email: 'Do it', draft_email: 'Save draft', send_email: 'Send it', use_tool: 'Run it' };
+const DONE: Record<Action['kind'], string> = { create_event: 'Added to your calendar.', update_event: 'Event changed.', create_card: 'Card added.', update_card: 'Card changed.', update_email: 'Done.', draft_email: 'Draft saved. Nothing was sent.', send_email: 'Sent.', use_tool: 'It ran.' };
 
 const str = (v: unknown) => (typeof v === 'string' ? v : '');
 /** "2026-12-02T15:00" as the owner would say it. The string is already on their clock, so no zone is applied. */
@@ -21,6 +21,11 @@ function when(local: string): string {
 /** The fields of an action, exactly as they will be used, for the owner to check before confirming. */
 function rows(a: Action): [string, string][] {
   const p = a.payload;
+  if (a.kind === 'use_tool') {
+    const input = p.input && typeof p.input === 'object' ? (p.input as Record<string, unknown>) : {};
+    const given = Object.entries(input).map(([k, v]): [string, string] => [k, typeof v === 'string' ? v : JSON.stringify(v)]);
+    return [['Tool', a.target], ...(given.length ? given : [['With', 'no inputs'] as [string, string]]), ['Mind', 'This runs on a server outside this one, with exactly these inputs. I cannot undo it from here.']];
+  }
   if (a.kind === 'create_event') {
     const end = str(p.end);
     return [['What', str(p.title)], ['When', end ? `${when(str(p.start))} to ${when(end)}` : when(str(p.start)) + (str(p.start).length > 10 ? ' (one hour)' : ' (all day)')], ['Where', str(p.location)], ['Notes', str(p.notes)], ['Goes to', a.target]];
@@ -121,6 +126,7 @@ export function ActionCard({ action, onChange }: { action: Action; onChange: (ne
           )}
         </p>
       )}
+      {action.status === 'done' && action.result && <pre className="action-result">{action.result}</pre>}
       {(action.status === 'failed' || action.status === 'cancelled') && action.error && <p className="hint">{action.error}</p>}
       {error && <p className="error" role="alert">{error}</p>}
     </div>

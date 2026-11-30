@@ -31,6 +31,18 @@ export interface WebUse {
   sources: WebSource[];
 }
 
+/** A tool the server itself runs when the model asks for it (an MCP server's tool, say). */
+export interface ClientTool {
+  name: string;
+  description: string;
+  /** JSON Schema for the input. */
+  inputSchema: Record<string, unknown>;
+}
+export interface ToolAnswer {
+  text: string;
+  isError?: boolean;
+}
+
 export interface StreamRequest {
   model: string;
   effort: Effort;
@@ -41,6 +53,10 @@ export interface StreamRequest {
   web?: WebRequest;
   /** Called as each search or page read starts, so the owner can watch. */
   onWeb?: (step: { kind: 'search' | 'fetch'; text: string }) => void;
+  /** Tools run by the caller. Absent: she can call nothing. */
+  tools?: ClientTool[];
+  /** Runs one tool call and returns what to tell the model. It decides what is allowed; it must not throw. */
+  onTool?: (call: { name: string; input: unknown }) => Promise<ToolAnswer>;
 }
 
 export interface StreamResult {

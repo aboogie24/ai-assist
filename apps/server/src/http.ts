@@ -5,7 +5,9 @@ import type { users } from './db/schema.ts';
 import type { Env } from './env.ts';
 import type { createTrello } from './connectors.ts';
 import type { GoogleClient } from './google.ts';
-import type { ActionKind, ActionPayload } from './actions.ts';
+import type { ActionKind, ActionPayload, ToolPayload } from './actions.ts';
+import type { ClientTool, ToolAnswer } from '@ai-assist/router';
+import type { McpClient } from './mcp.ts';
 import type { PushMessage, PushSender } from './push.ts';
 import type { SpeechProvider } from './voice.ts';
 
@@ -31,6 +33,27 @@ export interface Writer {
   run(userId: string, kind: ActionKind, payload: ActionPayload, targetId: string | null, timezone: string): Promise<{ url: string | null }>;
 }
 
+/** The outside tools she has for one reply, already narrowed to what the owner allowed. */
+export interface ReplyTools {
+  tools: ClientTool[];
+  /** What she is told about them. */
+  prompt: string;
+  /** Runs a read tool; records a tool that changes something as a proposal instead of running it. Never throws. */
+  onTool(call: { name: string; input: unknown }): Promise<ToolAnswer>;
+  /** The change she asked for, if any, to be put in front of the owner. */
+  proposed(): ToolPayload | null;
+  /** Every call, in order, for the ledger. */
+  log(): { server: string; tool: string; ran: boolean }[];
+}
+
+/** Outside (MCP) tools. Set up by the MCP module. */
+export interface Tools {
+  /** Null when no tool is switched on, or none may be used in this reply. */
+  forReply(userId: string, opts: { privateIncluded: boolean; onStep?: (step: { server: string; tool: string; asks: boolean }) => void }): Promise<ReplyTools | null>;
+  /** Runs a confirmed change. Called only from the confirm route. Throws a SourceError when it cannot or the tool reports failure. */
+  run(userId: string, payload: ToolPayload): Promise<{ text: string }>;
+}
+
 /** What every route module gets. */
 export interface Ctx {
   db: Db;
@@ -46,6 +69,10 @@ export interface Ctx {
   google: GoogleClient | null;
   /** Null until the connections module has started. */
   writer: Writer | null;
+  /** Null when no MCP server is named in the environment. */
+  mcp: McpClient | null;
+  /** Null until the MCP module has started, or when there is no server. */
+  tools: Tools | null;
   push: PushSender;
   /** Sends a notification to every browser the owner subscribed. Never throws; returns how many accepted it. */
   notify(userId: string, message: PushMessage): Promise<number>;

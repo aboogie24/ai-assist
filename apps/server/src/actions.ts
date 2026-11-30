@@ -3,7 +3,7 @@ import { z } from 'zod';
 // Write actions with no database in them: what she may propose, how a proposal is read out of her reply,
 // and what she is told about proposing. Nothing here does anything; an action only runs after the owner confirms it.
 
-export const ACTION_KINDS = ['create_event', 'update_event', 'create_card', 'update_card', 'draft_email', 'send_email', 'update_email'] as const;
+export const ACTION_KINDS = ['create_event', 'update_event', 'create_card', 'update_card', 'draft_email', 'send_email', 'update_email', 'use_tool'] as const;
 export type ActionKind = (typeof ACTION_KINDS)[number];
 
 /** A local date and time with no zone: the owner's own clock. */
@@ -111,8 +111,19 @@ export const EmailPayload = z
   .strict();
 export type EmailPayload = z.infer<typeof EmailPayload>;
 
-export const PAYLOADS = { create_event: EventPayload, update_event: EventChangePayload, create_card: CardPayload, update_card: CardChangePayload, draft_email: EmailPayload, send_email: EmailPayload, update_email: EmailChangePayload } as const;
-export type ActionPayload = EventPayload | EventChangePayload | CardPayload | CardChangePayload | EmailPayload | EmailChangePayload;
+/** A call to an outside (MCP) tool that changes something. The inputs are kept exactly as she gave them, and shown. */
+export const ToolPayload = z
+  .object({
+    server: z.string().regex(/^[a-z0-9][a-z0-9-]{0,30}$/),
+    tool: z.string().min(1).max(200),
+    input: z.record(z.string(), z.unknown()),
+  })
+  .strict()
+  .refine((p) => JSON.stringify(p.input).length <= 20_000, { message: 'The inputs are too long.' });
+export type ToolPayload = z.infer<typeof ToolPayload>;
+
+export const PAYLOADS = { use_tool: ToolPayload,  create_event: EventPayload, update_event: EventChangePayload, create_card: CardPayload, update_card: CardChangePayload, draft_email: EmailPayload, send_email: EmailPayload, update_email: EmailChangePayload } as const;
+export type ActionPayload = EventPayload | EventChangePayload | CardPayload | CardChangePayload | EmailPayload | EmailChangePayload | ToolPayload;
 
 export interface Proposal {
   kind: ActionKind;
@@ -177,6 +188,8 @@ export function withoutProposal(onText: (text: string) => void): (delta: string)
 }
 
 const HOW: Record<ActionKind, string> = {
+  // Never proposed in writing: she calls the tool itself and the server turns that into a card.
+  use_tool: '',
   create_event: `{"kind":"create_event","title":"…","start":"YYYY-MM-DDTHH:MM","end":"YYYY-MM-DDTHH:MM","location":"…","notes":"…"} adds an event to their calendar. For a whole-day event use dates without times. "end", "location" and "notes" are optional. You cannot invite other people.`,
   update_event: `{"kind":"update_event","event":"the event's current title","on":"YYYY-MM-DD","title":"…","start":"YYYY-MM-DDTHH:MM","end":"YYYY-MM-DDTHH:MM","location":"…","notes":"…"} changes an event that is already on their calendar. "event" is its current title as you see it; "on" is the day it is on, and is needed when it repeats or another event shares the title. Include only what changes. "notes" replaces the whole description: to add to a description, write out the full new one, keeping what should stay. If you were not shown the event and are asked to add to its description, say you will replace it, as you cannot see the current wording. You cannot delete events or change who is invited. Change an existing event rather than making a second one.`,
   create_card: `{"kind":"create_card","title":"…","notes":"…","due":"YYYY-MM-DD","board":"…","list":"…"} adds a card to Trello. Everything but the title is optional; name a board and list only if they did or it is obvious.`,
@@ -204,7 +217,8 @@ export function actionsPrompt(input: { allowed: ActionKind[]; now: string; timez
 }
 
 /** A line added to her own earlier reply when it is shown back to her, so she knows what became of a proposal. */
-export function proposalNote(kind: ActionKind, payload: ActionPayload, status: string): string {
+export function proposalNote(kind: ActionKind, payload: ActionPayload, status: string, result?: string | null): string {
+  if ('tool' in payload) return `[You proposed running ${payload.server}__${payload.tool} with ${JSON.stringify(payload.input).slice(0, 600)}. Status: ${status}.${status === 'done' && result ? ` It answered: ${result.slice(0, 800)}` : ''}]`;
   const what = 'event' in payload ? payload.event : 'card' in payload ? payload.card : 'email' in payload ? payload.email : 'to' in payload ? `"${payload.subject}" to ${payload.to.join(', ')}` : payload.title;
   return `[You proposed ${kind}: ${what}. Status: ${status}.]`;
 }

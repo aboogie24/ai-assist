@@ -260,6 +260,16 @@ export function chatRoutes(app: FastifyInstance, ctx: Ctx) {
     const can = !scheduled && !web.on && ctx.writer ? await ctx.writer.allowed(user.id) : null;
     const localNow = new Intl.DateTimeFormat('en-GB', { timeZone: zone, weekday: 'long', year: 'numeric', month: 'long', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(new Date());
 
+    const raw = reply.raw;
+    let opened = false;
+    const send = (event: ChatEvent) => {
+      if (opened && !raw.writableEnded) raw.write(`data: ${JSON.stringify(event)}\n\n`);
+    };
+
+    // Outside tools: not in a scheduled reply (nobody is there to confirm) and not in one that reads the web
+    // (a page must not be able to steer a tool).
+    const outside = !scheduled && !web.on && ctx.tools ? await ctx.tools.forReply(user.id, { privateIncluded: Boolean(input.allowPrivate), onStep: (step) => send({ type: 'tool', ...step }) }) : null;
+
     const system = [
       persona({ mission: user.mission, about: user.aboutOwner, style: user.workStyle }),
       memoryBlock({ facts: sentFacts, withheldPrivate: withheldAll, ownerName: user.name, now: new Date(), local: `${localNow} (${zone})` }),
@@ -271,6 +281,7 @@ export function chatRoutes(app: FastifyInstance, ctx: Ctx) {
       sourcesBlock({ connected, block: sourceBlock, count: allowed.length, brief: Boolean(input.brief), review: Boolean(input.review) }),
       can ? actionsPrompt({ allowed: can.kinds, now: localNow, timezone: zone, boards: can.boards, more: can.more }) : '',
       web.on ? webBlock({ maxUses: env.webMaxUses, privateHeld: withheldAll > 0 }) : '',
+      outside?.prompt ?? '',
     ]
       .filter(Boolean)
       .join('\n\n');
@@ -290,7 +301,7 @@ export function chatRoutes(app: FastifyInstance, ctx: Ctx) {
     // What became of anything she proposed earlier in this conversation, so she does not propose it twice or claim it was done.
     const earlier = recent.length ? await db.select().from(actions).where(inArray(actions.messageId, recent.map((m) => m.id))) : [];
     const notes = new Map<string, string>();
-    for (const a of earlier) notes.set(a.messageId, [notes.get(a.messageId), proposalNote(a.kind, a.payload as ActionPayload, a.status)].filter(Boolean).join('\n'));
+    for (const a of earlier) notes.set(a.messageId, [notes.get(a.messageId), proposalNote(a.kind, a.payload as ActionPayload, a.status, a.result)].filter(Boolean).join('\n'));
     const modelMessages = recent.map((m) => ({
       role: m.role,
       content: [fileText.get(m.id), m.content, notes.get(m.id)].filter(Boolean).join('\n\n'),
@@ -298,16 +309,13 @@ export function chatRoutes(app: FastifyInstance, ctx: Ctx) {
 
     // ----- from here on the response is a stream -----
     reply.hijack();
-    const raw = reply.raw;
     raw.writeHead(200, {
       'content-type': 'text/event-stream; charset=utf-8',
       'cache-control': 'no-cache, no-transform',
       'x-accel-buffering': 'no',
       connection: 'keep-alive',
     });
-    const send = (event: ChatEvent) => {
-      if (!raw.writableEnded) raw.write(`data: ${JSON.stringify(event)}\n\n`);
-    };
+    opened = true;
     const abort = new AbortController();
     raw.on('close', () => {
       if (!raw.writableFinished) abort.abort();
@@ -334,6 +342,7 @@ export function chatRoutes(app: FastifyInstance, ctx: Ctx) {
         // The proposal block, if she writes one, is held back from the screen and turned into a card below.
         onText: withoutProposal((text) => send({ type: 'delta', text })),
         ...(web.on ? { web: { maxUses: env.webMaxUses, blockedDomains: blockedDomains(env.webBlockedDomains) }, onWeb: (step: { kind: 'search' | 'fetch'; text: string }) => send({ type: 'web', ...step }) } : {}),
+        ...(outside?.tools.length ? { tools: outside.tools, onTool: outside.onTool } : {}),
       });
       const usedWeb = result.web && result.web.searches + result.web.fetches > 0 ? result.web : null;
 
@@ -341,7 +350,13 @@ export function chatRoutes(app: FastifyInstance, ctx: Ctx) {
       let content = read.text;
       let place: { target: string; targetId: string | null } | null = null;
       let problem = read.problem;
-      if (read.proposal && ctx.writer) {
+      // A change she asked an outside tool for becomes the reply's card, in the same place as any other action.
+      const toolAsk = outside?.proposed() ?? null;
+      if (toolAsk && read.proposal) problem = 'I proposed two things at once, so I have kept only the first. Ask me for the other one next.';
+      if (toolAsk && !read.proposal) {
+        read.proposal = { kind: 'use_tool', payload: toolAsk };
+        place = { target: `${toolAsk.server} · ${toolAsk.tool}`, targetId: null };
+      } else if (read.proposal && ctx.writer) {
         try {
           place = await ctx.writer.place(user.id, read.proposal.kind, read.proposal.payload);
         } catch (err) {
@@ -376,6 +391,7 @@ export function chatRoutes(app: FastifyInstance, ctx: Ctx) {
         privateSent,
         itemsSent: allowed.length,
         web: usedWeb ?? undefined,
+        tools: outside?.log(),
       });
       send({ type: 'done', message: (await toMessages(db, user.id, [saved!]))[0]!, costUsd: cost });
 

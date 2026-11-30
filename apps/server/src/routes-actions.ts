@@ -44,8 +44,16 @@ export function actionRoutes(app: FastifyInstance, ctx: Ctx) {
     try {
       // Checked again on the way out: what is stored is what was shown, and it must still be well formed.
       const payload = PAYLOADS[row.kind].parse(row.payload);
-      const { url } = await ctx.writer.run(user.id, row.kind, payload, row.targetId, user.timezone);
-      const [done] = await db.update(actions).set({ status: 'done', resultUrl: url, error: null }).where(eq(actions.id, row.id)).returning();
+      // An outside tool is run by the MCP module; everything else by the connections module.
+      let url: string | null = null;
+      let result: string | null = null;
+      if ('tool' in payload) {
+        if (!ctx.tools) throw new SourceError('No MCP server is connected any more.');
+        result = (await ctx.tools.run(user.id, payload)).text.slice(0, 4000);
+      } else {
+        ({ url } = await ctx.writer.run(user.id, row.kind, payload, row.targetId, user.timezone));
+      }
+      const [done] = await db.update(actions).set({ status: 'done', resultUrl: url, result, error: null }).where(eq(actions.id, row.id)).returning();
       return toAction(done!);
     } catch (err) {
       // Never retried on its own: for mail especially, a second try after an unclear failure could send twice.

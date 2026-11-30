@@ -306,6 +306,8 @@ export function Stream({
             patch(replyKey, (r) => ({ ...r, conversationId: event.conversationId, model: event.model, taskClass: event.taskClass, withheldPrivate: event.withheldPrivate, notice: event.notice }));
           } else if (event.type === 'web') {
             patch(replyKey, (r) => ({ ...r, webStep: event.kind === 'search' ? `Searching the web for “${event.text.slice(0, 80)}”` : `Reading ${shortUrl(event.text)}` }));
+          } else if (event.type === 'tool') {
+            patch(replyKey, (r) => ({ ...r, webStep: event.asks ? `Preparing ${event.server} · ${event.tool} for you to confirm` : `Asking ${event.server} · ${event.tool}` }));
           } else if (event.type === 'delta') {
             patch(replyKey, (r) => ({ ...r, content: r.content + event.text }));
           } else if (event.type === 'done') {
