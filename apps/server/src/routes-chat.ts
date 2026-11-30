@@ -14,7 +14,7 @@ import { persona, inferenceBlock, memoryBlock, sourcesBlock } from './persona.ts
 import { entityScope } from './routes-atlas.ts';
 import { filesByIds } from './routes-stream.ts';
 import { activeFacts, applyExtraction, inferencesFor, logCall, monthSpendUsd, toMessages } from './store.ts';
-import { blockedDomains, hasUrl, webBlock, webTurn } from './web.ts';
+import { blockedDomains, hasUrl, webBlock, webIdleBlock, webTurn } from './web.ts';
 
 const HISTORY_LIMIT = 40;
 /** How many notes and cards can go with one ordinary message, and with a brief. */
@@ -280,7 +280,7 @@ export function chatRoutes(app: FastifyInstance, ctx: Ctx) {
       weekBlock,
       sourcesBlock({ connected, block: sourceBlock, count: allowed.length, brief: Boolean(input.brief), review: Boolean(input.review) }),
       can ? actionsPrompt({ allowed: can.kinds, now: localNow, timezone: zone, boards: can.boards, more: can.more }) : '',
-      web.on ? webBlock({ maxUses: env.webMaxUses, privateHeld: withheldAll > 0 }) : '',
+      web.on ? webBlock({ maxUses: env.webMaxUses, privateHeld: withheldAll > 0 }) : webIdleBlock({ enabled: user.webAccess, scheduled }),
       outside?.prompt ?? '',
     ]
       .filter(Boolean)

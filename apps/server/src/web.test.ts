@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { costUsd, createMockProvider, sourcesOf, webTools } from '@ai-assist/router';
-import { blockedDomains, hasUrl, webBlock, webTurn } from './web.ts';
+import { blockedDomains, hasUrl, webBlock, webIdleBlock, webTurn } from './web.ts';
 
 const base = { enabled: true, suggested: false, hasUrl: false, allowPrivate: false, scheduled: false, budgetSpent: false };
 
@@ -68,4 +68,13 @@ test('the mock only touches the web when the call allows it', async () => {
   const used = await ask(true);
   assert.equal(used.web?.searches, 1);
   assert.deepEqual(used.web?.fetched, ['https://example.org/page']);
+});
+
+test('in a reply without the web she still knows whether the web is set up', () => {
+  const on = webIdleBlock({ enabled: true, scheduled: false });
+  assert.match(on, /they have turned web access on/);
+  assert.match(on, /the answer is yes/);
+  assert.match(webIdleBlock({ enabled: false, scheduled: false }), /Me → Connections/);
+  // A brief or review is about their own things; nothing is said.
+  assert.equal(webIdleBlock({ enabled: true, scheduled: true }), '');
 });
