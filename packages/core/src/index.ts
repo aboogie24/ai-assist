@@ -245,6 +245,20 @@ export const WebSettings = z.object({
 });
 export type WebSettings = z.infer<typeof WebSettings>;
 
+/** Me → Nefertiti: the owner's own words, sent with every message. */
+export const OwnerProfile = z.object({
+  /** What she is for. */
+  mission: z.string(),
+  /** Who they are and what matters now. */
+  about: z.string(),
+  /** How they want her to work with them. */
+  style: z.string(),
+  /** The longest each text may be. */
+  limit: z.number(),
+});
+export type OwnerProfile = z.infer<typeof OwnerProfile>;
+export type OwnerProfilePatch = Partial<Pick<OwnerProfile, 'mission' | 'about' | 'style'>>;
+
 export const UsageSummary = z.object({
   /** Which provider is active: "anthropic", "mock", or null when no API key is configured. */
   provider: z.string().nullable(),
@@ -682,6 +696,8 @@ export function createClient(opts: ClientOptions) {
     runBackup: () => call(BackupStatus, 'POST', '/backups/run'),
     webAccess: () => call(WebSettings, 'GET', '/web'),
     setWebAccess: (enabled: boolean) => call(WebSettings, 'PUT', '/web', { enabled }),
+    profile: () => call(OwnerProfile, 'GET', '/profile'),
+    setProfile: (patch: OwnerProfilePatch) => call(OwnerProfile, 'PUT', '/profile', patch),
     proactive: () => call(ProactiveSettings, 'GET', '/proactive'),
     setProactive: (patch: ProactivePatch) => call(ProactiveSettings, 'PUT', '/proactive', patch),
     checkProactive: () => call(z.object({ added: z.number() }), 'POST', '/proactive/check'),

@@ -119,7 +119,7 @@ Before any cloud call, the context builder checks each memory it wants to includ
 
 ### 3.6 Persona and voice
 
-- **Persona.** One system prompt defines who she is: a smart, intelligent Black woman, warm, direct, and good-humoured. It is used with every model so she sounds the same whichever one answers.
+- **Persona.** One system prompt defines who she is: a smart, intelligent Black woman, warm, direct, and good-humoured. It is used with every model so she sounds the same whichever one answers. It has three parts: her character and purpose (fixed), the owner's own words under Me → Nefertiti (her mission, who they are, how to work with them; stored in the database, sent with every message and given to her unprompted look over the day), and the rules on memory, privacy and confirmation (fixed, placed last so the owner's text cannot loosen them).
 - **Spoken voice.** Text-to-speech uses a provider's licensed stock voice that fits the persona. No cloning of a real person's voice. We shortlist 3-4 voices and you pick by ear.
 - **Speech-to-text.** Audio goes to a cloud transcription API. The audio itself is not stored unless you ask to keep it.
 - **Filter layer.** Each transcript passes through a filter before it is stored or used: it redacts credentials and card/ID numbers, and tags health, finance, and named-person content as `private`. The same filter runs on typed input, email, and files.

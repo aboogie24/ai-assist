@@ -8,6 +8,7 @@ import { Connections } from './connections';
 import { useEscape } from './escape';
 import { Inferences } from './inferences';
 import { ProactivePanel } from './proactive';
+import { Profile } from './profile';
 import { shortUrl, WebAccess } from './webaccess';
 
 const money = (n: number) => (n > 0 && n < 0.01 ? '<$0.01' : `$${n.toFixed(2)}`);
@@ -19,6 +20,7 @@ const VOICE_LABELS = ['gender', 'age', 'accent', 'descriptive', 'use_case'];
 /** The page is split into sections, one shown at a time, so each stays short. */
 const TABS = [
   { id: 'memory', label: 'Memory' },
+  { id: 'her', label: 'Nefertiti' },
   { id: 'connections', label: 'Connections' },
   { id: 'voice', label: 'Voice' },
   { id: 'proactive', label: 'On her own' },
@@ -266,6 +268,8 @@ export function Me({ user, version, active, onChanged }: { user: User; version: 
       )}
 
       {tab === 'proactive' && <ProactivePanel active={active} />}
+
+      {tab === 'her' && <Profile active={active} />}
 
       {tab === 'memory' && (
         <>

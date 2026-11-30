@@ -2,6 +2,7 @@ import { ProactivePatch, type Nudge, type ProactiveSettings } from '@ai-assist/c
 import { and, desc, eq, gt, inArray, isNotNull, isNull, lt, sql as dsql } from 'drizzle-orm';
 import { z } from 'zod';
 import type { FastifyInstance } from 'fastify';
+import { ownerBlock } from './persona.ts';
 import { facts, items, nudges, users } from './db/schema.ts';
 import { HttpError, type Ctx, type UserRow } from './http.ts';
 import { DUE_LEAD_MIN, dueNudges, excerpt, isQuiet, isTime, isTimeOfDay, isTimezone, localTime, MAX_NUDGES_PER_DAY, NOTICE_SYSTEM, noticePrompt, readChatStream } from './proactive.ts';
@@ -89,7 +90,7 @@ export function proactiveRoutes(app: FastifyInstance, ctx: Ctx & { internalToken
         model: model.model,
         effort: model.effort,
         system: NOTICE_SYSTEM,
-        prompt: noticePrompt({ now: stamp(now), facts: told, soon: soon.map((i) => ({ kind: i.kind, title: i.title, place: i.place, when: `${i.kind === 'event' ? 'starts' : 'due'} ${stamp(i.dueAt!)}` })), changed, raised: raised.map((r) => r.title) }),
+        prompt: noticePrompt({ now: stamp(now), facts: told, soon: soon.map((i) => ({ kind: i.kind, title: i.title, place: i.place, when: `${i.kind === 'event' ? 'starts' : 'due'} ${stamp(i.dueAt!)}` })), changed, raised: raised.map((r) => r.title), owner: ownerBlock({ mission: user.mission, about: user.aboutOwner, style: user.workStyle }) || undefined }),
         schema: Noticed,
       });
       await logCall(db, { userId: user.id, purpose: 'nudge', provider: ctx.provider.name, model: result.model, taskClass: 'general', usage: result.usage, factIds: told.map((f) => f.id), itemsSent: soon.length + changed.length });
