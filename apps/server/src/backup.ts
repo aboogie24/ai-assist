@@ -68,7 +68,16 @@ function run(cmd: string, args: string[], opts: RunOptions = {}): Promise<string
     child.stderr!.on('data', (d) => (err = (err + d).slice(-2000)));
     child.on('error', (e: NodeJS.ErrnoException) => reject(new BackupError(e.code === 'ENOENT' ? `${cmd} is not installed here. Backups run inside the server's container image.` : `${cmd} could not start.`)));
     child.on('close', (code) => (code === 0 ? resolve(out) : reject(new BackupError(`${cmd} failed: ${err.trim().split('\n').slice(-2).join(' ') || `exit ${code}`}`))));
-    if (opts.secret !== undefined) (child.stdio[3] as NodeJS.WritableStream).end(opts.secret);
+    // A program that stops before reading what it is sent breaks the pipe. That must not take the server down:
+    // without a listener the error is thrown from nowhere and the process exits, leaving the backup half done.
+    // The failure itself is reported by the exit code above.
+    const quiet = () => {};
+    child.stdin!.on('error', quiet);
+    if (opts.secret !== undefined) {
+      const secret = child.stdio[3] as NodeJS.WritableStream;
+      secret.on('error', quiet);
+      secret.end(opts.secret);
+    }
     child.stdin!.end(opts.input ?? '');
   });
 }
@@ -133,6 +142,41 @@ async function verify(cfg: BackupConfig, file: string, expected: Record<string, 
   }
 }
 
+/** A backup's or a restore's temporary folder. */
+const isWorkName = (name: string) => name.startsWith('.work-') || name.startsWith('.restore-');
+
+/**
+ * Which entries of the files folder go into a backup. Left out:
+ * - `lost+found`, which a freshly formatted volume has at its root, owned by root and closed to everyone else:
+ *   copying it fails, and a copy of it left behind is unreadable to whoever mounts the volume next.
+ * - the backup folder itself and any temporary folder, when backups are kept inside the files folder.
+ */
+export function stageable(names: string[], filesDir: string, backupDir: string): string[] {
+  const backups = path.resolve(backupDir);
+  return names.filter((name) => {
+    if (name === 'lost+found' || isWorkName(name)) return false;
+    const full = path.resolve(filesDir, name);
+    return full !== backups && !backups.startsWith(full + path.sep);
+  });
+}
+
+/**
+ * Removes temporary folders a backup or restore left behind when the server was stopped half way. They hold a
+ * plain copy of the data, and a folder in them that only its owner can open stops Kubernetes mounting the volume
+ * (it sets the group on every file first and gives up at the first one it cannot read). Returns how many went.
+ */
+export async function clearStale(dir: string): Promise<number> {
+  let cleared = 0;
+  for (const name of await readdir(dir).catch(() => [] as string[])) {
+    if (!isWorkName(name)) continue;
+    await rm(path.join(dir, name), { recursive: true, force: true }).then(
+      () => (cleared += 1),
+      () => {},
+    );
+  }
+  return cleared;
+}
+
 /** Takes a backup, proves it, and only then removes the oldest ones. Returns what was written. */
 export async function takeBackup(cfg: BackupConfig, now = new Date()): Promise<BackupInfo> {
   if (!cfg.passphrase) throw new BackupError('No BACKUP_PASSPHRASE is set, and backups are never written unencrypted.');
@@ -148,7 +192,9 @@ export async function takeBackup(cfg: BackupConfig, now = new Date()): Promise<B
     const rows = await counts(cfg, pgEnv(cfg.databaseUrl).PGDATABASE!);
     await run('pg_dump', ['--no-owner', '--no-privileges', '--clean', '--if-exists', '--file', path.join(stage, 'db.sql')], { env: pgEnv(cfg.databaseUrl) });
     await mkdir(cfg.filesDir, { recursive: true });
-    await run('cp', ['-a', path.resolve(cfg.filesDir), path.join(stage, 'files')]);
+    const staged = path.join(stage, 'files');
+    await mkdir(staged);
+    for (const name of stageable(await readdir(cfg.filesDir), cfg.filesDir, cfg.dir)) await run('cp', ['-a', path.resolve(cfg.filesDir, name), staged]);
     await run('tar', ['-cf', path.join(work, 'backup.tar'), '-C', stage, 'db.sql', 'files']);
     const home = path.join(work, '.gnupg');
     await mkdir(home, { recursive: true, mode: 0o700 });
