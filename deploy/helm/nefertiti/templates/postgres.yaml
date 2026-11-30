@@ -35,6 +35,9 @@ spec:
         runAsUser: 999
         runAsGroup: 999
         fsGroup: 999
+        # Set the group on the volume only when its top folder does not have it yet. The default is to walk every
+        # file at each start, which is slow on a large volume and fails outright if one folder cannot be opened.
+        fsGroupChangePolicy: OnRootMismatch
         seccompProfile: { type: RuntimeDefault }
       containers:
         - name: postgres

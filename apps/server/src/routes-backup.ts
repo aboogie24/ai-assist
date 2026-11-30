@@ -1,6 +1,6 @@
 import type { BackupStatus } from '@ai-assist/core';
 import type { FastifyInstance } from 'fastify';
-import { BackupError, listBackups, takeBackup, type BackupConfig } from './backup.ts';
+import { BackupError, clearStale, listBackups, takeBackup, type BackupConfig } from './backup.ts';
 import { users } from './db/schema.ts';
 import { HttpError, type Ctx } from './http.ts';
 import { isTime, isTimeOfDay, localTime } from './proactive.ts';
@@ -13,6 +13,8 @@ const RETRY_AFTER_MS = 60 * 60_000;
 export function backupRoutes(app: FastifyInstance, ctx: Ctx) {
   const { db, env } = ctx;
   const cfg: BackupConfig = { dir: env.backupDir, passphrase: env.backupPassphrase, databaseUrl: env.databaseUrl, filesDir: env.filesDir, keep: env.backupKeep };
+  // Anything a backup left half done when the server last stopped is cleared before the next one starts.
+  void clearStale(cfg.dir).then((n) => n > 0 && app.log.warn(`Removed ${n} unfinished backup ${n === 1 ? 'folder' : 'folders'} left from a previous run.`));
   const enabled = Boolean(cfg.dir && cfg.passphrase);
   const at = isTimeOfDay(env.backupAt) ? env.backupAt : '03:00';
   let running = false;
