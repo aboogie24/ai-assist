@@ -77,7 +77,7 @@ const ACTION_CONFIRM = { create_event: 'Add event', update_event: 'Change event'
 const ACTION_STATE = { proposed: 'Not done yet', running: 'Working…', done: 'Done', cancelled: 'Cancelled', failed: 'Did not go through' } as const;
 
 /** Something she proposed, with exactly what it will do. Nothing has happened until Confirm is pressed. */
-function ActionCard({ action, onDecide }: { action: MessageRow['actions'][number]; onDecide: (confirm: boolean) => void }) {
+function ActionCard({ action, onDecide, locked = false }: { action: MessageRow['actions'][number]; onDecide: (confirm: boolean) => void; locked?: boolean }) {
   const [working, setWorking] = useState(false);
   const p = action.payload;
   const str = (v: unknown) => (typeof v === 'string' ? v : '');
@@ -125,8 +125,8 @@ function ActionCard({ action, onDecide }: { action: MessageRow['actions'][number
           {sending ? <Text style={s.gateText}>This sends from your address as soon as you confirm, and cannot be taken back.</Text> : null}
           <View style={s.actionRow}>
             <Pressable
-              style={[s.chipGold, sending && { backgroundColor: c.clay }, working && s.dim]}
-              disabled={working}
+              style={[s.chipGold, sending && { backgroundColor: c.clay }, (working || locked) && s.dim]}
+              disabled={working || locked}
               accessibilityRole="button"
               onPress={() => {
                 setWorking(true);
@@ -135,7 +135,7 @@ function ActionCard({ action, onDecide }: { action: MessageRow['actions'][number
             >
               <Text style={[s.chipGoldText, sending && { color: '#fff' }]}>{working ? 'Working…' : ACTION_CONFIRM[action.kind]}</Text>
             </Pressable>
-            <Pressable style={[s.ghost, working && s.dim]} disabled={working} accessibilityRole="button" onPress={() => onDecide(false)}>
+            <Pressable style={[s.ghost, (working || locked) && s.dim]} disabled={working || locked} accessibilityRole="button" onPress={() => onDecide(false)}>
               <Text style={s.ghostText}>Cancel</Text>
             </Pressable>
           </View>
@@ -151,11 +151,38 @@ function ActionCard({ action, onDecide }: { action: MessageRow['actions'][number
   );
 }
 
-function ReplyExtras({ row, busy, canRetry, onAllowPrivate, onDecide }: { row: MessageRow; busy: boolean; canRetry: boolean; onAllowPrivate: (row: MessageRow) => void; onDecide: (actionId: string, confirm: boolean) => void }) {
+function ReplyExtras({ row, busy, canRetry, onAllowPrivate, onDecide }: { row: MessageRow; busy: boolean; canRetry: boolean; onAllowPrivate: (row: MessageRow) => void; onDecide: (actionId: string, confirm: boolean) => Promise<void> }) {
+  // With two or more waiting, one press decides them all, one after another. Sending mail keeps its own button.
+  const [run, setRun] = useState<{ at: number; of: number } | null>(null);
+  const waiting = row.actions.filter((a) => a.status === 'proposed' && a.kind !== 'send_email' && a.kind !== 'unknown');
+  const all = async (confirm: boolean) => {
+    const todo = waiting;
+    try {
+      for (let i = 0; i < todo.length; i++) {
+        setRun({ at: i + 1, of: todo.length });
+        await onDecide(todo[i]!.id, confirm);
+      }
+    } finally {
+      setRun(null);
+    }
+  };
   return (
     <>
+      {waiting.length > 1 || run ? (
+        <View style={[s.action, { borderColor: c.gold }]} accessibilityLabel="All proposed actions">
+          <Text style={s.actionLine}>{run ? `Working on ${run.at} of ${run.of}…` : `${waiting.length} things are waiting for you. Each is listed below, exactly as it will be done.`}</Text>
+          <View style={s.actionRow}>
+            <Pressable style={[s.chipGold, run && s.dim]} disabled={Boolean(run)} accessibilityRole="button" onPress={() => void all(true)}>
+              <Text style={s.chipGoldText}>{run ? 'Working…' : `Confirm all ${waiting.length}`}</Text>
+            </Pressable>
+            <Pressable style={[s.ghost, run && s.dim]} disabled={Boolean(run)} accessibilityRole="button" onPress={() => void all(false)}>
+              <Text style={s.ghostText}>Cancel all</Text>
+            </Pressable>
+          </View>
+        </View>
+      ) : null}
       {row.actions.map((a) => (
-        <ActionCard key={a.id + a.status} action={a} onDecide={(confirm) => onDecide(a.id, confirm)} />
+        <ActionCard key={a.id + a.status} action={a} locked={Boolean(run)} onDecide={(confirm) => void onDecide(a.id, confirm)} />
       ))}
       {row.error ? <Text style={s.error}>{row.error}</Text> : null}
       {row.model && !row.pending ? (
@@ -291,7 +318,7 @@ export function Presence({ talk, voice, nudges, userName, onOpenStream, onOpenAt
             row={reply}
             busy={talk.busy}
             canRetry
-            onDecide={(id, confirm) => void talk.decide(reply.key, id, confirm)}
+            onDecide={(id, confirm) => talk.decide(reply.key, id, confirm)}
             onAllowPrivate={(row) => {
               const key = talk.allowPrivate(row);
               if (key) setReplyKey(key);
@@ -400,7 +427,7 @@ export function Stream({ talk, onOpenPresence, onSignOut }: { talk: Talk; onOpen
                         row.content ? <Formatted text={row.content} style={s.replySmall} /> : <Text style={s.replySmall}>{row.pending ? '…' : ''}</Text>
                       )}
                       {row.files.length > 0 ? <Text style={s.meta}>With {row.files.map((f) => f.name).join(', ')}</Text> : null}
-                      {row.role === 'assistant' ? <ReplyExtras row={row} busy={talk.busy} canRetry={row.key === lastMessageKey} onDecide={(id, confirm) => void talk.decide(row.key, id, confirm)} onAllowPrivate={(r) => void talk.allowPrivate(r)} /> : null}
+                      {row.role === 'assistant' ? <ReplyExtras row={row} busy={talk.busy} canRetry={row.key === lastMessageKey} onDecide={(id, confirm) => talk.decide(row.key, id, confirm)} onAllowPrivate={(r) => void talk.allowPrivate(r)} /> : null}
                     </>
                   ) : row.kind === 'memory' ? (
                     <View style={s.memchip}>

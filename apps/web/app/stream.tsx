@@ -2,7 +2,7 @@
 
 import type { Action, ChatInput, FileInfo, FileRef, MemoryChange, StreamItem, TaskClass, User, WebUse } from '@ai-assist/core';
 import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState, type DragEvent, type FormEvent, type KeyboardEvent } from 'react';
-import { ActionCard } from './actions';
+import { ActionCards } from './actions';
 import { Formatted } from './formatted';
 import { Nudges } from './proactive';
 import { api, errorText } from './api';
@@ -648,9 +648,7 @@ export function Stream({
                           )}
                         </div>
                       )}
-                      {row.actions.map((action) => (
-                        <ActionCard key={action.id} action={action} onChange={(next) => patch(row.key, (r) => ({ ...r, actions: r.actions.map((a) => (a.id === next.id ? next : a)) }))} />
-                      ))}
+                      <ActionCards actions={row.actions} onChange={(next) => patch(row.key, (r) => ({ ...r, actions: r.actions.map((a) => (a.id === next.id ? next : a)) }))} />
                       {row.changes.map((change) => (
                         <div key={change.fact.id + change.action} className="memchip">
                           <span>

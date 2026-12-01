@@ -442,6 +442,8 @@ export async function connectorRoutes(app: FastifyInstance, ctx: Ctx) {
         if (!m) throw new SourceError('Which card this was for is no longer known. Ask me again.');
         const change = payload as CardChangePayload;
         const done = await trelloFor(row).updateCard(m[1]!, cardPatch(change, m[2] ?? null, timezone), change.comment);
+        // An archived card is off the board now. Forgotten here at once, so the next of a run of changes does not see it still there.
+        if (change.archive) await db.delete(items).where(and(eq(items.connectorId, row.id), eq(items.externalId, m[1]!)));
         void sync(row).catch(() => {});
         return done;
       }

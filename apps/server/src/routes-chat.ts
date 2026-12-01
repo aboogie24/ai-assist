@@ -2,8 +2,8 @@ import { ChatInput, type ChatEvent } from '@ai-assist/core';
 import { decide, describeProviderError, type TaskClass } from '@ai-assist/router';
 import { and, asc, desc, eq, gt, inArray, isNull, sql as dsql } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
-import { actionsPrompt, claimsCard, extractProposal, NO_CARD_NOTE, proposalNote, withoutProposal, type ActionKind, type ActionPayload } from './actions.ts';
-import { itemsBlock, searchTerms, SourceError } from './connectors.ts';
+import { actionsPrompt, claimsCard, extractProposals, NO_CARD_NOTE, proposalNote, withoutProposal, type ActionKind, type ActionPayload } from './actions.ts';
+import { itemsBlock, namedPlaces, ROSTER_LIMIT, rosterBlock, searchTerms, SourceError } from './connectors.ts';
 import { WEEK_INSTRUCTIONS } from './atlas.ts';
 import { actions, connectors, conversations, factHistory, facts, items, messages, users } from './db/schema.ts';
 import { isTimezone } from './proactive.ts';
@@ -223,6 +223,28 @@ export function chatRoutes(app: FastifyInstance, ctx: Ctx) {
     const { block: sourceBlock } = itemsBlock(allowed.map((r) => ({ ...r.i, source: r.source })));
     const connected = (await db.select({ name: connectors.name }).from(connectors).where(eq(connectors.userId, user.id))).map((c) => c.name);
 
+    // ----- a Trello list named in the message: every card on it by title, so "all the cards on Done" means all of them -----
+    let roster = '';
+    let rosterCount = 0;
+    let rosterHeld = 0;
+    if (!scheduled) {
+      const places = (await db.selectDistinct({ place: items.place }).from(items).where(and(eq(items.userId, user.id), eq(items.kind, 'card')))).map((p) => p.place);
+      const named = namedPlaces(lastUser.content, places);
+      if (named.length) {
+        const onThem = await db
+          .select({ title: items.title, place: items.place, dueAt: items.dueAt, done: items.done, sensitivity: items.sensitivity })
+          .from(items)
+          .where(and(eq(items.userId, user.id), eq(items.kind, 'card'), inArray(items.place, named)))
+          .orderBy(asc(items.place), asc(items.title))
+          .limit(500);
+        // The same gate as everything else: a private card is held back, and counted so the owner is told.
+        const cards = onThem.filter((c) => input.allowPrivate || c.sensitivity === 'normal');
+        rosterHeld = onThem.length - cards.length;
+        rosterCount = Math.min(cards.length, ROSTER_LIMIT);
+        roster = rosterBlock(cards.slice(0, ROSTER_LIMIT), cards.length > ROSTER_LIMIT);
+      }
+    }
+
     // ----- weekly review: what memory learned or changed, and what was talked about. Private memories only with approval. -----
     let weekBlock = '';
     let weekPrivateHeld = 0;
@@ -248,7 +270,7 @@ export function chatRoutes(app: FastifyInstance, ctx: Ctx) {
         ...(threads.length ? threads.map((t) => `- ${t.at.toISOString().slice(0, 10)} ${t.title}`) : ['(nothing)']),
       ].join('\n');
     }
-    const withheldAll = withheldTotal + weekPrivateHeld;
+    const withheldAll = withheldTotal + weekPrivateHeld + rosterHeld;
 
     // ----- actions: what she may propose to do, and what time it is where the owner is -----
     // The device's zone is trusted for telling the time unless the owner chose one themselves under Me.
@@ -292,6 +314,7 @@ export function chatRoutes(app: FastifyInstance, ctx: Ctx) {
         : scope ? `This conversation is about ${scope.name} (a ${scope.kind} on their map). What they have told you about it comes first in your memory, and their notes, cards, events and mail that mention it are below.` : '',
       weekBlock,
       sourcesBlock({ connected, block: sourceBlock, count: allowed.length, brief: Boolean(input.brief), review: Boolean(input.review) }),
+      roster,
       can ? actionsPrompt({ allowed: can.kinds, now: localNow, timezone: zone, boards: can.boards, more: can.more }) : '',
       web.on ? webBlock({ maxUses: env.webMaxUses, privateHeld: withheldAll > 0 }) : webIdleBlock({ enabled: user.webAccess, scheduled }),
       outside?.prompt ?? '',
@@ -362,32 +385,37 @@ export function chatRoutes(app: FastifyInstance, ctx: Ctx) {
       });
       const usedWeb = result.web && result.web.searches + result.web.fetches > 0 ? result.web : null;
 
-      const read = extractProposal(result.text, new Set<ActionKind>(can?.kinds ?? []));
+      const read = extractProposals(result.text, new Set<ActionKind>(can?.kinds ?? []));
       let content = read.text;
-      let place: { target: string; targetId: string | null } | null = null;
-      let problem = read.problem;
-      // A change she asked an outside tool for becomes the reply's card, in the same place as any other action.
+      // Every action this reply puts in front of the owner, each with where it would go.
+      const placed: { kind: ActionKind; payload: ActionPayload; target: string; targetId: string | null }[] = [];
+      const problems: string[] = read.problem ? [read.problem] : [];
+      // A change she asked an outside tool for, or a skill she wants saved, becomes the reply's card, in the same place as any other action.
       const toolAsk = outside?.proposed() ?? null;
-      if (toolAsk && read.proposal) problem = 'I proposed two things at once, so I have kept only the first. Ask me for the other one next.';
-      if (toolAsk && !read.proposal) {
-        read.proposal = { kind: 'use_tool', payload: toolAsk };
-        place = { target: `${toolAsk.server} · ${toolAsk.tool}`, targetId: null };
-      }
       const skillAsk = skillSet?.proposed() ?? null;
-      if (skillAsk && read.proposal) problem = 'I proposed two things at once, so I have kept only the first. Ask me for the other one next.';
-      if (skillAsk && !read.proposal) {
-        read.proposal = { kind: 'save_skill', payload: skillAsk };
-        place = { target: (await ctx.skills!.exists(user.id, skillAsk.name)) ? `/${skillAsk.name} (replaces the skill you have)` : `/${skillAsk.name} (new)`, targetId: null };
-      } else if (!toolAsk && read.proposal && ctx.writer) {
-        try {
-          place = await ctx.writer.place(user.id, read.proposal.kind, read.proposal.payload);
-        } catch (err) {
-          problem = err instanceof SourceError ? err.message : 'I could not work out where that would go.';
+      if (toolAsk) placed.push({ kind: 'use_tool', payload: toolAsk, target: `${toolAsk.server} · ${toolAsk.tool}`, targetId: null });
+      else if (skillAsk) placed.push({ kind: 'save_skill', payload: skillAsk, target: (await ctx.skills!.exists(user.id, skillAsk.name)) ? `/${skillAsk.name} (replaces the skill you have)` : `/${skillAsk.name} (new)`, targetId: null });
+      if (placed.length && (read.proposals.length || (toolAsk && skillAsk))) problems.push('I proposed different kinds of things at once, so I have kept only the first. Ask me for the rest next.');
+      if (!placed.length && ctx.writer) {
+        const seen = new Set<string>();
+        for (const p of read.proposals) {
+          try {
+            const where = await ctx.writer.place(user.id, p.kind, p.payload);
+            // Two proposals that come to the very same change on the same thing are one card.
+            const key = `${p.kind}|${where.targetId ?? where.target}|${JSON.stringify(p.payload)}`;
+            if (seen.has(key)) continue;
+            seen.add(key);
+            placed.push({ ...p, ...where });
+          } catch (err) {
+            problems.push(err instanceof SourceError ? err.message : 'I could not work out where that would go.');
+          }
         }
       }
-      if (place && !content.trim()) content = 'Here is what I would do. Nothing happens until you confirm it.';
+      const place = placed.length > 0;
+      const problem = problems.length ? [...new Set(problems)].join(' ') : null;
+      if (place && !content.trim()) content = placed.length > 1 ? `Here are the ${placed.length} things I would do. Nothing happens until you confirm.` : 'Here is what I would do. Nothing happens until you confirm it.';
       if (problem) {
-        const note = `${content.trim() ? '\n\n' : ''}(I could not set that up as an action: ${problem})`;
+        const note = `${content.trim() ? '\n\n' : ''}(${place ? 'I could not set all of that up' : 'I could not set that up as an action'}: ${problem})`;
         content += note;
         send({ type: 'delta', text: note });
       }
@@ -408,7 +436,9 @@ export function chatRoutes(app: FastifyInstance, ctx: Ctx) {
         .values({ conversationId: conversationId!, role: 'assistant', content, model: result.model, taskClass: decision.taskClass, withheldPrivate: withheldAll, web: usedWeb ? { searches: usedWeb.searches, fetches: usedWeb.fetches, sources: usedWeb.sources } : null })
         .returning();
       await db.update(conversations).set({ updatedAt: new Date() }).where(eq(conversations.id, conversationId!));
-      if (read.proposal && place) await db.insert(actions).values({ userId: user.id, messageId: saved!.id, kind: read.proposal.kind, payload: read.proposal.payload, target: place.target, targetId: place.targetId });
+      // Stamped a millisecond apart so the cards keep the order she wrote them in.
+      const stamp = Date.now();
+      if (place) await db.insert(actions).values(placed.map((p, i) => ({ userId: user.id, messageId: saved!.id, kind: p.kind, payload: p.payload as Record<string, unknown>, target: p.target, targetId: p.targetId, createdAt: new Date(stamp + i) })));
       const toolLog = [...(outside?.log() ?? []), ...(skillSet?.used() ?? []).map((name) => ({ server: 'skill', tool: name, ran: true }))];
       const cost = await logCall(db, {
         userId: user.id,
@@ -419,7 +449,7 @@ export function chatRoutes(app: FastifyInstance, ctx: Ctx) {
         usage: result.usage,
         factIds: sentFacts.map((f) => f.id),
         privateSent,
-        itemsSent: allowed.length,
+        itemsSent: allowed.length + rosterCount,
         web: usedWeb ?? undefined,
         tools: toolLog.length ? toolLog : undefined,
       });
