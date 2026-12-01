@@ -804,3 +804,5 @@ export function createClient(opts: ClientOptions) {
   };
 }
 export type Client = ReturnType<typeof createClient>;
+
+export * from './format';

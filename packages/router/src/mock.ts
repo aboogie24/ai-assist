@@ -31,6 +31,33 @@ export function createMockProvider(): Provider {
         const own = /In their own words\.[^\n]*\n\n([\s\S]*?)\n\nYour memory:/.exec(req.system);
         text = `[mock ${req.model}] ${own ? own[1]!.replace(/\n+/g, ' / ') : 'Nothing written yet.'}`;
       }
+      // "show formatting": a reply with every kind of formatting the apps draw, so their display can be checked.
+      else if (/^show formatting$/i.test(last)) {
+        text = [
+          'The cheapest is **$310 one way** on British Airways. Three options:',
+          '',
+          '| Price | Airline | Departs | Stops | Duration |',
+          '|--:|:--|:--|:-:|--:|',
+          '| **$310** | British Airways | 23:20 | Nonstop | 6 hr 50 min |',
+          '| $342 | Virgin Atlantic | 18:30 | Nonstop | 7 hr 5 min |',
+          '| $298 | Aer Lingus, then British Airways on a separate ticket | 16:45 | 1 | 11 hr 20 min |',
+          '',
+          '- Baggage is *unknown* on all three.',
+          '- Confirm on [Google Flights](https://www.google.com/travel/flights) before you book.',
+          '  - The Aer Lingus connection is not protected.',
+          '',
+          '## Next',
+          '',
+          '1. Pick a date.',
+          '2. Run `search_flights` again, or see https://example.com/fares?from=JFK&to=LHR.',
+          '',
+          '> 2*3 and snake_case are left alone. <b>So is markup.</b>',
+          '',
+          '```',
+          'JFK-LHR:2027-02-10',
+          '```',
+        ].join('\n');
+      }
       // "use tool: name {json}" calls one of the caller's tools and reads back what it said, so that path can be tested.
       const tool = /^use tool: (\S+)(?: (\{.*\}))?$/i.exec(last);
       if (tool) {

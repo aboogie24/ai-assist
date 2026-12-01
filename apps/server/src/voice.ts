@@ -34,9 +34,33 @@ export const transcribeCostUsd = (seconds: number) => (STT_PER_HOUR * seconds) /
 /** The longest reply she will read aloud in one go. Longer replies are cut at a sentence end. */
 export const MAX_SPOKEN_CHARS = 2500;
 
-/** Makes a written reply fit to be read aloud: no markdown marks, code or links, and not too long. */
+const tableCells = (line: string) => line.trim().replace(/^\||\|$/g, '').split(/(?<!\\)\|/).map((c) => c.trim());
+const TABLE_RULE = /^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/;
+
+/** A table cannot be read aloud as a grid, so each row becomes a sentence: "Price: $310, Airline: British Airways." */
+function tablesAsSentences(text: string): string {
+  const lines = text.split('\n');
+  const out: string[] = [];
+  for (let i = 0; i < lines.length; i++) {
+    const next = lines[i + 1];
+    if (!lines[i]!.includes('|') || next === undefined || !next.includes('-') || !TABLE_RULE.test(next)) {
+      out.push(lines[i]!);
+      continue;
+    }
+    const head = tableCells(lines[i]!);
+    i += 2;
+    for (; i < lines.length && lines[i]!.trim() && lines[i]!.includes('|'); i++) {
+      const row = tableCells(lines[i]!);
+      out.push(`${row.map((cell, n) => (cell ? (head[n] ? `${head[n]}: ${cell}` : cell) : '')).filter(Boolean).join(', ')}.`);
+    }
+    i -= 1;
+  }
+  return out.join('\n');
+}
+
+/** Makes a written reply fit to be read aloud: no markdown marks, tables, code or links, and not too long. */
 export function speakable(text: string, max = MAX_SPOKEN_CHARS): string {
-  let out = text
+  let out = tablesAsSentences(text)
     .replace(/```[\s\S]*?```/g, ' (code, on screen) ')
     .replace(/`([^`]*)`/g, '$1')
     .replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1')

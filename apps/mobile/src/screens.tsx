@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Animated, Easing, FlatList, KeyboardAvoidingView, Linking, PanResponder, Platform, Pressable, ScrollView, StatusBar as RNStatusBar, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Formatted } from './formatted';
 import type { NudgeControls } from './nudges';
 import type { MessageRow, Row, Talk } from './talk';
 import type { VoiceControls } from './voice';
@@ -257,7 +258,7 @@ export function Presence({ talk, voice, nudges, userName, onOpenStream, onOpenAt
       </View>
       {reply ? (
         <ScrollView style={s.replyScroll} contentContainerStyle={s.replyBody}>
-          <Text style={s.reply}>{reply.content || (reply.pending ? '…' : '')}</Text>
+          {reply.content ? <Formatted text={reply.content} style={s.reply} /> : <Text style={s.reply}>{reply.pending ? '…' : ''}</Text>}
           {canHear ? (
             <Pressable style={s.hear} onPress={() => (speaking ? voice.stopPlaying() : void voice.play(reply.id!))} accessibilityRole="button">
               <Text style={s.hearText}>{speaking ? 'Stop' : 'Hear it'}</Text>
@@ -373,7 +374,7 @@ export function Stream({ talk, onOpenPresence, onSignOut }: { talk: Talk; onOpen
                           <Text style={s.mine}>{row.content}</Text>
                         </View>
                       ) : (
-                        <Text style={s.replySmall}>{row.content || (row.pending ? '…' : '')}</Text>
+                        row.content ? <Formatted text={row.content} style={s.replySmall} /> : <Text style={s.replySmall}>{row.pending ? '…' : ''}</Text>
                       )}
                       {row.files.length > 0 ? <Text style={s.meta}>With {row.files.map((f) => f.name).join(', ')}</Text> : null}
                       {row.role === 'assistant' ? <ReplyExtras row={row} busy={talk.busy} canRetry={row.key === lastMessageKey} onDecide={(id, confirm) => void talk.decide(row.key, id, confirm)} onAllowPrivate={(r) => void talk.allowPrivate(r)} /> : null}

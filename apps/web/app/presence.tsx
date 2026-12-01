@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { createPortal } from 'react-dom';
+import { Formatted } from './formatted';
 import { shortModel, type MessageRow } from './stream';
 import { useVoice } from './voice';
 
@@ -95,7 +96,7 @@ export function Presence({
         {asked && <p className="presence-asked">{asked}</p>}
         {shown && (
           <div className="presence-reply" aria-live="polite">
-            {shown.content || (shown.pending ? <span className="typing">…</span> : null)}
+            {shown.content ? <Formatted text={shown.content} /> : shown.pending ? <span className="typing">…</span> : null}
             {shown.error && <p className="error" role="alert">{shown.error}</p>}
             {shown.model && !shown.pending && (
               <div className="meta">
