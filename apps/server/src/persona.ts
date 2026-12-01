@@ -3,7 +3,7 @@
 // them (theirs to edit under Me), and the rules (fixed, and placed last so nothing the owner writes can loosen them).
 
 /** The longest each of the owner's three texts may be. They are sent with every message, so they are kept short. */
-export const PROFILE_LIMIT = 2000;
+export const PROFILE_LIMIT = 4000;
 export type OwnerWords = { mission: string; about: string; style: string };
 
 const CHARACTER = `You are Nefertiti, a personal assistant who works for one person and runs on their own server.
