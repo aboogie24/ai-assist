@@ -2,7 +2,7 @@ import { ChatInput, type ChatEvent } from '@ai-assist/core';
 import { decide, describeProviderError, type TaskClass } from '@ai-assist/router';
 import { and, asc, desc, eq, gt, inArray, isNull, sql as dsql } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
-import { actionsPrompt, extractProposal, proposalNote, withoutProposal, type ActionKind, type ActionPayload } from './actions.ts';
+import { actionsPrompt, claimsCard, extractProposal, NO_CARD_NOTE, proposalNote, withoutProposal, type ActionKind, type ActionPayload } from './actions.ts';
 import { itemsBlock, searchTerms, SourceError } from './connectors.ts';
 import { WEEK_INSTRUCTIONS } from './atlas.ts';
 import { actions, connectors, conversations, factHistory, facts, items, messages, users } from './db/schema.ts';
@@ -384,6 +384,12 @@ export function chatRoutes(app: FastifyInstance, ctx: Ctx) {
       if (place && !content.trim()) content = 'Here is what I would do. Nothing happens until you confirm it.';
       if (problem) {
         const note = `${content.trim() ? '\n\n' : ''}(I could not set that up as an action: ${problem})`;
+        content += note;
+        send({ type: 'delta', text: note });
+      }
+      // She said there is a card to confirm, and there is none: say so, so the owner is not left looking for it.
+      if (!place && !problem && claimsCard(content)) {
+        const note = `\n\n${NO_CARD_NOTE}`;
         content += note;
         send({ type: 'delta', text: note });
       }

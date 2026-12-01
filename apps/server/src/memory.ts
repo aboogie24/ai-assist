@@ -154,6 +154,7 @@ export const CLASSIFY_SYSTEM = `You route messages for a personal assistant to t
 - "quick": greetings, thanks, one-line lookups from memory, simple acknowledgements such as "remember that...".
 - "general": ordinary conversation, advice, drafting, summarising, everyday planning. This is the default.
 - "deep": hard multi-step reasoning, complex planning or analysis, long documents, difficult technical or strategic problems, or when the owner asks to think hard.
+A message that asks the assistant to do, save, add, send or change something, or that tells it to go ahead with something it offered ("ok add it", "yes, do that", "save the skill"), is never "quick", however short: use "general".
 When unsure, choose "general".
 Also say whether answering needs the public web. "web" is true only for things that change or that the assistant could not know: news, prices, weather, scores, schedules, opening hours, recent releases, or looking up a specific company, product, place or page. It is false for anything about the owner's own life, memories, notes, calendar, mail or tasks, for requests to do something (add an event, draft an email), and for advice, writing or reasoning that needs no fresh facts. It is also false for questions about the assistant itself, such as what tools it has or whether it can search the web. It is true when they plainly ask it to search, look up or check something online, whatever the subject. When unsure, false.`;
 
