@@ -65,7 +65,7 @@ function rows(a: Action): [string, string][] {
 }
 
 /** Something she proposed. Nothing has happened yet; Confirm does it, Cancel drops it. */
-export function ActionCard({ action, onChange }: { action: Action; onChange: (next: Action) => void }) {
+export function ActionCard({ action, onChange, locked = false }: { action: Action; onChange: (next: Action) => void; locked?: boolean }) {
   const [working, setWorking] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -125,10 +125,10 @@ export function ActionCard({ action, onChange }: { action: Action; onChange: (ne
         <>
           {sends && <p className="hint">This sends from your address as soon as you confirm, and cannot be taken back.</p>}
           <div className="chips">
-            <button type="button" className={`chip ${sending ? 'danger' : 'gold'}`} disabled={working} onClick={() => void decide(true)}>
+            <button type="button" className={`chip ${sending ? 'danger' : 'gold'}`} disabled={working || locked} onClick={() => void decide(true)}>
               {working ? 'Working…' : CONFIRM[action.kind]}
             </button>
-            <button type="button" className="chip" disabled={working} onClick={() => void decide(false)}>
+            <button type="button" className="chip" disabled={working || locked} onClick={() => void decide(false)}>
               Cancel
             </button>
             <span className="hint">To change it, tell me what to change.</span>
@@ -149,5 +149,58 @@ export function ActionCard({ action, onChange }: { action: Action; onChange: (ne
       {(action.status === 'failed' || action.status === 'cancelled') && action.error && <p className="hint">{action.error}</p>}
       {error && <p className="error" role="alert">{error}</p>}
     </div>
+  );
+}
+
+/** Sending mail cannot be taken back, so it is never part of "confirm all": it keeps its own button. */
+const together = (a: Action) => a.status === 'proposed' && a.kind !== 'send_email' && a.kind !== 'unknown';
+
+/**
+ * Everything one reply proposed. With two or more waiting, one press confirms them all, one after another,
+ * each card showing how it went. Every card still shows exactly what it will do, and can be decided on its own.
+ */
+export function ActionCards({ actions, onChange }: { actions: Action[]; onChange: (next: Action) => void }) {
+  const [run, setRun] = useState<{ at: number; of: number; confirm: boolean } | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const waiting = actions.filter(together);
+  const failed = actions.filter((a) => a.status === 'failed').length;
+
+  async function all(confirm: boolean) {
+    const todo = waiting;
+    setError(null);
+    try {
+      for (let i = 0; i < todo.length; i++) {
+        setRun({ at: i + 1, of: todo.length, confirm });
+        // One that does not go through is marked on its own card; the rest still run.
+        onChange(await (confirm ? api.confirmAction(todo[i]!.id) : api.cancelAction(todo[i]!.id)));
+      }
+    } catch (err) {
+      setError(`${errorText(err)} I stopped there; the ones still marked “Not done yet” have not been done.`);
+    } finally {
+      setRun(null);
+    }
+  }
+
+  return (
+    <>
+      {(waiting.length > 1 || run) && (
+        <div className="action-all" role="group" aria-label="All proposed actions">
+          <span>{run ? `${run.confirm ? 'Doing' : 'Cancelling'} ${run.at} of ${run.of}…` : `${waiting.length} things are waiting for you. Each is listed below, exactly as it will be done.`}</span>
+          <div className="chips">
+            <button type="button" className="chip gold" disabled={Boolean(run)} onClick={() => void all(true)}>
+              {run?.confirm ? 'Working…' : `Confirm all ${waiting.length}`}
+            </button>
+            <button type="button" className="chip" disabled={Boolean(run)} onClick={() => void all(false)}>
+              Cancel all
+            </button>
+          </div>
+        </div>
+      )}
+      {!run && failed > 0 && actions.length > 1 && <p className="hint">{failed} of {actions.length} did not go through. The reason is on each card.</p>}
+      {error && <p className="error" role="alert">{error}</p>}
+      {actions.map((action) => (
+        <ActionCard key={action.id} action={action} onChange={onChange} locked={Boolean(run)} />
+      ))}
+    </>
   );
 }

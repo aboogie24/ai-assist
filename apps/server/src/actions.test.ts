@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { actionsPrompt, addMinutes, calendarEvent, cardPatch, eventPatch, extractProposal, mailLabels, newListTarget, pickCard, pickEvent, pickList, pickMail, proposalNote, readNewListTarget, rawEmail, withoutProposal, zonedInstant, type ActionKind } from './actions.ts';
+import { actionsPrompt, addMinutes, calendarEvent, cardPatch, eventPatch, extractProposal, extractProposals, mailLabels, MAX_PROPOSALS, newListTarget, pickCard, pickEvent, pickList, pickMail, proposalNote, readNewListTarget, rawEmail, withoutProposal, zonedInstant, type ActionKind } from './actions.ts';
 
 const all = new Set<ActionKind>(['create_event', 'create_card', 'draft_email', 'send_email']);
 const block = (json: string) => `Sure, I can add that.\n\n<propose_action>\n${json}\n</propose_action>`;
@@ -217,4 +217,30 @@ test('a reply that points at a card to confirm is recognised', async () => {
     'Your card "Ship v2" is due on Friday.',
     'Please confirm which board the card belongs to.',
   ]) assert.equal(claimsCard(no), false, no);
+});
+
+test('several actions in one reply are all read, as a list or as blocks, and each is still checked', () => {
+  const kinds = new Set<ActionKind>(['update_card', 'send_email', 'draft_email']);
+  const list = extractProposals('Archiving three.\n<propose_action>\n[{"kind":"update_card","card":"A","archive":true},{"kind":"update_card","card":"B","archive":true},{"kind":"update_card","card":"C","archive":true}]\n</propose_action>', kinds);
+  assert.equal(list.text, 'Archiving three.');
+  assert.deepEqual(list.proposals.map((p) => (p.payload as { card: string }).card), ['A', 'B', 'C']);
+  assert.equal(list.problem, null);
+  const blocks = extractProposals('Ok.\n<propose_action>{"kind":"update_card","card":"A","done":true}</propose_action>\n<propose_action>{"kind":"update_card","card":"B","done":true}</propose_action>', kinds);
+  assert.equal(blocks.proposals.length, 2);
+  // The same thing twice is one; a bad one is dropped and reported while the good ones stay.
+  const mixed = extractProposals('Ok.\n<propose_action>[{"kind":"update_card","card":"A","archive":true},{"kind":"update_card","card":"A","archive":true},{"kind":"update_card","card":"B"},{"kind":"create_event","title":"x","start":"2026-12-02"}]</propose_action>', kinds);
+  assert.equal(mixed.proposals.length, 1);
+  assert.match(mixed.problem!, /Say what to change/);
+  assert.match(mixed.problem!, /permission/);
+  // Sending mail never rides along with other things, but alone it is fine.
+  const mail = '{"kind":"send_email","to":["a@b.co"],"subject":"Hi","body":"x"}';
+  const withMail = extractProposals(`Ok.\n<propose_action>[{"kind":"update_card","card":"A","archive":true},${mail}]</propose_action>`, kinds);
+  assert.deepEqual(withMail.proposals.map((p) => p.kind), ['update_card']);
+  assert.match(withMail.problem!, /on its own/);
+  assert.equal(extractProposals(`Ok.\n<propose_action>${mail}</propose_action>`, kinds).proposals[0]?.kind, 'send_email');
+  // A long list is cut at the limit and she is told to carry on.
+  const many = extractProposals(`Ok.\n<propose_action>[${Array.from({ length: MAX_PROPOSALS + 5 }, (_, i) => `{"kind":"update_card","card":"Card ${i}","archive":true}`).join(',')}]</propose_action>`, kinds);
+  assert.equal(many.proposals.length, MAX_PROPOSALS);
+  assert.match(many.problem!, /5 more/);
+  assert.match(actionsPrompt({ allowed: ['update_card'], now: 'now', timezone: 'UTC', boards: [] }), /approve once/);
 });

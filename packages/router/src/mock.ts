@@ -81,7 +81,12 @@ export function createMockProvider(): Provider {
       // "change card: Title | list: Done", "change card: Title on Work | done: true", "change email: Subject | archive" (or read, unread, star, trash).
       const cardChange = /^change card: (.+?)(?: on (.+?))? \| (title|notes|due|list|done|archive|comment): (.*)$/i.exec(last);
       const mailChange = /^change email: (.+?)(?: from (.+?))? \| (read|unread|star|archive|trash)$/i.exec(last);
-      if (cardChange) {
+      // "archive all cards on Home": one reply proposing every card in the roster she was given, so approving once can be tested.
+      const sweep = /^archive all (?:the )?cards (?:on|in) (.+)$/i.exec(last);
+      if (sweep) {
+        const titles = [...req.system.matchAll(/^- ("(?:[^"\\]|\\.)*")/gm)].map((m) => JSON.parse(m[1]!) as string);
+        text = titles.length ? `I would archive these ${titles.length} cards.\n\n<propose_action>\n${JSON.stringify(titles.map((card) => ({ kind: 'update_card', card, archive: true })))}\n</propose_action>` : `[mock ${req.model}] I was shown no cards for that.`;
+      } else if (cardChange) {
         const field = cardChange[3]!.toLowerCase();
         text = block({ kind: 'update_card', card: cardChange[1], ...(cardChange[2] ? { board: cardChange[2] } : {}), [field]: field === 'done' || field === 'archive' ? cardChange[4] === 'true' : cardChange[4] });
       } else if (mailChange) {

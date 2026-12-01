@@ -4,7 +4,7 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
-import { createTrello, itemsBlock, loadSecretsKey, readVault, seal, searchTerms, SourceError, trelloFromEnv, unseal, vaultAvailable } from './connectors.ts';
+import { createTrello, itemsBlock, loadSecretsKey, namedPlaces, rosterBlock, readVault, seal, searchTerms, SourceError, trelloFromEnv, unseal, vaultAvailable } from './connectors.ts';
 
 test('secrets round-trip and fail with the wrong key or a changed value', () => {
   const key = randomBytes(32);
@@ -121,4 +121,18 @@ test('Trello from the environment needs both values, well formed, and never echo
   assert.match(wrong.problem ?? '', /Atlassian/);
   assert.ok(!wrong.problem!.includes('ATATT3x'));
   assert.match(trelloFromEnv('short', token).problem ?? '', /TRELLO_API_KEY does not look/);
+});
+
+test('a list named in a message about cards is found; a passing word is not', () => {
+  const places = ['Home › To do', 'Home › Done', 'Work › Done', 'Work › In review'];
+  assert.deepEqual(namedPlaces('Archive all the cards in Done', places), ['Home › Done', 'Work › Done']);
+  assert.deepEqual(namedPlaces('archive every card on the Work done list', places), ['Work › Done']);
+  assert.deepEqual(namedPlaces('what cards are in review?', places), ['Work › In review']);
+  assert.deepEqual(namedPlaces('show me the Home board', places), ['Home › To do', 'Home › Done']);
+  assert.deepEqual(namedPlaces('I am done for today', places), []);
+  assert.deepEqual(namedPlaces('move the cards about undone things', places), []);
+  const block = rosterBlock([{ title: 'Say "hi"', place: 'Home › Done', dueAt: null, done: true }], false);
+  assert.match(block, /1 in all/);
+  assert.match(block, /- "Say \\"hi\\"" \(complete\)/);
+  assert.equal(rosterBlock([], false), '');
 });
