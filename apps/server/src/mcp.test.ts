@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { clientTools, createMockProvider } from '@ai-assist/router';
 import { PAYLOADS, proposalNote } from './actions.ts';
-import { levelOf, offered, parseServers, parseTokens, RESULT_LIMIT, resultText, toolsBlock, type McpTool } from './mcp.ts';
+import { levelOf, offered, parseServers, parseTokens, RESULT_LIMIT, resultText, toolsBlock, withExtraServers, type McpTool } from './mcp.ts';
 
 const tool = (name: string, readOnly: boolean): McpTool => ({ name, description: `${name} does a thing`, inputSchema: { type: 'object', properties: {} }, readOnly, destructive: !readOnly });
 
@@ -86,4 +86,14 @@ test('the pretend model only calls a tool it was given', async () => {
   assert.match((await provider.stream({ ...base, messages: [{ role: 'user', content: 'use tool: homelab__delete_thing {"name":"a"}' }], tools, onTool })).text, /do not have that tool/);
   assert.match((await provider.stream({ ...base, messages: [{ role: 'user', content: 'use tool: homelab__list_things' }] })).text, /do not have that tool/);
   assert.deepEqual(calls, ['homelab__list_things']);
+});
+
+test('servers the deployment adds join the owner\'s list without replacing any of it', () => {
+  assert.equal(withExtraServers('', 'travel=http://127.0.0.1:8000/mcp'), 'travel=http://127.0.0.1:8000/mcp');
+  assert.equal(withExtraServers('a=http://a/mcp', 'travel=http://127.0.0.1:8000/mcp'), 'a=http://a/mcp,travel=http://127.0.0.1:8000/mcp');
+  // The owner already named one "travel": theirs stays, and nothing is listed twice.
+  const merged = withExtraServers('a=http://a/mcp, travel=http://mine/mcp', 'travel=http://127.0.0.1:8000/mcp');
+  assert.equal(merged, 'a=http://a/mcp, travel=http://mine/mcp');
+  assert.deepEqual(parseServers(merged).problems, []);
+  assert.equal(withExtraServers('a=http://a/mcp', ''), 'a=http://a/mcp');
 });

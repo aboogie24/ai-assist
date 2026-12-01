@@ -10,8 +10,8 @@ internet ── your HTTPS proxy (justpurple.org) ── web ── server ─�
 
 ## Before you start
 
-- **Images and chart.** The `Build` workflow publishes `ghcr.io/aboogie24/ai-assist-server`, `ai-assist-web` and
-  `charts/nefertiti` on every merge to `main`. Check under your GitHub profile → Packages that all three exist
+- **Images and chart.** The `Build` workflow publishes `ghcr.io/aboogie24/ai-assist-server`, `ai-assist-web`, `ai-assist-travel` and
+  `charts/nefertiti` on every merge to `main`. Check under your GitHub profile → Packages that all four exist
   and are **private**.
 - **A pull token.** GitHub → Settings → Developer settings → Personal access tokens → a classic token with only
   the `read:packages` scope. The cluster uses it to pull the images.
@@ -62,7 +62,7 @@ helm upgrade --install nefertiti oci://ghcr.io/aboogie24/charts/nefertiti -n nef
 ```
 
 Every merge to `main` is a release with its own version (see "Versions" in the main README). The chart and the
-two images carry the same number, and each chart installs exactly its own images. That command takes the
+images carry the same number, and each chart installs exactly its own images. That command takes the
 newest; add `--version 0.2.3` for a particular one.
 
 To have the cluster follow new builds by itself, see the Flux example in [`examples/flux`](../../examples/flux).
@@ -181,3 +181,8 @@ A backup is an ordinary `gpg` file, so it can also be opened without this app:
 - **Network policies** are on by default (only the web app reaches the server; only the server reaches the
   database). They do nothing on a cluster whose network plugin does not enforce them, such as plain flannel.
 - **The backups volume is kept on uninstall**, like the files volume.
+- **Flight and hotel search is optional.** `travel.enabled: true` adds a second container to the server's pod
+  running [viajante](https://github.com/felipebasurto/viajante) as an MCP server called `travel`. It needs no
+  key and only searches. It has no sign-in of its own, so it listens on the pod's loopback address and nothing
+  else in the cluster can reach it. The chart tells the server about it; you do not add it to `MCP_SERVERS`.
+  Its tools start off under Me → Connections. It reads Google's pages, which can block or change at any time.

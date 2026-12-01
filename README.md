@@ -202,7 +202,7 @@ part moves:
 | `skip-release` | stays 1.4.2 | Nothing should be published (documentation, comments) |
 
 The pull request's "Version" check says which version merging it will produce, and updates when you change the
-label. After the merge the build publishes the two images and the Helm chart under that number, then records it
+label. After the merge the build publishes the images and the Helm chart under that number, then records it
 as a GitHub release with notes, tagged `v1.4.3`. If several pull requests are released together, the biggest
 label among them wins. A version is only recorded once its images and chart exist, so a failed build does not use
 up a number. The running server reports its version under Me → Backups & data; a local build says `dev`.

@@ -67,6 +67,8 @@ export const env = {
   webBlockedDomains: process.env.WEB_BLOCKED_DOMAINS || '',
   // MCP servers she may use, as "name=address" pairs separated by commas, and their bearer tokens as "name=token" pairs.
   mcpServers: process.env.MCP_SERVERS || '',
+  // More servers, added by the deployment itself (the Helm chart's bundled travel search). Same form as MCP_SERVERS.
+  mcpServersExtra: process.env.MCP_SERVERS_EXTRA || '',
   mcpTokens: process.env.MCP_TOKENS || '',
   // "mock" replaces them with a pretend server (testing).
   mcpMode: process.env.MCP_MODE || 'live',
