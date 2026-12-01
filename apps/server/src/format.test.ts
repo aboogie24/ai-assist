@@ -84,3 +84,12 @@ test('markup in a reply is only ever text', () => {
   assert.equal(inlineText(first.inlines), '<script>alert(1)</script>');
   assert.ok(blocks[1]!.t === 'table');
 });
+
+test('a reply carrying a kind of card this app does not know is still read', async () => {
+  const { Action } = await import('@ai-assist/core');
+  const card = { id: 'a', kind: 'from_the_future', payload: { x: 1 }, target: 'somewhere', status: 'proposed', resultUrl: null, error: null, createdAt: '2026-01-01T00:00:00Z' };
+  assert.equal(Action.parse(card).kind, 'unknown');
+  assert.equal(Action.parse({ ...card, kind: 'save_skill' }).kind, 'save_skill');
+  // The rest of the card is still checked: only the kind is forgiven.
+  assert.equal(Action.safeParse({ ...card, status: 'weird' }).success, false);
+});

@@ -4,9 +4,9 @@ import type { Action } from '@ai-assist/core';
 import { useState } from 'react';
 import { api, errorText } from './api';
 
-const TITLE: Record<Action['kind'], string> = { create_event: 'Add to your calendar', update_event: 'Change a calendar event', create_card: 'Add a Trello card', update_card: 'Change a Trello card', update_email: 'File an email', draft_email: 'Save an email draft', send_email: 'Send an email', use_tool: 'Run an outside tool', save_skill: 'Save a skill' };
-const CONFIRM: Record<Action['kind'], string> = { create_event: 'Add event', update_event: 'Change event', create_card: 'Add card', update_card: 'Change card', update_email: 'Do it', draft_email: 'Save draft', send_email: 'Send it', use_tool: 'Run it', save_skill: 'Save skill' };
-const DONE: Record<Action['kind'], string> = { create_event: 'Added to your calendar.', update_event: 'Event changed.', create_card: 'Card added.', update_card: 'Card changed.', update_email: 'Done.', draft_email: 'Draft saved. Nothing was sent.', send_email: 'Sent.', use_tool: 'It ran.', save_skill: 'Saved.' };
+const TITLE: Record<Action['kind'], string> = { create_event: 'Add to your calendar', update_event: 'Change a calendar event', create_card: 'Add a Trello card', update_card: 'Change a Trello card', update_email: 'File an email', draft_email: 'Save an email draft', send_email: 'Send an email', use_tool: 'Run an outside tool', save_skill: 'Save a skill', unknown: 'Something I proposed' };
+const CONFIRM: Record<Action['kind'], string> = { create_event: 'Add event', update_event: 'Change event', create_card: 'Add card', update_card: 'Change card', update_email: 'Do it', draft_email: 'Save draft', send_email: 'Send it', use_tool: 'Run it', save_skill: 'Save skill', unknown: 'Confirm' };
+const DONE: Record<Action['kind'], string> = { create_event: 'Added to your calendar.', update_event: 'Event changed.', create_card: 'Card added.', update_card: 'Card changed.', update_email: 'Done.', draft_email: 'Draft saved. Nothing was sent.', send_email: 'Sent.', use_tool: 'It ran.', save_skill: 'Saved.', unknown: 'Done.' };
 
 const str = (v: unknown) => (typeof v === 'string' ? v : '');
 /** "2026-12-02T15:00" as the owner would say it. The string is already on their clock, so no zone is applied. */
@@ -79,6 +79,24 @@ export function ActionCard({ action, onChange }: { action: Action; onChange: (ne
     } finally {
       setWorking(false);
     }
+  }
+
+  // A kind this page has never heard of: the page was left open while the server was updated.
+  if (action.kind === 'unknown') {
+    return (
+      <div className={`action ${action.status}`} role="group" aria-label={TITLE.unknown}>
+        <div className="action-head">
+          <strong>{TITLE.unknown}</strong>
+          {action.status === 'proposed' && <span className="tag">Not done yet</span>}
+        </div>
+        <p className="hint">This page is older than the server, so it cannot show what I proposed{action.target ? ` (${action.target})` : ''}. Reload the page to see it. Nothing has been done.</p>
+        <div className="chips">
+          <button type="button" className="chip gold" onClick={() => window.location.reload()}>
+            Reload
+          </button>
+        </div>
+      </div>
+    );
   }
 
   const sending = action.kind === 'send_email' || (action.kind === 'update_email' && action.payload.trash === true) || (action.kind === 'update_card' && action.payload.archive === true);
