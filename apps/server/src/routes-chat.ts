@@ -9,7 +9,7 @@ import { actions, connectors, conversations, factHistory, facts, items, messages
 import { isTimezone } from './proactive.ts';
 import { fileBlock, MAX_PROMPT_FILE_TEXT } from './files.ts';
 import { HttpError, type Ctx } from './http.ts';
-import { CLASSIFY_SYSTEM, Classification, EXTRACT_SYSTEM, Extraction, extractionPrompt, redact, selectFacts, tokens } from './memory.ts';
+import { classifySystem, Classification, EXTRACT_SYSTEM, Extraction, extractionPrompt, redact, selectFacts, tokens } from './memory.ts';
 import { persona, inferenceBlock, memoryBlock, sourcesBlock } from './persona.ts';
 import { entityScope } from './routes-atlas.ts';
 import { filesByIds } from './routes-stream.ts';
@@ -116,7 +116,8 @@ export function chatRoutes(app: FastifyInstance, ctx: Ctx) {
           purpose: 'classify',
           model: quick.model,
           effort: quick.effort,
-          system: CLASSIFY_SYSTEM,
+          // Told which outside tools are on, so a question one of them answers is not sent to the web instead.
+          system: classifySystem(askWeb && ctx.tools ? await ctx.tools.summary(user.id) : []),
           // A routing decision only needs the opening of a long message.
           prompt: lastUser.content.slice(0, 4000),
           schema: Classification,

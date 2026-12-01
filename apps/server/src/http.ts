@@ -50,6 +50,8 @@ export interface ReplyTools {
 export interface Tools {
   /** Null when no tool is switched on, or none may be used in this reply. */
   forReply(userId: string, opts: { privateIncluded: boolean; onStep?: (step: { server: string; tool: string; asks: boolean }) => void }): Promise<ReplyTools | null>;
+  /** One line per server with a tool switched on, naming its tools: "travel: search_flights, search_hotels". For routing. Never throws. */
+  summary(userId: string): Promise<string[]>;
   /** Runs a confirmed change. Called only from the confirm route. Throws a SourceError when it cannot or the tool reports failure. */
   run(userId: string, payload: ToolPayload): Promise<{ text: string }>;
 }

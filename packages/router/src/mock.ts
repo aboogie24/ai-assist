@@ -110,7 +110,9 @@ export function createMockProvider(): Provider {
     async json<T>(req: JsonRequest<T>): Promise<JsonResult<T>> {
       let value: unknown;
       if (req.purpose === 'classify') {
-        value = { taskClass: /think hard|step by step|plan/i.test(req.prompt) ? 'deep' : 'general', web: /\b(latest|news|look up|search|today's|price of|weather)\b/i.test(req.prompt) };
+        // A connected tool server named in the message stands in for "one of the tools can answer this".
+        const toolFits = [...req.system.matchAll(/^([a-z0-9-]+): /gm)].some((m) => new RegExp(`\\b${m[1]}\\b`, 'i').test(req.prompt));
+        value = { taskClass: /think hard|step by step|plan/i.test(req.prompt) ? 'deep' : 'general', web: /\b(latest|news|look up|search|today's|price of|weather)\b/i.test(req.prompt) && !toolFits };
       } else if (req.purpose === 'nudge') {
         // Canned: one observation, so the daily look-over can be tested.
         const due = (req.prompt.match(/^- \[(?:card|event)\]/gm) ?? []).length;

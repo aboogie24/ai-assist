@@ -157,5 +157,19 @@ export const CLASSIFY_SYSTEM = `You route messages for a personal assistant to t
 When unsure, choose "general".
 Also say whether answering needs the public web. "web" is true only for things that change or that the assistant could not know: news, prices, weather, scores, schedules, opening hours, recent releases, or looking up a specific company, product, place or page. It is false for anything about the owner's own life, memories, notes, calendar, mail or tasks, for requests to do something (add an event, draft an email), and for advice, writing or reasoning that needs no fresh facts. It is also false for questions about the assistant itself, such as what tools it has or whether it can search the web. It is true when they plainly ask it to search, look up or check something online, whatever the subject. When unsure, false.`;
 
+/**
+ * The routing instructions, with the outside tools the owner has switched on. A reply uses the web or those tools,
+ * never both, so a question one of the tools can answer (flight prices, with a travel search connected) must not
+ * be sent to the web: that would leave her without the very tool for the job.
+ */
+export function classifySystem(tools: string[]): string {
+  if (tools.length === 0) return CLASSIFY_SYSTEM;
+  return [
+    CLASSIFY_SYSTEM,
+    'The assistant also has these connected tools, by server. A reply can use the web or these tools, not both, so "web" is false whenever one of them can get what is asked, even for prices, schedules or other things that change. Flights, hotels and fares go to a travel tool; code, issues and pull requests to a GitHub tool; and so on. Choose the web only when none of these fits, or the owner plainly says to search the web.',
+    ...tools,
+  ].join('\n');
+}
+
 /** Collapses whitespace and case so near-identical facts are not saved twice. */
 export const normalize = (text: string) => text.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();

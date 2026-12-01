@@ -154,6 +154,19 @@ export function mcpRoutes(app: FastifyInstance, ctx: Ctx) {
       return reply;
     },
 
+    async summary(userId) {
+      try {
+        const found = await usable(userId, false);
+        const byServer = new Map<string, string[]>();
+        for (const u of found.usable) byServer.set(u.server, [...(byServer.get(u.server) ?? []), u.tool.name]);
+        // Names only, and not too many: this goes to the small routing model with every message.
+        return [...byServer].map(([server, names]) => `${server}: ${names.slice(0, 15).join(', ')}${names.length > 15 ? ', …' : ''}`.slice(0, 400)).slice(0, 12);
+      } catch (err) {
+        app.log.warn({ err }, 'could not list outside tools for routing');
+        return [];
+      }
+    },
+
     async run(userId, payload) {
       // Checked again at the moment of running: the owner may have switched the tool off since it was proposed.
       const [row] = await db.select().from(mcpServers).where(and(eq(mcpServers.userId, userId), eq(mcpServers.name, payload.server))).limit(1);
