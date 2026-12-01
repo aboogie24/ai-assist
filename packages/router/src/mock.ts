@@ -65,6 +65,13 @@ export function createMockProvider(): Provider {
         const answer = known && req.onTool ? await req.onTool({ name: tool[1]!, input: tool[2] ? JSON.parse(tool[2]) : {} }) : null;
         text = `[mock ${req.model}] ${answer ? `${answer.isError ? 'Tool refused' : 'Tool said'}: ${answer.text}` : 'I do not have that tool.'}`;
       }
+      // "save skill: name | when to use | instructions" calls the save tool, so the card path can be tested.
+      const skill = /^save skill: (.+?) \| (.+?) \| ([\s\S]+)$/i.exec(last);
+      if (skill) {
+        const known = req.tools?.some((t) => t.name === 'save_skill');
+        const answer = known && req.onTool ? await req.onTool({ name: 'save_skill', input: { name: skill[1], description: skill[2], body: skill[3] } }) : null;
+        text = `[mock ${req.model}] ${answer ? `${answer.isError ? 'Tool refused' : 'Tool said'}: ${answer.text}` : 'I do not have that tool.'}`;
+      }
       const event = /^add event: (.+?) at (\S+)$/i.exec(last);
       const card = /^add card: (.+?)(?: on (.+?) › (.+))?$/i.exec(last);
       const mail = /^(draft|send) email to (\S+): (.+?) \| (.+)$/i.exec(last);

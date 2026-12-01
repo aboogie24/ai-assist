@@ -3,7 +3,9 @@ import { and, asc, eq, ne } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
 import { skills } from './db/schema.ts';
 import { HttpError, type Ctx } from './http.ts';
-import { loadedSkill, SKILL_TOOL, skillsBlock, skillTool, slashSkill } from './skills.ts';
+import { SkillPayload } from './actions.ts';
+import { SourceError } from './connectors.ts';
+import { loadedSkill, SAVE_BLOCK, SAVE_TOOL, saveTool, SKILL_TOOL, skillsBlock, skillTool, slashSkill } from './skills.ts';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -68,29 +70,55 @@ export function skillRoutes(app: FastifyInstance, ctx: Ctx) {
   });
 
   ctx.skills = {
-    async forReply(userId, text, onStep) {
+    async forReply(userId, text, opts) {
       const on = (await rows(userId)).filter((r) => r.enabled);
-      if (on.length === 0) return null;
+      if (on.length === 0 && !opts.canSave) return null;
       const used: string[] = [];
+      let proposal: SkillPayload | null = null;
       const forced = slashSkill(text, on);
       if (forced) used.push(forced.skill.name);
       return {
         forced,
-        tool: skillTool(on),
-        prompt: skillsBlock(on),
+        tools: [...(on.length ? [skillTool(on)] : []), ...(opts.canSave ? [saveTool] : [])],
+        prompt: [skillsBlock(on), opts.canSave ? SAVE_BLOCK : ''].filter(Boolean).join('\n\n'),
         async onTool(call) {
+          if (call.name === SAVE_TOOL) {
+            if (!opts.canSave) return { text: 'Not saved: skills cannot be saved from this kind of reply.', isError: true };
+            if (proposal) return { text: 'Not saved: only one skill can be put to the owner in a reply.', isError: true };
+            const read = SkillPayload.safeParse(call.input);
+            if (!read.success) return { text: `Not saved: ${read.error.issues.map((i) => `${i.path.join('.') || 'input'}: ${i.message}`).join('; ').slice(0, 400)}. A name is lower-case letters, digits and dashes; "when to use" is at most ${SKILL_LIMITS.description} characters and the instructions at most ${SKILL_LIMITS.body}.`, isError: true };
+            proposal = read.data;
+            return { text: 'Not saved yet. The owner has been shown a card with exactly this skill and must press Confirm. Tell them what you are proposing; do not say it is saved.' };
+          }
           if (call.name !== SKILL_TOOL) return null;
           const name = call.input && typeof call.input === 'object' ? String((call.input as { name?: unknown }).name ?? '') : '';
           const skill = on.find((s) => s.name === name);
           if (!skill) return { text: `There is no skill called "${name}". The ones you have: ${on.map((s) => s.name).join(', ')}.`, isError: true };
           if (!used.includes(skill.name)) {
             used.push(skill.name);
-            onStep?.(skill.name);
+            opts.onStep?.(skill.name);
           }
           return { text: loadedSkill(skill) };
         },
+        proposed: () => proposal,
         used: () => used,
       };
+    },
+
+    async save(userId, payload) {
+      const all = await rows(userId);
+      const existing = all.find((r) => r.name === payload.name);
+      if (existing) {
+        await db.update(skills).set({ description: payload.description, body: payload.body, enabled: true, updatedAt: new Date() }).where(eq(skills.id, existing.id));
+        return { text: `Saved over your skill /${payload.name}. It is on.` };
+      }
+      if (all.length >= SKILL_LIMITS.count) throw new SourceError(`You already have ${SKILL_LIMITS.count} skills, the most I keep. Remove one under Me → Skills and ask me again.`);
+      await db.insert(skills).values({ userId, ...payload });
+      return { text: `Saved as /${payload.name}. It is on, and you can edit it under Me → Skills.` };
+    },
+
+    async exists(userId, name) {
+      return (await rows(userId)).some((r) => r.name === name);
     },
   };
 }

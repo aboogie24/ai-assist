@@ -323,7 +323,7 @@ export const actions = pgTable(
     messageId: uuid('message_id')
       .notNull()
       .references(() => messages.id, { onDelete: 'cascade' }),
-    kind: text('kind', { enum: ['create_event', 'update_event', 'create_card', 'update_card', 'draft_email', 'send_email', 'update_email', 'use_tool'] }).notNull(),
+    kind: text('kind', { enum: ['create_event', 'update_event', 'create_card', 'update_card', 'draft_email', 'send_email', 'update_email', 'use_tool', 'save_skill'] }).notNull(),
     payload: jsonb('payload').$type<Record<string, unknown>>().notNull(),
     // Where it will go, in words the owner can check: "Work › Doing", "Your calendar".
     target: text('target').notNull().default(''),

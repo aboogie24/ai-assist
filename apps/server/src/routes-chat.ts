@@ -273,8 +273,10 @@ export function chatRoutes(app: FastifyInstance, ctx: Ctx) {
 
     // Skills: the owner's own instructions, loaded on demand. Offered in every kind of reply, including ones that
     // read the web and scheduled ones, because loading one only reads text the owner wrote.
-    const skillSet = ctx.skills ? await ctx.skills.forReply(user.id, input.text ?? '', (name) => send({ type: 'tool', server: 'skill', tool: name, asks: false })) : null;
-    const ownTools = [...(outside?.tools ?? []), ...(skillSet ? [skillSet.tool] : [])];
+    // Saving one is different: it changes how she behaves from then on, so it is left out of a reply that reads
+    // the web (a page must not be able to plant a skill) and of scheduled ones, and it always goes through a card.
+    const skillSet = ctx.skills ? await ctx.skills.forReply(user.id, input.text ?? '', { canSave: !scheduled && !web.on, onStep: (name) => send({ type: 'tool', server: 'skill', tool: name, asks: false }) }) : null;
+    const ownTools = [...(outside?.tools ?? []), ...(skillSet?.tools ?? [])];
     const onOwnTool = async (call: { name: string; input: unknown }) => (await skillSet?.onTool(call)) ?? (outside ? outside.onTool(call) : { text: 'There is no such tool.', isError: true });
 
     const system = [
@@ -365,7 +367,13 @@ export function chatRoutes(app: FastifyInstance, ctx: Ctx) {
       if (toolAsk && !read.proposal) {
         read.proposal = { kind: 'use_tool', payload: toolAsk };
         place = { target: `${toolAsk.server} · ${toolAsk.tool}`, targetId: null };
-      } else if (read.proposal && ctx.writer) {
+      }
+      const skillAsk = skillSet?.proposed() ?? null;
+      if (skillAsk && read.proposal) problem = 'I proposed two things at once, so I have kept only the first. Ask me for the other one next.';
+      if (skillAsk && !read.proposal) {
+        read.proposal = { kind: 'save_skill', payload: skillAsk };
+        place = { target: (await ctx.skills!.exists(user.id, skillAsk.name)) ? `/${skillAsk.name} (replaces the skill you have)` : `/${skillAsk.name} (new)`, targetId: null };
+      } else if (!toolAsk && read.proposal && ctx.writer) {
         try {
           place = await ctx.writer.place(user.id, read.proposal.kind, read.proposal.payload);
         } catch (err) {

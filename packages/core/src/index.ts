@@ -118,7 +118,7 @@ export const FileInfo = z.object({
 export type FileInfo = z.infer<typeof FileInfo>;
 
 /** Something she proposed to do outside the app. Nothing happens until the owner confirms it. */
-export const ActionKind = z.enum(['create_event', 'update_event', 'create_card', 'update_card', 'draft_email', 'send_email', 'update_email', 'use_tool']);
+export const ActionKind = z.enum(['create_event', 'update_event', 'create_card', 'update_card', 'draft_email', 'send_email', 'update_email', 'use_tool', 'save_skill']);
 export type ActionKind = z.infer<typeof ActionKind>;
 
 export const Action = z.object({
