@@ -89,6 +89,17 @@ services:
     ports:
       - "3000:3000"
 
+  # Optional: flight and hotel search as an MCP server (viajante). Off unless COMPOSE_PROFILES=travel is in .env.
+  # Then add travel=http://travel:8000/mcp to MCP_SERVERS. It has no sign-in, so no port is published:
+  # only the other services here can reach it.
+  travel:
+    profiles: ["travel"]
+    build:
+      context: deploy/travel
+    volumes:
+      - travel:/state
+
 volumes:
   pgdata:
   files:
+  travel:
