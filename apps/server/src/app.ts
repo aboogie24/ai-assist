@@ -14,6 +14,7 @@ import { actionRoutes } from './routes-actions.ts';
 import { backupRoutes } from './routes-backup.ts';
 import { profileRoutes } from './routes-profile.ts';
 import { mcpRoutes } from './routes-mcp.ts';
+import { skillRoutes } from './routes-skills.ts';
 import { createMcp, createMockMcp, parseServers, parseTokens, withExtraServers } from './mcp.ts';
 import { webRoutes } from './routes-web.ts';
 import { pushRoutes } from './routes-push.ts';
@@ -192,6 +193,7 @@ export async function buildApp({ db, sql, env }: { db: Db; sql: Sql; env: Env })
   const ctx: Ctx = {
     writer: null,
     tools: null,
+    skills: null,
     mcp: env.mcpMode === 'mock' ? createMockMcp() : named.servers.length ? createMcp(named.servers, parseTokens(env.mcpTokens)) : null,
     push,
     async notify(userId, message) {
@@ -239,6 +241,7 @@ export async function buildApp({ db, sql, env }: { db: Db; sql: Sql; env: Env })
   backupRoutes(app, ctx);
   webRoutes(app, ctx);
   profileRoutes(app, ctx);
+  skillRoutes(app, ctx);
 
   return app;
 }

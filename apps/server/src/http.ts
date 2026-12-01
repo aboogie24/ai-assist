@@ -54,6 +54,25 @@ export interface Tools {
   run(userId: string, payload: ToolPayload): Promise<{ text: string }>;
 }
 
+/** The owner's skills for one reply. */
+export interface ReplySkills {
+  /** A skill the owner named with "/name", and their message without that command. */
+  forced: { skill: { name: string; description: string; body: string }; rest: string } | null;
+  tool: ClientTool;
+  /** What she is told: each skill's name and when to use it. */
+  prompt: string;
+  /** Answers a call to the load tool. Null when the call is for some other tool. */
+  onTool(call: { name: string; input: unknown }): Promise<ToolAnswer | null>;
+  /** The skills used in this reply, in order, for the ledger. */
+  used(): string[];
+}
+
+/** Skills. Set up by the skills module. */
+export interface Skills {
+  /** Null when the owner has no skill switched on. */
+  forReply(userId: string, text: string, onStep?: (name: string) => void): Promise<ReplySkills | null>;
+}
+
 /** What every route module gets. */
 export interface Ctx {
   db: Db;
@@ -73,6 +92,7 @@ export interface Ctx {
   mcp: McpClient | null;
   /** Null until the MCP module has started, or when there is no server. */
   tools: Tools | null;
+  skills: Skills | null;
   push: PushSender;
   /** Sends a notification to every browser the owner subscribed. Never throws; returns how many accepted it. */
   notify(userId: string, message: PushMessage): Promise<number>;

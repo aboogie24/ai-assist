@@ -10,6 +10,7 @@ import { Inferences } from './inferences';
 import { ProactivePanel } from './proactive';
 import { McpServers } from './mcp';
 import { Profile } from './profile';
+import { Skills } from './skills';
 import { shortUrl, WebAccess } from './webaccess';
 
 const money = (n: number) => (n > 0 && n < 0.01 ? '<$0.01' : `$${n.toFixed(2)}`);
@@ -22,6 +23,7 @@ const VOICE_LABELS = ['gender', 'age', 'accent', 'descriptive', 'use_case'];
 const TABS = [
   { id: 'memory', label: 'Memory' },
   { id: 'her', label: 'Nefertiti' },
+  { id: 'skills', label: 'Skills' },
   { id: 'connections', label: 'Connections' },
   { id: 'voice', label: 'Voice' },
   { id: 'proactive', label: 'On her own' },
@@ -272,6 +274,8 @@ export function Me({ user, version, active, onChanged }: { user: User; version: 
       {tab === 'proactive' && <ProactivePanel active={active} />}
 
       {tab === 'her' && <Profile active={active} />}
+
+      {tab === 'skills' && <Skills active={active} />}
 
       {tab === 'memory' && (
         <>

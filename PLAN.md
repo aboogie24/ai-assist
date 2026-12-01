@@ -121,6 +121,11 @@ Before any cloud call, the context builder checks each memory it wants to includ
 
 She is an MCP client: servers are named in the environment (`MCP_SERVERS`, tokens in `MCP_TOKENS`), reached over streamable HTTP from this server, never from the model vendor. Every tool starts off. The owner sets each to "use freely" (only if the server marks it read-only) or "ask me first"; a call to an ask-first tool does not run but becomes a confirm card with the exact inputs, like any other action, and its answer is kept on the card. Tools are left out of replies that read the web and of scheduled ones, and out of a reply that includes private memories unless the owner marked the server as their own. Tool answers are treated as untrusted text, calls per reply are capped (`MCP_MAX_CALLS`), and every call is in the ledger.
 
+
+### 3.5b Skills
+
+A skill is a set of instructions the owner writes for one kind of request ("plan a trip", "weekly review"), kept under Me → Skills. With every message she is given only each skill's name and its "when to use" line; the instructions are loaded when a message calls for them, either by her (a `load_skill` tool that returns the owner's text and does nothing else) or by the owner starting a message with `/name`. Because loading only reads the owner's own words, skills are available in every kind of reply, including ones that read the web and scheduled ones. A skill cannot loosen the fixed rules. Each use is in the ledger. Up to 30 skills, 8,000 characters each.
+
 ### 3.6 Persona and voice
 
 - **Persona.** One system prompt defines who she is: a smart, intelligent Black woman, warm, direct, and good-humoured. It is used with every model so she sounds the same whichever one answers. It has three parts: her character and purpose (fixed), the owner's own words under Me → Nefertiti (her mission, who they are, how to work with them; stored in the database, sent with every message and given to her unprompted look over the day), and the rules on memory, privacy and confirmation (fixed, placed last so the owner's text cannot loosen them).
