@@ -123,7 +123,9 @@ export type ActionKind = z.infer<typeof ActionKind>;
 
 export const Action = z.object({
   id: z.string(),
-  kind: ActionKind,
+  // The server never sends 'unknown'. It is what an app shows for a kind that was added after the app was loaded,
+  // so a page left open across an update keeps the rest of the reply and asks to be reloaded instead of dropping it.
+  kind: ActionKind.or(z.literal('unknown')).catch('unknown'),
   /** The fields of the action, exactly as they will be used. Shown to the owner before they confirm. */
   payload: z.record(z.string(), z.unknown()),
   /** Where it will go, in words: "Work › Doing", "Your Google Calendar". */
