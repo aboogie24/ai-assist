@@ -9,6 +9,14 @@ test('speakable strips markdown, code and links', () => {
   assert.match(out, /code, on screen/);
 });
 
+test('speakable reads a table row by row', () => {
+  const out = speakable('Two options:\n\n| Price | Airline | Stops |\n|--:|:--|:-:|\n| **$310** | British Airways | Nonstop |\n| $295 | Delta | |\n\nUse a | b carefully.');
+  assert.match(out, /Price: \$310, Airline: British Airways, Stops: Nonstop\./);
+  assert.match(out, /Price: \$295, Airline: Delta\./);
+  assert.ok(!/--|\*/.test(out), out);
+  assert.match(out, /Use a \| b carefully\./);
+});
+
 test('speakable cuts long replies at a sentence end', () => {
   const out = speakable('One two three. '.repeat(100), 200);
   assert.ok(out.length < 240);

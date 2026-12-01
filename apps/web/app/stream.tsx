@@ -3,6 +3,7 @@
 import type { Action, ChatInput, FileInfo, FileRef, MemoryChange, StreamItem, TaskClass, User, WebUse } from '@ai-assist/core';
 import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState, type DragEvent, type FormEvent, type KeyboardEvent } from 'react';
 import { ActionCard } from './actions';
+import { Formatted } from './formatted';
 import { Nudges } from './proactive';
 import { api, errorText } from './api';
 import { Presence } from './presence';
@@ -570,7 +571,7 @@ export function Stream({
                     <div className={`msg ${row.role}`}>
                       <div className="who">{row.role === 'user' ? 'You' : 'Nefertiti'}</div>
                       <div className="bubble">
-                        {row.content || (row.pending ? <span className="typing">…</span> : null)}
+                        {row.content ? row.role === 'assistant' ? <Formatted text={row.content} /> : row.content : row.pending ? <span className="typing">…</span> : null}
                         {row.pending && row.webStep && <div className="webstep">{row.webStep}…</div>}
                         {row.error && <p className="error" role="alert">{row.error}</p>}
                       </div>
