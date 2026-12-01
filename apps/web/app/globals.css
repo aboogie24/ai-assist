@@ -417,3 +417,15 @@ a.chip { text-decoration: none; }
 .fmt tbody tr:last-child td { border-bottom: 0; }
 /* A reply never grows wider than its column: a wide table scrolls inside it instead. */
 .msg.assistant .bubble { max-width: 100%; min-width: 0; }
+
+/* Me → Skills */
+.skills { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.skills li { display: flex; gap: 12px; align-items: center; justify-content: space-between; flex-wrap: wrap; border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; background: var(--panel); }
+.skills li.off { opacity: 0.7; }
+.skills li > div:first-child { min-width: 0; flex: 1 1 260px; }
+.skills .name { font: 600 14px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--gold); }
+.skills .src { color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
+.skill-form { display: flex; flex-direction: column; gap: 14px; border: 1px solid var(--line); border-radius: 12px; padding: 14px; background: var(--panel); }
+.skill-form input { background: var(--panel2); border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; width: 100%; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+.skill-form input:focus { outline: none; border-color: var(--gold); }
+.profile code { font: 0.9em ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--text); }

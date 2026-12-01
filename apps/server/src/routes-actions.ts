@@ -1,7 +1,7 @@
 import type { Action } from '@ai-assist/core';
 import { and, eq, lt } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
-import { PAYLOADS } from './actions.ts';
+import { PAYLOADS, SkillPayload } from './actions.ts';
 import { SourceError } from './connectors.ts';
 import { actions } from './db/schema.ts';
 import { HttpError, type Ctx } from './http.ts';
@@ -47,7 +47,10 @@ export function actionRoutes(app: FastifyInstance, ctx: Ctx) {
       // An outside tool is run by the MCP module; everything else by the connections module.
       let url: string | null = null;
       let result: string | null = null;
-      if ('tool' in payload) {
+      if (row.kind === 'save_skill') {
+        if (!ctx.skills) throw new SourceError('Skills are not available.');
+        result = (await ctx.skills.save(user.id, SkillPayload.parse(payload))).text;
+      } else if ('tool' in payload) {
         if (!ctx.tools) throw new SourceError('No MCP server is connected any more.');
         result = (await ctx.tools.run(user.id, payload)).text.slice(0, 4000);
       } else {

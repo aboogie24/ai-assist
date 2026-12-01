@@ -14,6 +14,7 @@ import { persona, inferenceBlock, memoryBlock, sourcesBlock } from './persona.ts
 import { entityScope } from './routes-atlas.ts';
 import { filesByIds } from './routes-stream.ts';
 import { activeFacts, applyExtraction, inferencesFor, logCall, monthSpendUsd, toMessages } from './store.ts';
+import { forcedSkillBlock } from './skills.ts';
 import { blockedDomains, hasUrl, webBlock, webIdleBlock, webTurn } from './web.ts';
 
 const HISTORY_LIMIT = 40;
@@ -270,6 +271,14 @@ export function chatRoutes(app: FastifyInstance, ctx: Ctx) {
     // (a page must not be able to steer a tool).
     const outside = !scheduled && !web.on && ctx.tools ? await ctx.tools.forReply(user.id, { privateIncluded: Boolean(input.allowPrivate), onStep: (step) => send({ type: 'tool', ...step }) }) : null;
 
+    // Skills: the owner's own instructions, loaded on demand. Offered in every kind of reply, including ones that
+    // read the web and scheduled ones, because loading one only reads text the owner wrote.
+    // Saving one is different: it changes how she behaves from then on, so it is left out of a reply that reads
+    // the web (a page must not be able to plant a skill) and of scheduled ones, and it always goes through a card.
+    const skillSet = ctx.skills ? await ctx.skills.forReply(user.id, input.text ?? '', { canSave: !scheduled && !web.on, onStep: (name) => send({ type: 'tool', server: 'skill', tool: name, asks: false }) }) : null;
+    const ownTools = [...(outside?.tools ?? []), ...(skillSet?.tools ?? [])];
+    const onOwnTool = async (call: { name: string; input: unknown }) => (await skillSet?.onTool(call)) ?? (outside ? outside.onTool(call) : { text: 'There is no such tool.', isError: true });
+
     const system = [
       persona({ mission: user.mission, about: user.aboutOwner, style: user.workStyle }),
       memoryBlock({ facts: sentFacts, withheldPrivate: withheldAll, ownerName: user.name, now: new Date(), local: `${localNow} (${zone})` }),
@@ -282,6 +291,8 @@ export function chatRoutes(app: FastifyInstance, ctx: Ctx) {
       can ? actionsPrompt({ allowed: can.kinds, now: localNow, timezone: zone, boards: can.boards, more: can.more }) : '',
       web.on ? webBlock({ maxUses: env.webMaxUses, privateHeld: withheldAll > 0 }) : webIdleBlock({ enabled: user.webAccess, scheduled }),
       outside?.prompt ?? '',
+      skillSet?.prompt ?? '',
+      skillSet?.forced ? forcedSkillBlock(skillSet.forced.skill) : '',
     ]
       .filter(Boolean)
       .join('\n\n');
@@ -342,7 +353,7 @@ export function chatRoutes(app: FastifyInstance, ctx: Ctx) {
         // The proposal block, if she writes one, is held back from the screen and turned into a card below.
         onText: withoutProposal((text) => send({ type: 'delta', text })),
         ...(web.on ? { web: { maxUses: env.webMaxUses, blockedDomains: blockedDomains(env.webBlockedDomains) }, onWeb: (step: { kind: 'search' | 'fetch'; text: string }) => send({ type: 'web', ...step }) } : {}),
-        ...(outside?.tools.length ? { tools: outside.tools, onTool: outside.onTool } : {}),
+        ...(ownTools.length ? { tools: ownTools, onTool: onOwnTool } : {}),
       });
       const usedWeb = result.web && result.web.searches + result.web.fetches > 0 ? result.web : null;
 
@@ -356,7 +367,13 @@ export function chatRoutes(app: FastifyInstance, ctx: Ctx) {
       if (toolAsk && !read.proposal) {
         read.proposal = { kind: 'use_tool', payload: toolAsk };
         place = { target: `${toolAsk.server} · ${toolAsk.tool}`, targetId: null };
-      } else if (read.proposal && ctx.writer) {
+      }
+      const skillAsk = skillSet?.proposed() ?? null;
+      if (skillAsk && read.proposal) problem = 'I proposed two things at once, so I have kept only the first. Ask me for the other one next.';
+      if (skillAsk && !read.proposal) {
+        read.proposal = { kind: 'save_skill', payload: skillAsk };
+        place = { target: (await ctx.skills!.exists(user.id, skillAsk.name)) ? `/${skillAsk.name} (replaces the skill you have)` : `/${skillAsk.name} (new)`, targetId: null };
+      } else if (!toolAsk && read.proposal && ctx.writer) {
         try {
           place = await ctx.writer.place(user.id, read.proposal.kind, read.proposal.payload);
         } catch (err) {
@@ -380,6 +397,7 @@ export function chatRoutes(app: FastifyInstance, ctx: Ctx) {
         .returning();
       await db.update(conversations).set({ updatedAt: new Date() }).where(eq(conversations.id, conversationId!));
       if (read.proposal && place) await db.insert(actions).values({ userId: user.id, messageId: saved!.id, kind: read.proposal.kind, payload: read.proposal.payload, target: place.target, targetId: place.targetId });
+      const toolLog = [...(outside?.log() ?? []), ...(skillSet?.used() ?? []).map((name) => ({ server: 'skill', tool: name, ran: true }))];
       const cost = await logCall(db, {
         userId: user.id,
         purpose: 'chat',
@@ -391,7 +409,7 @@ export function chatRoutes(app: FastifyInstance, ctx: Ctx) {
         privateSent,
         itemsSent: allowed.length,
         web: usedWeb ?? undefined,
-        tools: outside?.log(),
+        tools: toolLog.length ? toolLog : undefined,
       });
       send({ type: 'done', message: (await toMessages(db, user.id, [saved!]))[0]!, costUsd: cost });
 

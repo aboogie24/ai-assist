@@ -5,7 +5,7 @@ import type { users } from './db/schema.ts';
 import type { Env } from './env.ts';
 import type { createTrello } from './connectors.ts';
 import type { GoogleClient } from './google.ts';
-import type { ActionKind, ActionPayload, ToolPayload } from './actions.ts';
+import type { ActionKind, ActionPayload, SkillPayload, ToolPayload } from './actions.ts';
 import type { ClientTool, ToolAnswer } from '@ai-assist/router';
 import type { McpClient } from './mcp.ts';
 import type { PushMessage, PushSender } from './push.ts';
@@ -54,6 +54,32 @@ export interface Tools {
   run(userId: string, payload: ToolPayload): Promise<{ text: string }>;
 }
 
+/** The owner's skills for one reply. */
+export interface ReplySkills {
+  /** A skill the owner named with "/name", and their message without that command. */
+  forced: { skill: { name: string; description: string; body: string }; rest: string } | null;
+  /** The tools for this reply: loading a skill when there are any, and saving one when that is allowed. */
+  tools: ClientTool[];
+  /** What she is told: each skill's name and when to use it. */
+  prompt: string;
+  /** Answers a call to the load tool. Null when the call is for some other tool. */
+  onTool(call: { name: string; input: unknown }): Promise<ToolAnswer | null>;
+  /** A skill she asked to save, to be put in front of the owner. */
+  proposed(): SkillPayload | null;
+  /** The skills used in this reply, in order, for the ledger. */
+  used(): string[];
+}
+
+/** Skills. Set up by the skills module. */
+export interface Skills {
+  /** `canSave` is false in a reply that reads the web or that nobody is present for. Null when there is nothing to offer. */
+  forReply(userId: string, text: string, opts: { canSave: boolean; onStep?: (name: string) => void }): Promise<ReplySkills | null>;
+  /** Saves a confirmed skill, replacing one of the same name. Called only from the confirm route. */
+  save(userId: string, payload: SkillPayload): Promise<{ text: string }>;
+  /** Whether the owner already has a skill of this name, so the card can say it will be replaced. */
+  exists(userId: string, name: string): Promise<boolean>;
+}
+
 /** What every route module gets. */
 export interface Ctx {
   db: Db;
@@ -73,6 +99,7 @@ export interface Ctx {
   mcp: McpClient | null;
   /** Null until the MCP module has started, or when there is no server. */
   tools: Tools | null;
+  skills: Skills | null;
   push: PushSender;
   /** Sends a notification to every browser the owner subscribed. Never throws; returns how many accepted it. */
   notify(userId: string, message: PushMessage): Promise<number>;

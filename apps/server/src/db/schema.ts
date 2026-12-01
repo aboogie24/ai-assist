@@ -176,6 +176,25 @@ export const connectors = pgTable('connectors', {
 });
 
 // The owner's choices for each MCP server named in the environment. The address and token are never stored here.
+// Instructions the owner wrote for one kind of request. She sees each one's name and description with every
+// message and loads the body only when a message needs it.
+export const skills = pgTable(
+  'skills',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    name: text('name').notNull(),
+    description: text('description').notNull(),
+    body: text('body').notNull(),
+    enabled: boolean('enabled').notNull().default(true),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [uniqueIndex('skills_user_name').on(t.userId, t.name)],
+);
+
 export const mcpServers = pgTable(
   'mcp_servers',
   {
@@ -304,7 +323,7 @@ export const actions = pgTable(
     messageId: uuid('message_id')
       .notNull()
       .references(() => messages.id, { onDelete: 'cascade' }),
-    kind: text('kind', { enum: ['create_event', 'update_event', 'create_card', 'update_card', 'draft_email', 'send_email', 'update_email', 'use_tool'] }).notNull(),
+    kind: text('kind', { enum: ['create_event', 'update_event', 'create_card', 'update_card', 'draft_email', 'send_email', 'update_email', 'use_tool', 'save_skill'] }).notNull(),
     payload: jsonb('payload').$type<Record<string, unknown>>().notNull(),
     // Where it will go, in words the owner can check: "Work › Doing", "Your calendar".
     target: text('target').notNull().default(''),

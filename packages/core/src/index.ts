@@ -118,7 +118,7 @@ export const FileInfo = z.object({
 export type FileInfo = z.infer<typeof FileInfo>;
 
 /** Something she proposed to do outside the app. Nothing happens until the owner confirms it. */
-export const ActionKind = z.enum(['create_event', 'update_event', 'create_card', 'update_card', 'draft_email', 'send_email', 'update_email', 'use_tool']);
+export const ActionKind = z.enum(['create_event', 'update_event', 'create_card', 'update_card', 'draft_email', 'send_email', 'update_email', 'use_tool', 'save_skill']);
 export type ActionKind = z.infer<typeof ActionKind>;
 
 export const Action = z.object({
@@ -276,6 +276,34 @@ export type McpServerInfo = z.infer<typeof McpServerInfo>;
 export const McpPage = z.object({ servers: z.array(McpServerInfo), maxCalls: z.number() });
 export type McpPage = z.infer<typeof McpPage>;
 export type McpPatch = { trusted?: boolean; tools?: Record<string, 'off' | 'read' | 'ask'> };
+
+/**
+ * Me → Skills: instructions the owner writes for one kind of request ("plan a trip", "weekly review"). Only each
+ * skill's name and its "when to use" line go with every message; she loads the full text when a message needs it.
+ */
+export const SKILL_NAME = /^[a-z0-9][a-z0-9-]{0,39}$/;
+export const SKILL_LIMITS = { count: 30, description: 300, body: 8000 } as const;
+export const Skill = z.object({
+  id: z.string(),
+  /** Lower-case letters, digits and dashes. Typing "/name" at the start of a message uses the skill outright. */
+  name: z.string(),
+  /** When she should reach for it. This line is what she sees before loading. */
+  description: z.string(),
+  /** The instructions themselves. */
+  body: z.string(),
+  enabled: z.boolean(),
+  updatedAt: z.string(),
+});
+export type Skill = z.infer<typeof Skill>;
+export const SkillInput = z.object({
+  name: z.string().trim().toLowerCase().regex(SKILL_NAME, 'A name is lower-case letters, digits and dashes, up to 40.'),
+  description: z.string().trim().min(1).max(SKILL_LIMITS.description),
+  body: z.string().trim().min(1).max(SKILL_LIMITS.body),
+  enabled: z.boolean().default(true),
+});
+export type SkillInput = z.input<typeof SkillInput>;
+export const SkillsPage = z.object({ skills: z.array(Skill), limits: z.object({ count: z.number(), description: z.number(), body: z.number() }) });
+export type SkillsPage = z.infer<typeof SkillsPage>;
 
 /** Me → Nefertiti: the owner's own words, sent with every message. */
 export const OwnerProfile = z.object({
@@ -730,6 +758,10 @@ export function createClient(opts: ClientOptions) {
     setWebAccess: (enabled: boolean) => call(WebSettings, 'PUT', '/web', { enabled }),
     mcp: () => call(McpPage, 'GET', '/mcp'),
     setMcp: (name: string, patch: McpPatch) => call(McpPage, 'PUT', `/mcp/${encodeURIComponent(name)}`, patch),
+    skills: () => call(SkillsPage, 'GET', '/skills'),
+    addSkill: (input: SkillInput) => call(SkillsPage, 'POST', '/skills', input),
+    updateSkill: (id: string, patch: Partial<SkillInput>) => call(SkillsPage, 'PUT', `/skills/${id}`, patch),
+    deleteSkill: (id: string) => call(SkillsPage, 'DELETE', `/skills/${id}`),
     profile: () => call(OwnerProfile, 'GET', '/profile'),
     setProfile: (patch: OwnerProfilePatch) => call(OwnerProfile, 'PUT', '/profile', patch),
     proactive: () => call(ProactiveSettings, 'GET', '/proactive'),
