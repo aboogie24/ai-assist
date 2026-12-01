@@ -109,6 +109,11 @@ spec:
             {{- range $key := list "ANTHROPIC_API_KEY" "ELEVENLABS_API_KEY" "GOOGLE_CLIENT_ID" "GOOGLE_CLIENT_SECRET" "SECRETS_KEY" "SETUP_TOKEN" "BACKUP_PASSPHRASE" "TRELLO_API_KEY" "TRELLO_TOKEN" "MCP_SERVERS" "MCP_TOKENS" }}
             {{- include "nefertiti.secretEnv" (dict "root" $ "key" $key "optional" true) | nindent 12 }}
             {{- end }}
+            {{- if .Values.travel.enabled }}
+            # The travel search beside this container. Added to whatever MCP_SERVERS names; a server the owner
+            # already calls "travel" wins.
+            - { name: MCP_SERVERS_EXTRA, value: "travel=http://127.0.0.1:{{ .Values.travel.port }}/mcp" }
+            {{- end }}
             {{- with .Values.server.extraEnv }}
             {{- toYaml . | nindent 12 }}
             {{- end }}
@@ -136,12 +141,44 @@ spec:
             {{- if .Values.server.vault.existingClaim }}
             - { name: vault, mountPath: /vault, readOnly: true }
             {{- end }}
+        {{- if .Values.travel.enabled }}
+        # Flight and hotel search. It has no sign-in, so it listens on this pod's loopback address only: the
+        # server container reaches it, and nothing outside the pod can.
+        - name: travel
+          image: {{ include "nefertiti.image" (dict "root" . "name" .Values.image.travel) }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          securityContext: {{- include "nefertiti.containerSecurity" . | nindent 12 }}
+          command: ["viajante-mcp", "--transport", "streamable-http", "--host", "127.0.0.1", "--port", {{ .Values.travel.port | quote }}]
+          env:
+            - { name: HOME, value: /tmp }
+            - { name: VIAJANTE_STATE_DIR, value: /state }
+          # Checked from inside the container, because the port is not open to the node. No readiness check on
+          # purpose: travel search being down must not take the server out of service.
+          livenessProbe:
+            exec:
+              command: ["python", "-c", "import socket; socket.create_connection(('127.0.0.1', {{ .Values.travel.port }}), 3)"]
+            initialDelaySeconds: 20
+            periodSeconds: 30
+            timeoutSeconds: 5
+            failureThreshold: 4
+          resources: {{- toYaml .Values.travel.resources | nindent 12 }}
+          volumeMounts:
+            - { name: travel-state, mountPath: /state }
+            - { name: travel-tmp, mountPath: /tmp }
+        {{- end }}
       volumes:
         - name: files
           persistentVolumeClaim:
             claimName: {{ include "nefertiti.name" . }}-files
         - name: tmp
           emptyDir: {}
+        {{- if .Values.travel.enabled }}
+        # Cooldowns and consent cookies. Nothing worth keeping across restarts.
+        - name: travel-state
+          emptyDir: {}
+        - name: travel-tmp
+          emptyDir: {}
+        {{- end }}
         {{- if .Values.server.backup.enabled }}
         - name: backups
           persistentVolumeClaim:

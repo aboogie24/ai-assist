@@ -6,6 +6,7 @@ image:
   registry: ghcr.io/aboogie24
   server: ai-assist-server
   web: ai-assist-web
+  travel: ai-assist-travel
   # A tag the build workflow publishes: "main" follows the main branch; "sha-<commit>" pins one build.
   tag: main
   pullPolicy: Always
@@ -60,6 +61,18 @@ server:
   resources:
     requests: { cpu: 100m, memory: 256Mi }
     limits: { memory: 1Gi }
+
+# Flight and hotel search she can call as an MCP server named "travel" (viajante: reads Google Flights and Google
+# Hotels, needs no key, and only searches). Off by default. When on, it runs as a second container inside the
+# server's pod and listens on that pod's loopback address only, so nothing else in the cluster can reach it: it
+# has no sign-in of its own. The server is told about it for you; its tools still start off under Me → Connections.
+# Leave "Runs on my own machines" off for it: what she asks goes to Google.
+travel:
+  enabled: false
+  port: 8000
+  resources:
+    requests: { cpu: 25m, memory: 128Mi }
+    limits: { memory: 512Mi }
 
 web:
   resources:

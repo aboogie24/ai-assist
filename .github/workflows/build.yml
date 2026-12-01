@@ -1,7 +1,7 @@
 name: Build
 
 # Checks every change. On main it works out the next version from the labels on the merged pull requests,
-# publishes the two images and the Helm chart under that version, and records it as a GitHub release.
+# publishes the three images and the Helm chart under that version, and records it as a GitHub release.
 #
 # Versions follow x.y.z. A pull request's label decides how it moves:
 #   major         2.0.0   something existing breaks or must be redone to upgrade
@@ -53,6 +53,7 @@ jobs:
           helm template nefertiti deploy/helm/nefertiti \
             --set ingress.enabled=true --set ingress.className=nginx \
             --set ingress.tls.enabled=true --set ingress.tls.secretName=tls \
+            --set travel.enabled=true \
             --set server.vault.existingClaim=vault --set web.service.type=NodePort --set web.service.nodePort=30080 \
             --set-json 'nodeSelector={"kubernetes.io/os":"linux"}' > /dev/null
 
@@ -134,7 +135,7 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
   images:
-    name: Image (${{ matrix.target }})
+    name: Image (${{ matrix.name }})
     needs: [check, version]
     # Never from a pull request: only code that is on main is published.
     if: needs.version.outputs.publish == 'true'
@@ -144,7 +145,11 @@ jobs:
       packages: write
     strategy:
       matrix:
-        target: [server, web]
+        include:
+          - { name: server, context: ., target: server }
+          - { name: web, context: ., target: web }
+          # The optional travel search. Its own small image, built from its own folder.
+          - { name: travel, context: deploy/travel, target: "" }
     steps:
       - uses: actions/checkout@v4
       - uses: docker/setup-buildx-action@v3
@@ -156,7 +161,7 @@ jobs:
       - id: meta
         uses: docker/metadata-action@v5
         with:
-          images: ghcr.io/${{ github.repository_owner }}/ai-assist-${{ matrix.target }}
+          images: ghcr.io/${{ github.repository_owner }}/ai-assist-${{ matrix.name }}
           # "1.2.3" is this release; "main" follows the branch; "sha-<commit>" names the exact commit.
           tags: |
             type=raw,value=${{ needs.version.outputs.version }}
@@ -164,7 +169,7 @@ jobs:
             type=sha,prefix=sha-,format=short
       - uses: docker/build-push-action@v6
         with:
-          context: .
+          context: ${{ matrix.context }}
           target: ${{ matrix.target }}
           platforms: linux/amd64
           push: true
@@ -173,8 +178,8 @@ jobs:
           # So the running app can say which version it is.
           build-args: |
             APP_VERSION=${{ needs.version.outputs.version }}
-          cache-from: type=gha,scope=${{ matrix.target }}
-          cache-to: type=gha,mode=max,scope=${{ matrix.target }}
+          cache-from: type=gha,scope=${{ matrix.name }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.name }}
 
   publish-chart:
     name: Publish chart

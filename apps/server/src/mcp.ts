@@ -58,6 +58,16 @@ export function parseServers(spec: string): { servers: McpServer[]; problems: st
 }
 
 /** "name=token, name=token" → a lookup. A token may itself contain "=". Never logged. */
+/**
+ * Adds servers the deployment brings with it (MCP_SERVERS_EXTRA, set by the Helm chart for the bundled travel
+ * search) to the ones the owner named. A name the owner already uses is theirs: the extra one is left out.
+ */
+export function withExtraServers(spec: string, extra: string): string {
+  const named = new Set(spec.split(',').map((pair) => pair.split('=')[0]!.trim()).filter(Boolean));
+  const more = extra.split(',').map((pair) => pair.trim()).filter((pair) => pair && !named.has(pair.split('=')[0]!.trim()));
+  return [spec.trim(), ...more].filter(Boolean).join(',');
+}
+
 export function parseTokens(spec: string): Map<string, string> {
   const tokens = new Map<string, string>();
   for (const entry of spec.split(/[,\n]/).map((e) => e.trim()).filter(Boolean)) {

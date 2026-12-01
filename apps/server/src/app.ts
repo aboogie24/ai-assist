@@ -14,7 +14,7 @@ import { actionRoutes } from './routes-actions.ts';
 import { backupRoutes } from './routes-backup.ts';
 import { profileRoutes } from './routes-profile.ts';
 import { mcpRoutes } from './routes-mcp.ts';
-import { createMcp, createMockMcp, parseServers, parseTokens } from './mcp.ts';
+import { createMcp, createMockMcp, parseServers, parseTokens, withExtraServers } from './mcp.ts';
 import { webRoutes } from './routes-web.ts';
 import { pushRoutes } from './routes-push.ts';
 import type { Env } from './env.ts';
@@ -186,7 +186,7 @@ export async function buildApp({ db, sql, env }: { db: Db; sql: Sql; env: Env })
 
   const push = env.pushMode === 'mock' ? createMockPush((line) => app.log.info(line)) : createPush(await loadVapidKeys(env.filesDir), env.pushSubject);
 
-  const named = parseServers(env.mcpServers);
+  const named = parseServers(withExtraServers(env.mcpServers, env.mcpServersExtra));
   for (const problem of named.problems) app.log.warn(problem);
 
   const ctx: Ctx = {

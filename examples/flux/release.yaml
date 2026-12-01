@@ -47,6 +47,10 @@ spec:
         at: "03:00"
         keep: 14
 
+    # Optional: flight and hotel search she can call, running beside the server. Needs no key.
+    # travel:
+    #   enabled: true
+
     postgres:
       size: 10Gi
       storageClass: truenas-iscsi
