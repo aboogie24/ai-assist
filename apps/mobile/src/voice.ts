@@ -36,6 +36,10 @@ export function useVoice(api: Client, getToken: () => string | null) {
   const [error, setError] = useState<string | null>(null);
   const recorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
   const player = useRef<AudioPlayer | null>(null);
+  /** True while a reply is being read aloud as it is written. */
+  const [speaking, setSpeaking] = useState(false);
+  /** The stretches of the reply being read aloud, the one playing first. */
+  const line = useRef<AudioPlayer[]>([]);
   /** True while the finger is down. A quick tap can end before recording has started. */
   const held = useRef(false);
   const started = useRef(0);
@@ -57,7 +61,30 @@ export function useVoice(api: Client, getToken: () => string | null) {
     player.current?.remove();
     player.current = null;
     setPlaying(null);
+    for (const p of line.current) p.remove();
+    line.current = [];
+    setSpeaking(false);
   }, []);
+
+  /** Adds the next stretch of the reply being written. It plays when the ones before it have finished. */
+  const enqueue = useCallback(
+    (partId: string) => {
+      const p = createAudioPlayer({ uri: api.speechUrl(partId), headers: auth() });
+      p.addListener('playbackStatusUpdate', (st) => {
+        if (!st.didJustFinish || line.current[0] !== p) return;
+        line.current.shift();
+        p.remove();
+        const next = line.current[0];
+        if (next) next.play();
+        else setSpeaking(false);
+      });
+      line.current.push(p);
+      if (line.current.length > 1) return;
+      setSpeaking(true);
+      void setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true }).then(() => line.current[0] === p && p.play());
+    },
+    [api, auth],
+  );
   useEffect(() => stopPlaying, [stopPlaying]);
 
   /** Plays one of her replies aloud. */
@@ -158,6 +185,6 @@ export function useVoice(api: Client, getToken: () => string | null) {
     } catch {}
   }, [recorder]);
 
-  return { available: Boolean(status?.provider), hasVoice: Boolean(status?.voiceId), recording, transcribing, playing, error, start, stop, cancel, play, stopPlaying };
+  return { available: Boolean(status?.provider), hasVoice: Boolean(status?.voiceId), recording, transcribing, playing, speaking, error, start, stop, cancel, play, enqueue, stopPlaying };
 }
 export type VoiceControls = ReturnType<typeof useVoice>;

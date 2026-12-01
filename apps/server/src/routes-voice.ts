@@ -1,17 +1,20 @@
-import { VoiceChoice, type Transcript, type Voice, type VoiceStatus } from '@ai-assist/core';
+import { VoiceChoice, VoiceSpeed, type Transcript, type Voice, type VoiceStatus } from '@ai-assist/core';
+import { randomUUID } from 'node:crypto';
 import { and, eq } from 'drizzle-orm';
-import type { FastifyInstance } from 'fastify';
+import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { conversations, messages, modelCalls, users } from './db/schema.ts';
 import { HttpError, type Ctx, type UserRow } from './http.ts';
 import { redact } from './memory.ts';
 import { monthSpendUsd } from './store.ts';
-import { byteRange, speakable, speakCostUsd, SpeechError, transcribeCostUsd } from './voice.ts';
+import { byteRange, speakable, speakCostUsd, speechCutter, SpeechError, transcribeCostUsd } from './voice.ts';
 
 const isUuid = (s: string) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(s);
 const MAX_AUDIO_BYTES = 20 * 1024 * 1024;
 const CACHE_ITEMS = 12;
 const CACHE_MS = 10 * 60_000;
 const VOICES_MS = 5 * 60_000;
+const PART_ITEMS = 80;
+type Audio = { audio: Buffer; mime: string };
 
 export function voiceRoutes(app: FastifyInstance, ctx: Ctx) {
   const { db, env, speech } = ctx;
@@ -19,6 +22,8 @@ export function voiceRoutes(app: FastifyInstance, ctx: Ctx) {
   // Spoken replies are kept in memory for a few minutes only, so that a player asking for the same
   // audio in pieces (byte ranges) does not pay for it again. Nothing is written to disk.
   const spoken = new Map<string, { audio: Buffer; mime: string; at: number }>();
+  // Stretches of a reply being read aloud while it is written. Each is asked for once, by the owner it was made for.
+  const parts = new Map<string, { userId: string; audio: Promise<Audio>; at: number }>();
   let voiceList: { at: number; voices: Voice[] } | null = null;
 
   function need() {
@@ -43,10 +48,79 @@ export function voiceRoutes(app: FastifyInstance, ctx: Ctx) {
   }
 
   const voiceOf = (user: UserRow) => user.voiceId ?? env.voiceId;
+  const status = (user: UserRow): VoiceStatus => ({ provider: speech?.name ?? null, voiceId: speech ? voiceOf(user) : null, speed: user.voiceSpeed });
 
-  app.get('/voice', async (req): Promise<VoiceStatus> => {
+  /** Sends audio whole, or the byte range a player asked for. */
+  function sendAudio(req: FastifyRequest, reply: FastifyReply, hit: Audio) {
+    const size = hit.audio.length;
+    const range = byteRange(req.headers.range, size);
+    reply.header('content-type', hit.mime);
+    reply.header('accept-ranges', 'bytes');
+    reply.header('cache-control', 'private, no-store');
+    if (range) {
+      reply.status(206);
+      reply.header('content-range', `bytes ${range.start}-${range.end}/${size}`);
+      return reply.send(hit.audio.subarray(range.start, range.end + 1));
+    }
+    return reply.send(hit.audio);
+  }
+
+  // Reading a reply aloud while it is written: each stretch is sent to the speech provider as soon as it
+  // is complete, one at a time and in order, and the page is told where to fetch it.
+  ctx.aloud = {
+    async forReply(user, tell, signal) {
+      const voiceId = voiceOf(user);
+      if (!speech || !voiceId || (await overBudget(user))) return null;
+      const provider = speech;
+      const cutter = speechCutter();
+      let seq = 0;
+      let line: Promise<unknown> = Promise.resolve();
+      const say = (texts: string[]) => {
+        for (const text of texts) {
+          const audio = line.then(async () => {
+            if (signal.aborted) throw new SpeechError(0, 'The reply was stopped.');
+            const made = await provider.speak(text, voiceId, user.voiceSpeed);
+            await ledger(user, 'speak', provider.ttsModel, speakCostUsd(provider.ttsModel, text.length));
+            return made;
+          });
+          // A failed stretch must not stop the ones after it, and is reported when the page asks for it.
+          line = audio.catch(() => undefined);
+          const id = randomUUID();
+          parts.set(id, { userId: user.id, audio, at: Date.now() });
+          for (const [old, part] of parts) {
+            if (parts.size <= PART_ITEMS && Date.now() - part.at <= CACHE_MS) break;
+            parts.delete(old);
+          }
+          tell({ seq: seq++, id });
+        }
+      };
+      return { push: (delta) => say(cutter.push(delta)), end: () => say(cutter.end()) };
+    },
+  };
+
+  app.get<{ Params: { id: string } }>('/voice/part/:id', async (req, reply) => {
     const user = await ctx.requireUser(req);
-    return { provider: speech?.name ?? null, voiceId: speech ? voiceOf(user) : null };
+    const part = isUuid(req.params.id) ? parts.get(req.params.id) : undefined;
+    if (!part || part.userId !== user.id || Date.now() - part.at > CACHE_MS) throw new HttpError(404, 'not_found', 'That audio is gone.');
+    let made: Audio;
+    try {
+      made = await part.audio;
+    } catch (err) {
+      fail(err);
+    }
+    return sendAudio(req, reply, made);
+  });
+
+  app.get('/voice', async (req): Promise<VoiceStatus> => status(await ctx.requireUser(req)));
+
+  app.put('/voice/speed', async (req): Promise<VoiceStatus> => {
+    const user = await ctx.requireUser(req);
+    need();
+    // Kept to steps of 0.05, which is as fine as the ear can tell.
+    const speed = Math.round(VoiceSpeed.parse(req.body).speed * 20) / 20;
+    await db.update(users).set({ voiceSpeed: speed }).where(eq(users.id, user.id));
+    spoken.clear();
+    return status({ ...user, voiceSpeed: speed });
   });
 
   app.get('/voice/voices', async (req): Promise<Voice[]> => {
@@ -63,11 +137,11 @@ export function voiceRoutes(app: FastifyInstance, ctx: Ctx) {
 
   app.put('/voice/voice', async (req): Promise<VoiceStatus> => {
     const user = await ctx.requireUser(req);
-    const provider = need();
+    need();
     const { voiceId } = VoiceChoice.parse(req.body);
     await db.update(users).set({ voiceId }).where(eq(users.id, user.id));
     spoken.clear();
-    return { provider: provider.name, voiceId };
+    return status({ ...user, voiceId });
   });
 
   // Speech to text. The audio goes to the speech provider and is not kept here.
@@ -107,7 +181,7 @@ export function voiceRoutes(app: FastifyInstance, ctx: Ctx) {
     const voiceId = voiceOf(user);
     if (!voiceId) throw new HttpError(409, 'no_voice', 'Choose her voice under Me first.');
 
-    const key = `${req.params.id}:${voiceId}`;
+    const key = `${req.params.id}:${voiceId}:${user.voiceSpeed}`;
     let hit = spoken.get(key);
     if (hit && Date.now() - hit.at > CACHE_MS) hit = undefined;
     if (!hit) {
@@ -121,9 +195,9 @@ export function voiceRoutes(app: FastifyInstance, ctx: Ctx) {
       const text = speakable(row.m.content);
       if (!text) throw new HttpError(400, 'invalid_input', 'There is nothing to say in that reply.');
       if (await overBudget(user)) throw new HttpError(402, 'over_budget', 'This month’s budget is spent, so voice is off.');
-      let made: { audio: Buffer; mime: string };
+      let made: Audio;
       try {
-        made = await provider.speak(text, voiceId);
+        made = await provider.speak(text, voiceId, user.voiceSpeed);
       } catch (err) {
         fail(err);
       }
@@ -136,16 +210,6 @@ export function voiceRoutes(app: FastifyInstance, ctx: Ctx) {
       }
     }
 
-    const size = hit.audio.length;
-    const range = byteRange(req.headers.range, size);
-    reply.header('content-type', hit.mime);
-    reply.header('accept-ranges', 'bytes');
-    reply.header('cache-control', 'private, no-store');
-    if (range) {
-      reply.status(206);
-      reply.header('content-range', `bytes ${range.start}-${range.end}/${size}`);
-      return reply.send(hit.audio.subarray(range.start, range.end + 1));
-    }
-    return reply.send(hit.audio);
+    return sendAudio(req, reply, hit);
   });
 }

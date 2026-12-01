@@ -35,6 +35,9 @@ const TAB_KEY = 'nef_me_tab';
 /** How many ledger rows are shown before "Show all". */
 const CALLS_SHOWN = 15;
 
+/** Paces she can speak at. The speech provider accepts 0.7 to 1.2; beyond that the voice distorts. */
+const SPEEDS: [number, string][] = [[0.9, 'Slower'], [1, 'Normal'], [1.1, 'A little faster'], [1.2, 'Fastest']];
+
 export function Me({ user, version, active, onChanged }: { user: User; version: number; active: boolean; onChanged: () => void }) {
   const [facts, setFacts] = useState<Fact[]>([]);
   const [usage, setUsage] = useState<UsageSummary | null>(null);
@@ -129,6 +132,15 @@ export function Me({ user, version, active, onChanged }: { user: User; version: 
     }
   }
 
+  async function chooseSpeed(speed: number) {
+    setVoiceError(null);
+    try {
+      setVoice(await api.setVoiceSpeed(speed));
+    } catch (err) {
+      setVoiceError(errorText(err));
+    }
+  }
+
   function playSample(v: Voice) {
     sample.current?.pause();
     if (sampling === v.id || !v.previewUrl) return setSampling(null);
@@ -216,11 +228,22 @@ export function Me({ user, version, active, onChanged }: { user: User; version: 
           {voice.provider === 'mock' && <p className="banner">Running on mock speech: a canned transcript and a test tone, not a real voice.</p>}
           {voiceError && <p className="error" role="alert">{voiceError}</p>}
           {!voices ? (
-            <div className="chips">
-              <button className="chip" onClick={() => void showVoices()}>
-                {voice.voiceId ? 'Change voice' : 'Choose a voice'}
-              </button>
-            </div>
+            <>
+              <div className="chips">
+                <button className="chip" onClick={() => void showVoices()}>
+                  {voice.voiceId ? 'Change voice' : 'Choose a voice'}
+                </button>
+              </div>
+              <h3>How fast I speak</h3>
+              <div className="chips" role="group" aria-label="How fast I speak">
+                {SPEEDS.map(([speed, label]) => (
+                  <button key={speed} className={`chip${Math.abs(voice.speed - speed) < 0.01 ? ' on' : ''}`} aria-pressed={Math.abs(voice.speed - speed) < 0.01} onClick={() => void chooseSpeed(speed)}>
+                    {label}
+                  </button>
+                ))}
+              </div>
+              <p className="hint">This changes the pace only. How natural I sound comes from the voice you pick and from the speech model, which is set on the server.</p>
+            </>
           ) : (
             <>
               <div className="panel-head">

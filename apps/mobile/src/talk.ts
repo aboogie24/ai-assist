@@ -18,6 +18,8 @@ export interface MessageRow {
   changes: MemoryChange[];
   /** What this reply proposed to do. Nothing happens until one is confirmed. */
   actions: Action[];
+  /** Stretches of this reply to play aloud, in order, when the question was spoken. */
+  speech?: string[];
   pending: boolean;
   error: string | null;
 }
@@ -121,6 +123,8 @@ export function useTalk(api: Client) {
             patch(replyKey, (r) => ({ ...r, conversationId: event.conversationId, model: event.model, taskClass: event.taskClass, withheldPrivate: event.withheldPrivate, notice: event.notice }));
           } else if (event.type === 'delta') {
             patch(replyKey, (r) => ({ ...r, content: r.content + event.text }));
+          } else if (event.type === 'speech') {
+            patch(replyKey, (r) => ({ ...r, speech: [...(r.speech ?? []), event.id] }));
           } else if (event.type === 'done') {
             patch(replyKey, (r) => ({ ...r, id: event.message.id, at: event.message.createdAt, content: event.message.content, model: event.message.model, actions: event.message.actions ?? [], pending: false }));
           } else if (event.type === 'memory') {
@@ -141,13 +145,13 @@ export function useTalk(api: Client) {
 
   /** Says something into now. Returns the key of the reply row, or null if nothing was sent. */
   const say = useCallback(
-    (raw: string, options: { review?: boolean } = {}): string | null => {
+    (raw: string, options: { review?: boolean; speak?: boolean } = {}): string | null => {
       const text = raw.trim();
       if (!text || busy) return null;
       const mine = blank('user', text);
       const reply = blank('assistant');
       setRows((all) => [...all, mine, reply]);
-      void run({ conversationId: conv.current ?? undefined, text, timezone: deviceZone(), review: options.review || undefined, entityId: options.review ? undefined : scope?.id }, reply.key, mine.key);
+      void run({ conversationId: conv.current ?? undefined, text, timezone: deviceZone(), review: options.review || undefined, speak: options.speak || undefined, entityId: options.review ? undefined : scope?.id }, reply.key, mine.key);
       return reply.key;
     },
     [busy, run, scope],

@@ -25,8 +25,8 @@ export function Presence({
   busy: boolean;
   /** The reply to the last thing asked here, while it streams and after. */
   reply: MessageRow | null;
-  /** Returns false if nothing was sent (she is still answering, for example). */
-  onAsk: (text: string) => boolean;
+  /** Returns false if nothing was sent (she is still answering, for example). `spoken`: it was said aloud, so the answer is too. */
+  onAsk: (text: string, spoken?: boolean) => boolean;
   onAllowPrivate: (row: MessageRow) => void;
 }) {
   const [draft, setDraft] = useState('');
@@ -37,13 +37,24 @@ export function Presence({
   const speakNext = useRef(false);
   const spokenId = useRef<string | null>(null);
 
-  // A spoken question gets a spoken answer, once the reply is complete.
+  /** How many stretches of which reply have been handed to the player. */
+  const fed = useRef({ key: '', n: 0 });
+  const { enqueue } = voice;
+
+  // A spoken question gets a spoken answer, a sentence or two at a time while it is still being written.
+  useEffect(() => {
+    if (!open || !reply?.speech || !speakNext.current) return;
+    if (fed.current.key !== reply.key) fed.current = { key: reply.key, n: 0 };
+    for (; fed.current.n < reply.speech.length; fed.current.n++) enqueue(reply.speech[fed.current.n]!);
+  }, [open, reply, enqueue]);
+
+  // If the server sent no speech along the way (an older server), read the whole reply once it is complete.
   useEffect(() => {
     if (!open || !reply || reply.pending || reply.error || !reply.id || !reply.content) return;
     if (!speakNext.current || spokenId.current === reply.id) return;
     speakNext.current = false;
     spokenId.current = reply.id;
-    if (voice.hasVoice) voice.play(reply.id);
+    if (voice.hasVoice && !reply.speech?.length) voice.play(reply.id);
   }, [open, reply, voice]);
 
   useEffect(() => {
@@ -73,7 +84,7 @@ export function Presence({
   function talk() {
     if (voice.recording) return voice.stop();
     void voice.start((text) => {
-      if (onAsk(text)) {
+      if (onAsk(text, true)) {
         setAsked(text);
         speakNext.current = true;
       } else {
@@ -82,7 +93,7 @@ export function Presence({
       }
     });
   }
-  const speaking = Boolean(shown?.id && voice.playing === shown.id);
+  const speaking = voice.speaking || Boolean(shown?.id && voice.playing === shown.id);
 
   return createPortal(
     <div className="presence" role="dialog" aria-modal="true" aria-label="Ask Nefertiti" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
@@ -90,11 +101,13 @@ export function Presence({
         <div className={`orb${busy || voice.transcribing ? ' thinking' : ''}${voice.recording ? ' listening' : ''}`} aria-hidden />
         {voice.recording ? (
           <p className="presence-lede" aria-live="polite">I’m listening…</p>
+        ) : voice.transcribing ? (
+          <p className="presence-lede">Got it…</p>
         ) : (
           !asked && <p className="presence-lede">Go ahead, {userName}.</p>
         )}
-        {asked && <p className="presence-asked">{asked}</p>}
-        {shown && (
+        {(voice.recording || voice.transcribing) && voice.heard ? <p className="presence-asked heard">{voice.heard}</p> : asked && <p className="presence-asked">{asked}</p>}
+        {shown && !voice.recording && !(voice.transcribing && voice.heard) && (
           <div className="presence-reply" aria-live="polite">
             {shown.content ? <Formatted text={shown.content} /> : shown.pending ? <span className="typing">…</span> : null}
             {shown.error && <p className="error" role="alert">{shown.error}</p>}
@@ -105,10 +118,10 @@ export function Presence({
                 {shown.notice ? ` · ${shown.notice}` : ''}
               </div>
             )}
-            {voice.available && shown.id && !shown.pending && !shown.error && shown.content && (
+            {voice.available && shown.content && !shown.error && (speaking || (shown.id && !shown.pending)) && (
               <div className="meta">
                 {voice.hasVoice ? (
-                  <button className="chip" onClick={() => (speaking ? voice.stopPlaying() : voice.play(shown.id!))}>
+                  <button className="chip" onClick={() => (speaking ? voice.stopPlaying() : shown.id && voice.play(shown.id))}>
                     {speaking ? 'Stop' : 'Hear it'}
                   </button>
                 ) : (

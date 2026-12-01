@@ -99,6 +99,8 @@ export const ChatInput = z
     timezone: z.string().max(64).optional(),
     /** The web for this one message: true to use it, false to stay off it. Left out, she decides. Ignored unless web access is on under Me. */
     web: z.boolean().optional(),
+    /** The question was spoken: read the reply aloud as it is written, a sentence or two at a time. */
+    speak: z.boolean().optional(),
   })
   .refine((v) => Boolean(v.text) !== Boolean(v.retryOf), { message: 'Send either text or retryOf.' });
 export type ChatInput = z.infer<typeof ChatInput>;
@@ -189,6 +191,8 @@ export const ChatEvent = z.discriminatedUnion('type', [
   z.object({ type: z.literal('web'), kind: z.enum(['search', 'fetch']), text: z.string() }),
   /** She called an outside tool. `asks`: it was not run, only put to the owner. */
   z.object({ type: z.literal('tool'), server: z.string(), tool: z.string(), asks: z.boolean() }),
+  /** The next stretch of the reply is being turned into speech. Play them in `seq` order from `speechUrl(id)`. */
+  z.object({ type: z.literal('speech'), seq: z.number(), id: z.string() }),
   z.object({ type: z.literal('done'), message: ChatMessage, costUsd: z.number() }),
   z.object({ type: z.literal('memory'), changes: z.array(MemoryChange) }),
   z.object({ type: z.literal('error'), message: z.string() }),
@@ -346,9 +350,14 @@ export const VoiceStatus = z.object({
   provider: z.string().nullable(),
   /** The voice she speaks in, or null if none is chosen yet. */
   voiceId: z.string().nullable(),
+  /** How fast she speaks: 1 is the voice's own pace. */
+  speed: z.number().default(1),
 });
 export type VoiceStatus = z.infer<typeof VoiceStatus>;
 
+/** The range the speech provider accepts. Outside it the voice starts to distort. */
+export const VOICE_SPEED = { min: 0.7, max: 1.2 };
+export const VoiceSpeed = z.object({ speed: z.number().min(VOICE_SPEED.min).max(VOICE_SPEED.max) });
 export const VoiceChoice = z.object({ voiceId: z.string().trim().min(1).max(100).regex(/^[A-Za-z0-9_-]+$/) });
 export const Transcript = z.object({ text: z.string() });
 export type Transcript = z.infer<typeof Transcript>;
@@ -781,7 +790,10 @@ export function createClient(opts: ClientOptions) {
     voices: () => call(z.array(Voice), 'GET', '/voice/voices'),
     setVoice: (voiceId: string) => call(VoiceStatus, 'PUT', '/voice/voice', { voiceId }),
     /** Where one of her replies can be heard. Needs the session cookie or bearer token like any other call. */
+    setVoiceSpeed: (speed: number) => call(VoiceStatus, 'PUT', '/voice/speed', { speed }),
     speakUrl: (messageId: string) => `${base}/voice/speak/${messageId}`,
+    /** One stretch of a reply being read aloud while it is written (a `speech` event's id). */
+    speechUrl: (partId: string) => `${base}/voice/part/${partId}`,
     /** Speech to text. `audio` is a Blob on the web, or `{ uri, name, type }` in React Native. */
     async transcribe(audio: unknown, name?: string): Promise<Transcript> {
       const form = new FormData();

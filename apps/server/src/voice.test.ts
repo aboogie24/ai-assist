@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { byteRange, createElevenLabs, speakable, speakCostUsd, SpeechError, transcribeCostUsd } from './voice.ts';
+import { byteRange, createElevenLabs, speakable, speakCostUsd, SpeechError, transcribeCostUsd, speechCutter } from './voice.ts';
 
 test('speakable strips markdown, code and links', () => {
   const out = speakable('## Plan\n\n- **Call** [Dana](https://x.test/a) at `noon`\n- See https://example.com/long\n\n```js\nlet a = 1;\n```');
@@ -77,4 +77,54 @@ test('elevenlabs errors carry the status and message', async () => {
   const fake = (async () => Response.json({ detail: { message: 'Invalid API key' } }, { status: 401 })) as unknown as typeof fetch;
   const el = createElevenLabs({ apiKey: 'bad', sttModel: 's', ttsModel: 't', fetch: fake });
   await assert.rejects(el.voices(), (err) => err instanceof SpeechError && err.status === 401 && err.message === 'Invalid API key');
+});
+
+/** Feeds text a few characters at a time, as a reply arrives. */
+function cutAsWritten(text: string, max?: number): string[] {
+  const cutter = speechCutter(max);
+  const out: string[] = [];
+  for (let i = 0; i < text.length; i += 7) out.push(...cutter.push(text.slice(i, i + 7)));
+  return [...out, ...cutter.end()];
+}
+
+test('speechCutter starts with a short stretch and loses no words', () => {
+  const text = 'Good morning, and welcome back. You have three things today, and the first is at nine. The second is a call with the bank about the loan papers, which should be short. After that the afternoon is clear. Want me to block it out?';
+  const parts = cutAsWritten(text);
+  assert.equal(parts[0], 'Good morning, and welcome back.');
+  assert.ok(parts.length >= 2);
+  assert.equal(parts.join(' ').replace(/\s+/g, ' '), text);
+});
+
+test('speechCutter keeps a table, a code block and a numbered list whole', () => {
+  const table = cutAsWritten('Here are the two flights I found for you.\n\n| Airline | Price |\n| --- | --- |\n| Kenya Airways | $900 |\n| Emirates | $1,100 |\n\nThe first is cheaper.');
+  assert.ok(table.some((p) => p.includes('Airline: Kenya Airways, Price: $900.') && p.includes('Airline: Emirates, Price: $1,100.')));
+  assert.ok(!table.join(' ').includes('|'));
+
+  const code = cutAsWritten('Run this one command now.\n\n```\nnpm test. Then wait.\nnpm run build\n```\n\nThat is all there is to it.');
+  assert.equal(code.join(' ').match(/code, on screen/g)?.length, 1);
+  assert.ok(!code.join(' ').includes('npm'));
+
+  const list = cutAsWritten('Do these in order please.\n\n1. Call the school.\n2. Pay the invoice.\n');
+  assert.ok(!list.some((p) => /^\d+\.?$/.test(p.trim())));
+  assert.ok(list.join(' ').includes('Call the school.'));
+});
+
+test('speechCutter stops at the limit and says the rest is on screen', () => {
+  const parts = cutAsWritten('This is one sentence of a long reply. '.repeat(40), 300);
+  const all = parts.join(' ');
+  assert.ok(all.length <= 330);
+  assert.ok(all.endsWith('The rest is on screen.'));
+});
+
+test('ElevenLabs is sent a speed only when it is not the normal one', async () => {
+  const bodies: any[] = [];
+  const fetch = (async (_url: string, init: RequestInit) => {
+    bodies.push(JSON.parse(String(init.body)));
+    return new Response(new Uint8Array([1, 2, 3]), { status: 200 });
+  }) as unknown as typeof globalThis.fetch;
+  const speech = createElevenLabs({ apiKey: 'k', sttModel: 's', ttsModel: 't', fetch });
+  await speech.speak('Hello.', 'v1');
+  await speech.speak('Hello.', 'v1', 1.15);
+  assert.equal(bodies[0].voice_settings, undefined);
+  assert.deepEqual(bodies[1].voice_settings, { speed: 1.15 });
 });
