@@ -202,3 +202,19 @@ test('filing mail: found by subject and sender, a conversation counts as one, no
   const prompt = actionsPrompt({ allowed: ['draft_email'], now: 'now', timezone: 'UTC', boards: [], more: ['You cannot mark, star, archive or trash their mail yet.'] });
   assert.ok(prompt.includes('cannot mark, star, archive or trash') && !prompt.includes('"kind":"update_email"'));
 });
+
+test('a reply that points at a card to confirm is recognised', async () => {
+  const { claimsCard } = await import('./actions.ts');
+  for (const yes of [
+    "I've put the trello-planning skill on a card for you. It isn't saved yet. Press Confirm on the card and it goes live.",
+    'The card below has the details; press Confirm and I will send it.',
+    'Check the card, then tap confirm.',
+    'It goes on your calendar once you confirm the card.',
+  ]) assert.equal(claimsCard(yes), true, yes);
+  for (const no of [
+    'I would add a Trello card for that. Want me to?',
+    'Can you confirm the date first?',
+    'Your card "Ship v2" is due on Friday.',
+    'Please confirm which board the card belongs to.',
+  ]) assert.equal(claimsCard(no), false, no);
+});
