@@ -60,3 +60,13 @@ test('selectFacts ranks relevant facts first and respects the limit', () => {
 test('normalize ignores case and punctuation', () => {
   assert.equal(normalize('Prefers  deep-work, before noon.'), normalize('prefers deep work before noon'));
 });
+
+test('routing is told which outside tools are on, and to prefer them to the web', async () => {
+  const { classifySystem, CLASSIFY_SYSTEM } = await import('./memory.ts');
+  assert.equal(classifySystem([]), CLASSIFY_SYSTEM);
+  const told = classifySystem(['travel: search_flights, search_hotels', 'github: search_code']);
+  assert.ok(told.startsWith(CLASSIFY_SYSTEM));
+  assert.match(told, /"web" is false whenever one of them can get what is asked, even for prices/);
+  assert.match(told, /^travel: search_flights, search_hotels$/m);
+  assert.match(told, /^github: search_code$/m);
+});
