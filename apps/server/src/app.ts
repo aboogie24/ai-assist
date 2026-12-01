@@ -216,6 +216,7 @@ export async function buildApp({ db, sql, env }: { db: Db; sql: Sql; env: Env })
     env,
     provider: pickProvider(env),
     speech: pickSpeech(env),
+    aloud: null,
     google: env.googleMode === 'mock' ? createMockGoogle() : env.googleClientId && env.googleClientSecret ? createGoogle({ clientId: env.googleClientId, clientSecret: env.googleClientSecret }) : null,
     trelloFactory: env.trelloMode === 'mock' ? createMockTrello : undefined,
     async requireUser(req) {

@@ -8,7 +8,7 @@ import { WEEK_INSTRUCTIONS } from './atlas.ts';
 import { actions, connectors, conversations, factHistory, facts, items, messages, users } from './db/schema.ts';
 import { isTimezone } from './proactive.ts';
 import { fileBlock, MAX_PROMPT_FILE_TEXT } from './files.ts';
-import { HttpError, type Ctx } from './http.ts';
+import { HttpError, type Ctx, type ReplySpeech } from './http.ts';
 import { classifySystem, Classification, EXTRACT_SYSTEM, Extraction, extractionPrompt, redact, selectFacts, tokens } from './memory.ts';
 import { persona, inferenceBlock, memoryBlock, sourcesBlock } from './persona.ts';
 import { entityScope } from './routes-atlas.ts';
@@ -264,8 +264,11 @@ export function chatRoutes(app: FastifyInstance, ctx: Ctx) {
 
     const raw = reply.raw;
     let opened = false;
+    // Set below when the question was spoken: everything that reaches the screen is also read aloud.
+    let aloud: ReplySpeech | null = null;
     const send = (event: ChatEvent) => {
       if (opened && !raw.writableEnded) raw.write(`data: ${JSON.stringify(event)}\n\n`);
+      if (event.type === 'delta') aloud?.push(event.text);
     };
 
     // Outside tools: not in a scheduled reply (nobody is there to confirm) and not in one that reads the web
@@ -332,6 +335,7 @@ export function chatRoutes(app: FastifyInstance, ctx: Ctx) {
     raw.on('close', () => {
       if (!raw.writableFinished) abort.abort();
     });
+    if (input.speak && !scheduled && ctx.aloud) aloud = await ctx.aloud.forReply(user, (part) => send({ type: 'speech', ...part }), abort.signal);
 
     send({
       type: 'meta',
@@ -398,6 +402,7 @@ export function chatRoutes(app: FastifyInstance, ctx: Ctx) {
         send({ type: 'delta', text: content });
       }
 
+      aloud?.end();
       const [saved] = await db
         .insert(messages)
         .values({ conversationId: conversationId!, role: 'assistant', content, model: result.model, taskClass: decision.taskClass, withheldPrivate: withheldAll, web: usedWeb ? { searches: usedWeb.searches, fetches: usedWeb.fetches, sources: usedWeb.sources } : null })

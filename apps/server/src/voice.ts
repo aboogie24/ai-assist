@@ -7,8 +7,8 @@ export interface SpeechProvider {
   ttsModel: string;
   /** Turns recorded speech into text. `seconds` is the audio length the provider billed for. */
   transcribe(audio: Buffer, name: string, mime: string): Promise<{ text: string; seconds: number }>;
-  /** Turns text into audio in the given voice. */
-  speak(text: string, voiceId: string): Promise<{ audio: Buffer; mime: string }>;
+  /** Turns text into audio in the given voice. `speed` is 1 for the voice's own pace. */
+  speak(text: string, voiceId: string, speed?: number): Promise<{ audio: Buffer; mime: string }>;
   /** The licensed stock voices on the account. */
   voices(): Promise<Voice[]>;
 }
@@ -78,6 +78,63 @@ export function speakable(text: string, max = MAX_SPOKEN_CHARS): string {
   return out;
 }
 
+const FIRST_PIECE = 24;
+const NEXT_PIECE = 120;
+// The end of a sentence or a line. A list number ("2. ") is not the end of a sentence.
+const SENTENCE_END = /(?<!^[ \t]*\d{1,3})[.!?…]["'”’)\]*_]*\s+|\n+/gm;
+
+/** Where the text so far can be cut and read aloud: after a whole sentence, outside a code block, and not part-way through a table. */
+function cutPoint(text: string, min: number): number {
+  let best = 0;
+  for (const m of text.matchAll(SENTENCE_END)) {
+    const at = m.index + m[0].length;
+    if (at < min) continue;
+    const before = text.slice(0, at);
+    if ((before.match(/```/g)?.length ?? 0) % 2 === 1) continue;
+    // A line with a bar in it may be a table whose next row has not arrived yet.
+    if (before.trimEnd().split('\n').at(-1)!.includes('|')) continue;
+    best = at;
+  }
+  return best;
+}
+
+/**
+ * Cuts a reply into stretches to read aloud while it is still being written. The first is short, so she
+ * starts speaking early; later ones are longer, which sounds more natural. In all she says no more than `max`.
+ */
+export function speechCutter(max = MAX_SPOKEN_CHARS) {
+  let pending = '';
+  let said = 0;
+  let full = false;
+  function take(upTo: number): string[] {
+    if (full || upTo <= 0) return [];
+    const raw = pending.slice(0, upTo);
+    pending = pending.slice(upTo);
+    const whole = speakable(raw, Number.MAX_SAFE_INTEGER);
+    if (!/[\p{L}\p{N}]/u.test(whole)) return [];
+    let text = whole;
+    if (said + whole.length > max) {
+      full = true;
+      pending = '';
+      text = max - said < 80 ? 'The rest is on screen.' : speakable(raw, max - said);
+    }
+    said += text.length;
+    return [text];
+  }
+  return {
+    /** More of the reply has been written. Returns the stretches that are now ready, usually none or one. */
+    push(delta: string): string[] {
+      if (full) return [];
+      pending += delta;
+      return take(cutPoint(pending, said ? NEXT_PIECE : FIRST_PIECE));
+    },
+    /** The reply is complete: whatever is left. */
+    end(): string[] {
+      return take(pending.length);
+    },
+  };
+}
+
 /** Reads a single `Range: bytes=a-b` header. Null means "send everything". */
 export function byteRange(header: string | undefined, size: number): { start: number; end: number } | null {
   const m = header ? /^bytes=(\d*)-(\d*)$/.exec(header.trim()) : null;
@@ -141,11 +198,11 @@ export function createElevenLabs(opts: { apiKey: string; sttModel: string; ttsMo
       return { text: String(json?.text ?? '').trim(), seconds: Number.isFinite(seconds) ? seconds : 0 };
     },
 
-    async speak(text, voiceId) {
+    async speak(text, voiceId, speed = 1) {
       const res = await request(`/v1/text-to-speech/${encodeURIComponent(voiceId)}/stream?output_format=mp3_44100_128`, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ text, model_id: opts.ttsModel }),
+        body: JSON.stringify({ text, model_id: opts.ttsModel, ...(speed === 1 ? {} : { voice_settings: { speed } }) }),
       });
       return { audio: Buffer.from(await res.arrayBuffer()), mime: 'audio/mpeg' };
     },
@@ -200,17 +257,23 @@ function tone(seconds: number): Buffer {
   return buf;
 }
 
+const MOCK_WHOLE_BYTES = 60_000;
+
 /** Canned speech for testing: no key, no spend, nothing leaves the machine. */
 export function createMockSpeech(): SpeechProvider {
   return {
     name: 'mock',
     sttModel: 'mock-stt',
     ttsModel: 'mock-tts',
+    // More audio gives more words, so words can be watched arriving while the recording is still going.
     async transcribe(audio) {
-      return { text: 'This is a mock transcript of what you said.', seconds: Math.max(1, Math.round(audio.length / 16_000)) };
+      const words = 'This is a mock transcript of what you said.'.split(' ');
+      const heard = audio.length >= MOCK_WHOLE_BYTES ? words : words.slice(0, Math.max(1, Math.ceil((audio.length / MOCK_WHOLE_BYTES) * words.length)));
+      return { text: heard.join(' '), seconds: Math.max(1, Math.round(audio.length / 16_000)) };
     },
-    async speak() {
-      return { audio: tone(0.6), mime: 'audio/wav' };
+    // A longer stretch gives a longer tone, and a faster voice a shorter one.
+    async speak(text, _voiceId, speed = 1) {
+      return { audio: tone(Math.min(3, 0.3 + text.length * 0.012) / speed), mime: 'audio/wav' };
     },
     async voices() {
       return [

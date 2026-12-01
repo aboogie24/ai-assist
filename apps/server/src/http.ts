@@ -82,6 +82,18 @@ export interface Skills {
   exists(userId: string, name: string): Promise<boolean>;
 }
 
+/** One reply being read aloud as it is written. */
+export interface ReplySpeech {
+  /** More of the reply has reached the screen. */
+  push(delta: string): void;
+  /** The reply is complete. */
+  end(): void;
+}
+export interface Aloud {
+  /** Null when she cannot speak right now: no voice set up or chosen, or the month's budget is spent. `tell` announces each stretch by its id. */
+  forReply(user: UserRow, tell: (part: { seq: number; id: string }) => void, signal: AbortSignal): Promise<ReplySpeech | null>;
+}
+
 /** What every route module gets. */
 export interface Ctx {
   db: Db;
@@ -91,6 +103,8 @@ export interface Ctx {
   provider: Provider | null;
   /** Null when voice is not set up. */
   speech: SpeechProvider | null;
+  /** Reads a reply aloud while it is written. Null until the voice module has started. */
+  aloud: Aloud | null;
   /** Replaces the real Trello client. Tests only. */
   trelloFactory?: typeof createTrello;
   /** Null when no Google OAuth client is configured. */

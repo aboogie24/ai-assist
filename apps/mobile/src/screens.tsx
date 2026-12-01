@@ -199,23 +199,35 @@ export function Presence({ talk, voice, nudges, userName, onOpenStream, onOpenAt
   const speakNext = useRef(false);
   const spokenId = useRef<string | null>(null);
 
+  /** How many stretches of which reply have been handed to the player. */
+  const fed = useRef({ key: '', n: 0 });
+  const { enqueue } = voice;
+
+  // A spoken question gets a spoken answer, a sentence or two at a time while it is still being written.
+  useEffect(() => {
+    if (!reply?.speech || !speakNext.current) return;
+    if (fed.current.key !== reply.key) fed.current = { key: reply.key, n: 0 };
+    for (; fed.current.n < reply.speech.length; fed.current.n++) enqueue(reply.speech[fed.current.n]!);
+  }, [reply, enqueue]);
+
+  // If the server sent no speech along the way (an older server), read the whole reply once it is complete.
   useEffect(() => {
     if (!reply || reply.pending || reply.error || !reply.id || !reply.content) return;
     if (!speakNext.current || spokenId.current === reply.id) return;
     speakNext.current = false;
     spokenId.current = reply.id;
-    if (voice.hasVoice) void voice.play(reply.id);
+    if (voice.hasVoice && !reply.speech?.length) void voice.play(reply.id);
   }, [reply, voice]);
 
   const heard = (text: string) => {
-    const key = talk.say(text);
+    const key = talk.say(text, { speak: true });
     if (!key) return;
     setAsked(text);
     setReplyKey(key);
     speakNext.current = true;
   };
-  const speaking = Boolean(reply?.id && voice.playing === reply.id);
-  const canHear = voice.available && voice.hasVoice && reply?.id && !reply.pending && !reply.error && reply.content;
+  const speaking = voice.speaking || Boolean(reply?.id && voice.playing === reply.id);
+  const canHear = voice.available && voice.hasVoice && reply?.content && !reply.error && (speaking || (reply.id && !reply.pending));
 
   // One finger up opens the day; two fingers spreading apart open the Atlas.
   const pinchStart = useRef(0);

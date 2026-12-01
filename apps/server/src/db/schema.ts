@@ -9,6 +9,8 @@ export const users = pgTable('users', {
   passwordHash: text('password_hash').notNull(),
   // The stock voice she speaks in. Null until one is chosen under Me.
   voiceId: text('voice_id'),
+  // How fast she speaks. 1 is the voice's own pace.
+  voiceSpeed: doublePrecision('voice_speed').notNull().default(1),
   // Proactivity: off until the owner turns it on, because a scheduled brief spends money on its own.
   proactive: boolean('proactive').notNull().default(false),
   // An IANA zone name ("America/New_York"), set from the browser when proactivity is turned on.

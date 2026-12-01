@@ -8,6 +8,7 @@ import { Nudges } from './proactive';
 import { api, errorText } from './api';
 import { Presence } from './presence';
 import { shortUrl, Sources } from './webaccess';
+import { useVoice } from './voice';
 
 /** A message on the timeline, either loaded from the server or being written right now. */
 export interface MessageRow {
@@ -33,6 +34,8 @@ export interface MessageRow {
   webStep: string | null;
   /** Ids of changes the owner has undone from the chip. */
   undone: string[];
+  /** Stretches of this reply to play aloud, in order, when the question was spoken. Not kept once the page reloads. */
+  speech?: string[];
   pending: boolean;
   error: string | null;
 }
@@ -123,6 +126,8 @@ const excerptOf = (text: string) => {
   return flat.length > 220 ? `${flat.slice(0, 220)}…` : flat;
 };
 
+const SPEAK_KEY = 'nefertiti.speakReplies';
+
 export function Stream({
   user,
   active,
@@ -180,6 +185,33 @@ export function Stream({
   /** Whether web access is on under Me, and the owner's choice for the next message. */
   const [webOn, setWebOn] = useState(false);
   const [webChoice, setWebChoice] = useState<'auto' | 'on' | 'off'>('auto');
+  // "Speak replies": she reads each reply aloud while she writes it. Remembered in this browser only.
+  const voice = useVoice(active);
+  const [speakOn, setSpeakOn] = useState(false);
+  /** The reply being read aloud, and how many of its stretches have been handed to the player. */
+  const aloud = useRef<{ key: string; n: number } | null>(null);
+  useEffect(() => {
+    try {
+      setSpeakOn(window.localStorage.getItem(SPEAK_KEY) === '1');
+    } catch {}
+  }, []);
+  const chooseSpeak = (on: boolean) => {
+    setSpeakOn(on);
+    if (!on) {
+      aloud.current = null;
+      voice.stopPlaying();
+    }
+    try {
+      window.localStorage.setItem(SPEAK_KEY, on ? '1' : '0');
+    } catch {}
+  };
+  const { enqueue } = voice;
+  useEffect(() => {
+    const at = aloud.current;
+    const row = at ? rows.find((r): r is MessageRow => r.kind === 'message' && r.key === at.key) : null;
+    if (!at || !row?.speech) return;
+    for (; at.n < row.speech.length; at.n++) enqueue(row.speech[at.n]!);
+  }, [rows, enqueue]);
   useEffect(() => {
     if (!active) return;
     api.webAccess().then((s) => setWebOn(s.enabled && s.available), () => setWebOn(false));
@@ -311,6 +343,8 @@ export function Stream({
             patch(replyKey, (r) => ({ ...r, webStep: event.server === 'skill' ? `Using your ${event.tool} skill` : event.asks ? `Preparing ${event.server} · ${event.tool} for you to confirm` : `Asking ${event.server} · ${event.tool}` }));
           } else if (event.type === 'delta') {
             patch(replyKey, (r) => ({ ...r, content: r.content + event.text }));
+          } else if (event.type === 'speech') {
+            patch(replyKey, (r) => ({ ...r, speech: [...(r.speech ?? []), event.id] }));
           } else if (event.type === 'done') {
             patch(replyKey, (r) => ({ ...r, id: event.message.id, at: event.message.createdAt, content: event.message.content, model: event.message.model, actions: event.message.actions, web: event.message.web ?? null, webStep: null, pending: false }));
             activity.current?.();
@@ -333,18 +367,24 @@ export function Stream({
 
   /** Says something into now. Returns the key of the reply row, or null if nothing was sent. */
   const say = useCallback(
-    (raw: string, options: { files?: FileInfo[]; about?: About | null; brief?: boolean; review?: boolean } = {}): string | null => {
+    (raw: string, options: { files?: FileInfo[]; about?: About | null; brief?: boolean; review?: boolean; speak?: boolean } = {}): string | null => {
       const typed = raw.trim();
       if (!typed || busy) return null;
       const text = options.about ? `About this, from ${options.about.when}: "${options.about.excerpt}"\n\n${typed}` : typed;
       const files = options.files ?? [];
       const mine = blank('user', text, files.map((f) => ({ id: f.id, name: f.name })));
       const reply = blank('assistant');
+      // Asked from the command bar, it says for itself whether to speak; from here, the switch decides.
+      const speak = options.speak ?? (speakOn && voice.hasVoice);
+      if (options.speak === undefined) {
+        voice.stopPlaying();
+        aloud.current = speak ? { key: reply.key, n: 0 } : null;
+      }
       setRows((all) => [...all, mine, reply]);
-      void run({ conversationId: convRef.current ?? undefined, text, taskClass, web: options.brief || options.review ? undefined : web, timezone: deviceZone(), fileIds: files.length ? files.map((f) => f.id) : undefined, brief: options.brief || undefined, review: options.review || undefined, entityId: options.brief || options.review ? undefined : scope?.id }, reply.key, mine.key);
+      void run({ conversationId: convRef.current ?? undefined, text, taskClass, web: options.brief || options.review ? undefined : web, timezone: deviceZone(), fileIds: files.length ? files.map((f) => f.id) : undefined, brief: options.brief || undefined, review: options.review || undefined, speak: speak || undefined, entityId: options.brief || options.review ? undefined : scope?.id }, reply.key, mine.key);
       return reply.key;
     },
-    [busy, run, taskClass, scope, web],
+    [busy, run, taskClass, scope, web, speakOn, voice.hasVoice, voice.stopPlaying],
   );
 
   // A review asked for on the Atlas is said here, so it lands on the timeline like anything else.
@@ -754,6 +794,17 @@ export function Stream({
               </select>
             </label>
           )}
+          {voice.available && voice.hasVoice && (
+            <label className="inline" title="I read each reply aloud while I write it. Each spoken reply is sent to the speech service and costs a little.">
+              <input type="checkbox" checked={speakOn} onChange={(e) => chooseSpeak(e.target.checked)} />
+              Speak replies
+            </label>
+          )}
+          {voice.speaking && !presenceOpen && (
+            <button type="button" className="btn ghost sm" onClick={() => { aloud.current = null; voice.stopPlaying(); }}>
+              Stop speaking
+            </button>
+          )}
           {!chat && rows.some((r) => r.kind === 'message') && !freshNote && (
             <button type="button" className="btn ghost sm" onClick={startFresh} disabled={busy}>
               New thread
@@ -770,6 +821,7 @@ export function Stream({
         </div>
       </form>
 
+      {voice.error && !presenceOpen && <p className="error" role="alert">{voice.error}</p>}
       {dragging && <div className="dropnote">Drop to hand me the file</div>}
 
       <Presence
@@ -778,8 +830,8 @@ export function Stream({
         userName={user.name}
         busy={busy}
         reply={presenceRow}
-        onAsk={(text) => {
-          const key = say(text);
+        onAsk={(text, spoken) => {
+          const key = say(text, { speak: Boolean(spoken) });
           if (key) setPresenceKey(key);
           return Boolean(key);
         }}
