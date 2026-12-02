@@ -36,7 +36,7 @@ export const env = {
   // Used until a voice is chosen under Me.
   voiceId: process.env.ELEVENLABS_VOICE_ID || null,
   sttModel: process.env.ELEVENLABS_STT_MODEL || 'scribe_v3',
-  ttsModel: process.env.ELEVENLABS_TTS_MODEL || 'eleven_flash_v2_5',
+  ttsModel: process.env.ELEVENLABS_TTS_MODEL || 'eleven_v4',
   // Connectors. The vault is a folder mounted read-only into the server; empty means none.
   vaultDir: process.env.OBSIDIAN_VAULT_DIR || '',
   // Encrypts connector tokens in the database. If unset, a key is made once and kept in FILES_DIR.

@@ -23,7 +23,8 @@ export class SpeechError extends Error {
   }
 }
 
-// List prices in USD, read from elevenlabs.io/pricing/api on 2026-11-28.
+// List prices in USD, read from elevenlabs.io/pricing/api on 2026-12-01: v4, v3 and Multilingual v2 at $0.08 per 1,000
+// characters; v4 Turbo, v3 Conversational and Flash at $0.04.
 const TTS_PER_1K_CHARS: [RegExp, number][] = [[/flash|turbo|conversational/, 0.04]];
 const TTS_DEFAULT_PER_1K_CHARS = 0.08;
 const STT_PER_HOUR = 0.2;
