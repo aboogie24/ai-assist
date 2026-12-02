@@ -87,7 +87,7 @@ export interface FactLike {
  * Normal facts: the most relevant first, then the most recent, up to `limit`.
  * Private facts: only those relevant to the message are candidates, and they are sent only with the owner's approval.
  */
-export function selectFacts<F extends FactLike>(all: F[], recentText: string, allowPrivate: boolean, limit = 150): { send: F[]; withheld: F[] } {
+export function selectFacts<F extends FactLike>(all: F[], recentText: string, allowPrivate: boolean, limit = 150, open: ReadonlySet<string> = new Set()): { send: F[]; withheld: F[] } {
   const query = tokens(recentText);
   const scored = all.map((fact) => ({ fact, score: relevance(query, fact) }));
   const byRank = (a: (typeof scored)[number], b: (typeof scored)[number]) => b.score - a.score || b.fact.updatedAt.getTime() - a.fact.updatedAt.getTime();
@@ -96,8 +96,10 @@ export function selectFacts<F extends FactLike>(all: F[], recentText: string, al
   const privateRelevant = scored.filter((s) => s.fact.sensitivity === 'private' && s.score > 0).sort(byRank);
 
   const send = normal.slice(0, limit).map((s) => s.fact);
-  if (allowPrivate) return { send: [...privateRelevant.map((s) => s.fact), ...send].slice(0, limit), withheld: [] };
-  return { send, withheld: privateRelevant.map((s) => s.fact) };
+  // `open` holds the private ones that name a topic the owner allowed for good. They still have to be relevant.
+  const released = privateRelevant.filter((s) => allowPrivate || open.has(s.fact.id)).map((s) => s.fact);
+  const withheld = privateRelevant.filter((s) => !allowPrivate && !open.has(s.fact.id)).map((s) => s.fact);
+  return { send: released.length ? [...released, ...send].slice(0, limit) : send, withheld };
 }
 
 // ---------- extraction contract ----------

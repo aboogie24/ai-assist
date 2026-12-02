@@ -55,6 +55,30 @@ export function buildMatcher(entities: EntityLike[]): (text: string) => Set<stri
   };
 }
 
+/**
+ * The owner's standing allowances: says whether a text names a person or topic they allowed for good.
+ * `applies` is false for a reply nobody asked for and for one that reads the web, where nothing private goes at all.
+ */
+export function standingAllowance(entities: (EntityLike & { alwaysAllow: boolean })[], applies: boolean): (text: string) => boolean {
+  const open = applies ? entities.filter((e) => e.alwaysAllow) : [];
+  if (open.length === 0) return () => false;
+  const match = buildMatcher(open);
+  return (text) => match(text).size > 0;
+}
+
+/** The people and topics a set of held-back texts name, the most-named first, so the owner can be offered them. */
+export function topicsNamed(entities: EntityLike[], texts: string[], limit = 3): { id: string; name: string }[] {
+  if (texts.length === 0 || entities.length === 0) return [];
+  const match = buildMatcher(entities);
+  const count = new Map<string, number>();
+  for (const text of texts) for (const id of match(text)) count.set(id, (count.get(id) ?? 0) + 1);
+  const names = new Map(entities.map((e) => [e.id, e.name]));
+  return [...count.entries()]
+    .sort((a, b) => b[1] - a[1] || names.get(a[0])!.localeCompare(names.get(b[0])!))
+    .slice(0, limit)
+    .map(([id]) => ({ id, name: names.get(id)! }));
+}
+
 /** Pairs of entities that appear together, with how many things mention both. */
 export function coOccurrence(links: { entityId: string; targetId: string }[]): { a: string; b: string; weight: number }[] {
   const byTarget = new Map<string, string[]>();

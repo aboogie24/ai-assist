@@ -70,6 +70,8 @@ export const messages = pgTable(
     model: text('model'),
     taskClass: text('task_class', { enum: ['deep', 'general', 'quick'] }),
     withheldPrivate: integer('withheld_private').notNull().default(0),
+    // The people and topics the held-back ones name, so the owner can be offered "always for this one". Never sent to a model.
+    withheldTopics: jsonb('withheld_topics').$type<{ id: string; name: string }[]>().notNull().default([]),
     // Uploaded files the owner attached to this message.
     fileIds: jsonb('file_ids').$type<string[]>().notNull().default([]),
     // What this reply took from the web: how many searches and pages, and the pages it rests on. Null: it did not use the web.
@@ -258,6 +260,8 @@ export const entities = pgTable(
     source: text('source', { enum: ['memory', 'source', 'model', 'owner'] }).notNull(),
     // Taken off the map by the owner. Kept so a rebuild does not bring it back.
     hidden: boolean('hidden').notNull().default(false),
+    // The owner's standing word: private memories and notes that name this may be sent when relevant, without asking each time.
+    alwaysAllow: boolean('always_allow').notNull().default(false),
     createdAt: createdAt(),
   },
   (t) => [uniqueIndex('entities_key_idx').on(t.userId, t.key)],

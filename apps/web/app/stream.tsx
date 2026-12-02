@@ -23,6 +23,8 @@ export interface MessageRow {
   model: string | null;
   taskClass: TaskClass | null;
   withheldPrivate: number;
+  /** Who and what the held-back ones name; each can be allowed for good. */
+  withheldTopics: { id: string; name: string }[];
   notice: string | null;
   files: FileRef[];
   changes: MemoryChange[];
@@ -69,6 +71,7 @@ const blank = (role: MessageRow['role'], content = '', files: FileRef[] = []): M
   model: null,
   taskClass: null,
   withheldPrivate: 0,
+  withheldTopics: [],
   notice: null,
   files,
   changes: [],
@@ -91,6 +94,7 @@ const fromServer = (item: StreamItem): Row =>
         model: item.message.model,
         taskClass: item.message.taskClass,
         withheldPrivate: item.message.withheldPrivate,
+        withheldTopics: item.message.withheldTopics ?? [],
         actions: item.message.actions ?? [],
         web: item.message.web ?? null,
         pending: false,
@@ -339,7 +343,7 @@ export function Stream({
             convRef.current = event.conversationId;
             freshRef.current = false;
             if (userKey && event.userMessageId) patch(userKey, (r) => ({ ...r, id: event.userMessageId, conversationId: event.conversationId }));
-            patch(replyKey, (r) => ({ ...r, conversationId: event.conversationId, model: event.model, taskClass: event.taskClass, withheldPrivate: event.withheldPrivate, notice: event.notice }));
+            patch(replyKey, (r) => ({ ...r, conversationId: event.conversationId, model: event.model, taskClass: event.taskClass, withheldPrivate: event.withheldPrivate, withheldTopics: event.withheldTopics ?? [], notice: event.notice }));
           } else if (event.type === 'web') {
             patch(replyKey, (r) => ({ ...r, webStep: event.kind === 'search' ? `Searching the web for “${event.text.slice(0, 80)}”` : `Reading ${shortUrl(event.text)}` }));
           } else if (event.type === 'tool') {
@@ -454,6 +458,21 @@ export function Stream({
     setRows((all) => all.map((r) => (r.key === row.key ? reply : r)));
     if (presenceKey === row.key) setPresenceKey(reply.key);
     void run({ retryOf: row.id, allowPrivate: true, taskClass }, reply.key, null);
+  }
+
+  /** Allows one person or topic for good, then answers again. Off the web, so the allowance can apply. */
+  async function allowTopic(row: MessageRow, topic: { id: string; name: string }) {
+    if (!row.id || busy) return;
+    try {
+      await api.updateEntity(topic.id, { alwaysAllow: true });
+    } catch (err) {
+      patch(row.key, (r) => ({ ...r, error: errorText(err) }));
+      return;
+    }
+    const reply = blank('assistant');
+    setRows((all) => all.map((r) => (r.key === row.key ? reply : r)));
+    if (presenceKey === row.key) setPresenceKey(reply.key);
+    void run({ retryOf: row.id, web: false, taskClass }, reply.key, null);
   }
 
   async function undo(row: MessageRow, change: MemoryChange) {
@@ -653,9 +672,16 @@ export function Stream({
                             I held back {row.withheldPrivate} private {row.withheldPrivate === 1 ? 'memory or note' : 'memories or notes'} for this answer.{row.web ? ' Using them means answering again without the web.' : ''}
                           </span>
                           {row.key === lastMessageKey && row.id && (
-                            <button className="chip gold" disabled={busy} onClick={() => allowPrivate(row)}>
-                              Use {row.withheldPrivate === 1 ? 'it' : 'them'} this once
-                            </button>
+                            <span className="gate-choices">
+                              <button className="chip gold" disabled={busy} onClick={() => allowPrivate(row)}>
+                                Use {row.withheldPrivate === 1 ? 'it' : 'them'} this once
+                              </button>
+                              {row.withheldTopics.map((t) => (
+                                <button key={t.id} className="chip" disabled={busy} title={`From now on, use private memories and notes that name ${t.name} whenever they are relevant, without asking. Undo it under Me.`} onClick={() => void allowTopic(row, t)}>
+                                  Always for {t.name}
+                                </button>
+                              ))}
+                            </span>
                           )}
                         </div>
                       )}
@@ -845,6 +871,7 @@ export function Stream({
           return Boolean(key);
         }}
         onAllowPrivate={allowPrivate}
+        onAllowTopic={(row, topic) => void allowTopic(row, topic)}
       />
     </section>
   );

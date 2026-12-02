@@ -43,6 +43,21 @@ test('selectFacts holds back relevant private facts until approved', () => {
   assert.deepEqual(allowed.withheld, []);
 });
 
+test('selectFacts releases only the private facts the owner opened for good, and only when relevant', () => {
+  const all = [
+    fact('a', 'You', 'Prefers deep work before noon', 'normal'),
+    fact('b', 'Marcus', 'Marcus is moving to the platform team', 'private'),
+    fact('c', 'Dana', 'Dana and Marcus share an office', 'private'),
+    fact('d', 'Mom', 'Mom had an appointment', 'private'),
+  ];
+  const picked = selectFacts(all, 'help me prep for my one-on-one with Marcus', false, 150, new Set(['b', 'd']));
+  // b is open and relevant; c is relevant but not open; d is open but has nothing to do with the message.
+  assert.deepEqual(picked.send.map((f) => f.id), ['b', 'a']);
+  assert.deepEqual(picked.withheld.map((f) => f.id), ['c']);
+  // Nothing opened: exactly as before.
+  assert.deepEqual(selectFacts(all, 'help me prep for my one-on-one with Marcus', false, 150, new Set()).send.map((f) => f.id), ['a']);
+});
+
 test('selectFacts never sends private facts that are not relevant, even when approved', () => {
   const all = [fact('c', 'Mom', 'Mom had an appointment', 'private')];
   assert.deepEqual(selectFacts(all, 'what is on for today', true).send, []);

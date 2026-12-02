@@ -348,6 +348,11 @@ export function Atlas({
                 <Pressable style={[s.chip, s.chipGold]} onPress={() => onTalk({ id: detail.node.id, name: detail.node.name })} accessibilityRole="button">
                   <Text style={[s.chipText, s.chipGoldText]}>Talk about this</Text>
                 </Pressable>
+                {detail.node.me ? null : (
+                  <Pressable style={[s.chip, detail.node.alwaysAllow && s.chipGold]} onPress={() => void change({ alwaysAllow: !detail.node.alwaysAllow })} accessibilityRole="button" accessibilityState={{ selected: Boolean(detail.node.alwaysAllow) }}>
+                    <Text style={[s.chipText, detail.node.alwaysAllow && s.chipGoldText]}>{detail.node.alwaysAllow ? 'Private always allowed · stop' : 'Always allow private'}</Text>
+                  </Pressable>
+                )}
                 {detail.node.me ? null : confirmHide ? (
                   <Pressable style={[s.chip, s.danger]} onPress={() => void change({ hidden: true })} accessibilityRole="button">
                     <Text style={[s.chipText, { color: c.clay }]}>Yes, take it off the map</Text>

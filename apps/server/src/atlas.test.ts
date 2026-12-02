@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { buildMatcher, coOccurrence, entitiesPrompt, entityKey, guessKind, isAboutOwner, namesInMemories, ownerEdges, peopleFromSources, personName, sameNameish, usableName } from './atlas.ts';
+import { buildMatcher, coOccurrence, entitiesPrompt, entityKey, guessKind, isAboutOwner, namesInMemories, ownerEdges, peopleFromSources, personName, sameNameish, standingAllowance, topicsNamed, usableName } from './atlas.ts';
 
 test('entityKey ignores case and punctuation; usableName rejects short and generic names', () => {
   assert.equal(entityKey('  Dana  Reyes! '), 'dana reyes');
@@ -129,4 +129,39 @@ test('entitiesPrompt lists facts and titles', () => {
   assert.match(p, /- \[Dana\] Dana runs the platform review\./);
   assert.match(p, /- card in "Work › Doing": Review deck/);
   assert.match(entitiesPrompt({ facts: [], titles: [] }), /\(none\)/);
+});
+
+test('standingAllowance covers only what names an allowed topic, by whole word and by alias', () => {
+  const topics = [
+    { id: '1', name: 'Dana Reyes', aliases: ['Dana'], alwaysAllow: true },
+    { id: '2', name: 'Marcus', aliases: [], alwaysAllow: false },
+  ];
+  const named = standingAllowance(topics, true);
+  assert.equal(named('Dana\nDana is moving to Lisbon'), true);
+  assert.equal(named('You\nLunch with dana reyes on Friday'), true);
+  assert.equal(named('Marcus\nMarcus is moving teams'), false);
+  // Part of another word is not a mention.
+  assert.equal(named('You\nThe Danaher account renews in May'), false);
+});
+
+test('standingAllowance covers nothing where it does not apply, or when nothing is allowed', () => {
+  const topics = [{ id: '1', name: 'Dana', aliases: [], alwaysAllow: true }];
+  // A scheduled reply, or one that reads the web.
+  assert.equal(standingAllowance(topics, false)('Dana is moving to Lisbon'), false);
+  assert.equal(standingAllowance([{ id: '2', name: 'Marcus', aliases: [], alwaysAllow: false }], true)('Marcus is moving'), false);
+  assert.equal(standingAllowance([], true)('anything'), false);
+});
+
+test('topicsNamed lists who the held-back texts name, most-named first, up to the limit', () => {
+  const topics = [
+    { id: '1', name: 'Dana', aliases: [] },
+    { id: '2', name: 'Marcus', aliases: [] },
+    { id: '3', name: 'Atlas project', aliases: [] },
+    { id: '4', name: 'Lisbon', aliases: [] },
+  ];
+  const texts = ['Marcus and Dana share an office', 'Marcus is moving teams', 'The Atlas project slipped a week'];
+  assert.deepEqual(topicsNamed(topics, texts), [{ id: '2', name: 'Marcus' }, { id: '3', name: 'Atlas project' }, { id: '1', name: 'Dana' }]);
+  assert.deepEqual(topicsNamed(topics, texts, 1), [{ id: '2', name: 'Marcus' }]);
+  assert.deepEqual(topicsNamed(topics, []), []);
+  assert.deepEqual(topicsNamed(topics, ['nothing here names anyone']), []);
 });

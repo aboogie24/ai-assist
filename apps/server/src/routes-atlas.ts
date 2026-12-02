@@ -36,22 +36,26 @@ export async function entityScope(db: Db, userId: string, entityId: string): Pro
   };
 }
 
+/** Puts a person, project or topic on the map unless it is already there. True if it was added. */
+export async function addEntity(db: Db, userId: string, name: string, kind: EntityKind, source: 'memory' | 'source' | 'model', aliases: string[] = []): Promise<boolean> {
+  const clean = name.trim().replace(/\s+/g, ' ').slice(0, 60);
+  if (!usableName(clean)) return false;
+  // Already on the map under this name or as another entity's alias (a renamed or hidden one included).
+  const existing = await db.select({ key: entities.key, aliases: entities.aliases }).from(entities).where(eq(entities.userId, userId));
+  const taken = new Set(existing.flatMap((e) => [e.key, ...e.aliases.map(entityKey)]));
+  if (taken.has(entityKey(clean))) return false;
+  const added = await db
+    .insert(entities)
+    .values({ userId, key: entityKey(clean), name: clean, kind, source, aliases: aliases.map((a) => a.trim()).filter((a) => usableName(a) && entityKey(a) !== entityKey(clean)).slice(0, 5) })
+    .onConflictDoNothing()
+    .returning({ id: entities.id });
+  return added.length > 0;
+}
+
 export function atlasRoutes(app: FastifyInstance, ctx: Ctx) {
   const { db, env } = ctx;
   const linkedAt = new Map<string, number>();
-
-  async function add(userId: string, name: string, kind: EntityKind, source: 'memory' | 'source' | 'model', aliases: string[] = []) {
-    const clean = name.trim().replace(/\s+/g, ' ').slice(0, 60);
-    if (!usableName(clean)) return;
-    // Already on the map under this name or as another entity's alias (a renamed or hidden one included).
-    const existing = await db.select({ key: entities.key, aliases: entities.aliases }).from(entities).where(eq(entities.userId, userId));
-    const taken = new Set(existing.flatMap((e) => [e.key, ...e.aliases.map(entityKey)]));
-    if (taken.has(entityKey(clean))) return;
-    await db
-      .insert(entities)
-      .values({ userId, key: entityKey(clean), name: clean, kind, source, aliases: aliases.map((a) => a.trim()).filter((a) => usableName(a) && entityKey(a) !== entityKey(clean)).slice(0, 5) })
-      .onConflictDoNothing();
-  }
+  const add = (userId: string, name: string, kind: EntityKind, source: 'memory' | 'source' | 'model', aliases: string[] = []) => addEntity(db, userId, name, kind, source, aliases);
 
   /** Entities that need no model: who and what memories are about, and the Trello boards being read. */
   async function seed(userId: string) {
@@ -140,7 +144,7 @@ export function atlasRoutes(app: FastifyInstance, ctx: Ctx) {
       .where(and(eq(entities.userId, userId), eq(entities.hidden, false)))
       .groupBy(entities.id);
     return rows
-      .map((r) => ({ id: r.e.id, name: r.e.name, kind: r.e.kind, factCount: Number(r.factCount), itemCount: Number(r.itemCount) }))
+      .map((r) => ({ id: r.e.id, name: r.e.name, kind: r.e.kind, factCount: Number(r.factCount), itemCount: Number(r.itemCount), ...(r.e.alwaysAllow ? { alwaysAllow: true } : {}) }))
       // Something nothing mentions has no place on the map.
       .filter((n) => n.factCount + n.itemCount > 0)
       .sort((a, b) => b.factCount * 3 + b.itemCount - (a.factCount * 3 + a.itemCount))
@@ -220,6 +224,13 @@ export function atlasRoutes(app: FastifyInstance, ctx: Ctx) {
       .map((r) => ({ id: r.other!.id, name: r.other!.name, kind: r.other!.kind, weight: r.weight }));
   };
 
+  // Every standing allowance, whether or not anything still mentions it, so each one can always be found and withdrawn.
+  app.get('/atlas/allowed', async (req): Promise<AtlasNode[]> => {
+    const user = await ctx.requireUser(req);
+    const rows = await db.select().from(entities).where(and(eq(entities.userId, user.id), eq(entities.alwaysAllow, true), eq(entities.hidden, false))).orderBy(entities.name);
+    return rows.map((e) => ({ id: e.id, name: e.name, kind: e.kind, factCount: 0, itemCount: 0, alwaysAllow: true }));
+  });
+
   app.get<{ Params: { id: string } }>('/atlas/:id', async (req): Promise<EntityDetail> => {
     const user = await ctx.requireUser(req);
     if (req.params.id === ME_ID) {
@@ -242,7 +253,7 @@ export function atlasRoutes(app: FastifyInstance, ctx: Ctx) {
       ? await db.select({ i: items, source: connectors.name }).from(items).innerJoin(connectors, eq(connectors.id, items.connectorId)).where(inArray(items.id, itemIds)).orderBy(desc(items.sourceUpdatedAt)).limit(40)
       : [];
     return {
-      node: { id: row.id, name: row.name, kind: row.kind, factCount: factIds.length, itemCount: itemIds.length },
+      node: { id: row.id, name: row.name, kind: row.kind, factCount: factIds.length, itemCount: itemIds.length, ...(row.alwaysAllow ? { alwaysAllow: true } : {}) },
       aliases: row.aliases,
       facts: factRows.map((f) => ({ id: f.id, text: f.text, subject: f.subject, sensitivity: f.sensitivity })),
       items: itemRows.map(({ i, source }) => ({
@@ -272,6 +283,10 @@ export function atlasRoutes(app: FastifyInstance, ctx: Ctx) {
     const set: Partial<typeof entities.$inferInsert> = {};
     if (patch.kind) set.kind = patch.kind;
     if (patch.hidden !== undefined) set.hidden = patch.hidden;
+    // A standing allowance is the owner's word about privacy, not a correction to the map: it is saved on its own,
+    // and taking something off the map withdraws it, so it cannot come back unseen later.
+    const allow = patch.hidden ? false : patch.alwaysAllow;
+    if (allow !== undefined && allow !== row.alwaysAllow) await db.update(entities).set({ alwaysAllow: allow }).where(eq(entities.id, row.id));
     if (patch.name && patch.name !== row.name) {
       if (!usableName(patch.name)) throw new HttpError(400, 'invalid_input', 'That name is too short or too generic to match safely.');
       const key = entityKey(patch.name);
@@ -282,9 +297,12 @@ export function atlasRoutes(app: FastifyInstance, ctx: Ctx) {
       // The old name keeps matching, so nothing drops off the entity.
       set.aliases = [...new Set([...row.aliases, row.name])].slice(0, 6);
     }
-    if (Object.keys(set).length) await db.update(entities).set({ ...set, source: 'owner' }).where(eq(entities.id, row.id));
-    await relink(user.id);
+    if (Object.keys(set).length) {
+      await db.update(entities).set({ ...set, source: 'owner' }).where(eq(entities.id, row.id));
+      await relink(user.id);
+    }
     const [fresh] = (await nodes(user.id)).filter((n) => n.id === row.id);
-    return fresh ?? { id: row.id, name: set.name ?? row.name, kind: set.kind ?? row.kind, factCount: 0, itemCount: 0 };
+    const allowed = allow ?? row.alwaysAllow;
+    return fresh ?? { id: row.id, name: set.name ?? row.name, kind: set.kind ?? row.kind, factCount: 0, itemCount: 0, ...(allowed ? { alwaysAllow: true } : {}) };
   });
 }

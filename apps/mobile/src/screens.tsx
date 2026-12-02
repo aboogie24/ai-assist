@@ -151,7 +151,7 @@ function ActionCard({ action, onDecide, locked = false }: { action: MessageRow['
   );
 }
 
-function ReplyExtras({ row, busy, canRetry, onAllowPrivate, onDecide }: { row: MessageRow; busy: boolean; canRetry: boolean; onAllowPrivate: (row: MessageRow) => void; onDecide: (actionId: string, confirm: boolean) => Promise<void> }) {
+function ReplyExtras({ row, busy, canRetry, onAllowPrivate, onAllowTopic, onDecide }: { row: MessageRow; busy: boolean; canRetry: boolean; onAllowPrivate: (row: MessageRow) => void; onAllowTopic: (row: MessageRow, topic: { id: string; name: string }) => void; onDecide: (actionId: string, confirm: boolean) => Promise<void> }) {
   // With two or more waiting, one press decides them all, one after another. Sending mail keeps its own button.
   const [run, setRun] = useState<{ at: number; of: number } | null>(null);
   const waiting = row.actions.filter((a) => a.status === 'proposed' && a.kind !== 'send_email' && a.kind !== 'unknown');
@@ -202,6 +202,13 @@ function ReplyExtras({ row, busy, canRetry, onAllowPrivate, onDecide }: { row: M
               <Text style={s.chipGoldText}>Use {row.withheldPrivate === 1 ? 'it' : 'them'} this once</Text>
             </Pressable>
           ) : null}
+          {canRetry && row.id
+            ? row.withheldTopics.map((t) => (
+                <Pressable key={t.id} style={[s.chipPlain, busy && s.dim]} disabled={busy} onPress={() => onAllowTopic(row, t)} accessibilityRole="button" accessibilityHint={`From now on, private memories and notes that name ${t.name} are used without asking.`}>
+                  <Text style={s.gateText}>Always for {t.name}</Text>
+                </Pressable>
+              ))
+            : null}
         </View>
       ) : null}
       {row.changes.map((ch) => (
@@ -323,6 +330,11 @@ export function Presence({ talk, voice, nudges, userName, onOpenStream, onOpenAt
               const key = talk.allowPrivate(row);
               if (key) setReplyKey(key);
             }}
+            onAllowTopic={(row, topic) => {
+              void talk.allowTopic(row, topic).then((key) => {
+                if (key) setReplyKey(key);
+              });
+            }}
           />
         </ScrollView>
       ) : (
@@ -427,7 +439,7 @@ export function Stream({ talk, onOpenPresence, onSignOut }: { talk: Talk; onOpen
                         row.content ? <Formatted text={row.content} style={s.replySmall} /> : <Text style={s.replySmall}>{row.pending ? '…' : ''}</Text>
                       )}
                       {row.files.length > 0 ? <Text style={s.meta}>With {row.files.map((f) => f.name).join(', ')}</Text> : null}
-                      {row.role === 'assistant' ? <ReplyExtras row={row} busy={talk.busy} canRetry={row.key === lastMessageKey} onDecide={(id, confirm) => talk.decide(row.key, id, confirm)} onAllowPrivate={(r) => void talk.allowPrivate(r)} /> : null}
+                      {row.role === 'assistant' ? <ReplyExtras row={row} busy={talk.busy} canRetry={row.key === lastMessageKey} onDecide={(id, confirm) => talk.decide(row.key, id, confirm)} onAllowPrivate={(r) => void talk.allowPrivate(r)} onAllowTopic={(r, t) => void talk.allowTopic(r, t)} /> : null}
                     </>
                   ) : row.kind === 'memory' ? (
                     <View style={s.memchip}>
@@ -481,6 +493,7 @@ const s = StyleSheet.create({
   error: { color: c.clay, fontSize: 13 },
   gate: { borderColor: c.clay, borderWidth: 1, borderRadius: 10, padding: 9, gap: 8, backgroundColor: c.panel },
   gateText: { color: c.text, fontSize: 13 },
+  chipPlain: { borderColor: c.line, borderWidth: 1, borderRadius: 999, paddingVertical: 6, paddingHorizontal: 12, alignSelf: 'flex-start' },
   chipGold: { backgroundColor: c.gold, borderRadius: 999, paddingVertical: 6, paddingHorizontal: 12, alignSelf: 'flex-start' },
   chipGoldText: { color: '#1b1206', fontWeight: '600', fontSize: 12 },
   action: { alignSelf: 'stretch', borderColor: c.gold, borderWidth: 1, borderRadius: 12, backgroundColor: c.panel, padding: 10, gap: 5 },
