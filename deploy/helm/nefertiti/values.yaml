@@ -26,7 +26,8 @@ tolerations: []
 #   ELEVENLABS_API_KEY     voice
 #   OPENAI_API_KEY         search by meaning (embeddings of normal memories and items only)
 #   GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET
-#   SECRETS_KEY            passphrase that encrypts connector tokens in the database
+#   SECRETS_KEY            passphrase that encrypts memories, private items and connector tokens in the database.
+#                          Keep a copy apart from the backups; never change it once set (the server refuses to start)
 #   SETUP_TOKEN            code needed to claim a server that has no owner yet
 #   BACKUP_PASSPHRASE      encrypts the nightly backups; keep a copy somewhere else, they cannot be opened without it
 existingSecret: nefertiti

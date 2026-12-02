@@ -92,7 +92,8 @@ export function atlasRoutes(app: FastifyInstance, ctx: Ctx) {
    */
   async function seedPeople(userId: string) {
     const rows = await db
-      .select({ kind: items.kind, text: dsql<string>`left(${items.text}, 1500)` })
+      // The whole text is read and cut here, not in the query: a private item's text is stored encrypted.
+      .select({ kind: items.kind, text: items.text })
       .from(items)
       .where(and(eq(items.userId, userId), inArray(items.kind, ['email', 'event'])))
       .orderBy(desc(items.sourceUpdatedAt))
@@ -102,7 +103,7 @@ export function atlasRoutes(app: FastifyInstance, ctx: Ctx) {
     const known = await db.select({ name: entities.name, aliases: entities.aliases }).from(entities).where(eq(entities.userId, userId));
     const taken = known.flatMap((e) => [e.name, ...e.aliases]);
     let room = MAX_ENTITIES - known.length;
-    for (const name of peopleFromSources(rows, { ownerName: owner?.name })) {
+    for (const name of peopleFromSources(rows.map((r) => ({ kind: r.kind, text: r.text.slice(0, 1500) })), { ownerName: owner?.name })) {
       if (room <= 0) break;
       // Someone already on the map under part of this name (a "Dana" from memory, a renamed or hidden entry) is left as they are.
       if ((owner?.name && sameNameish(name, owner.name)) || taken.some((t) => sameNameish(name, t))) continue;

@@ -1,4 +1,5 @@
 import { boolean, doublePrecision, index, integer, jsonb, pgTable, primaryKey, text, timestamp, uniqueIndex, uuid, vector } from 'drizzle-orm/pg-core';
+import { maybeSealedText, sealedText } from '../atrest.ts';
 
 const createdAt = () => timestamp('created_at', { withTimezone: true }).notNull().defaultNow();
 
@@ -91,7 +92,8 @@ export const facts = pgTable(
     userId: uuid('user_id')
       .notNull()
       .references(() => users.id, { onDelete: 'cascade' }),
-    text: text('text').notNull(),
+    // Stored encrypted (see atrest.ts); read back as plain text.
+    text: sealedText('text').notNull(),
     subject: text('subject').notNull().default('You'),
     sensitivity: text('sensitivity', { enum: ['normal', 'private'] }).notNull().default('normal'),
     source: text('source').notNull(),
@@ -110,7 +112,7 @@ export const factHistory = pgTable('fact_history', {
     .notNull()
     .references(() => facts.id, { onDelete: 'cascade' }),
   change: text('change').notNull(),
-  previousText: text('previous_text'),
+  previousText: sealedText('previous_text'),
   createdAt: createdAt(),
 });
 
@@ -234,8 +236,11 @@ export const items = pgTable(
     // The source's own id: a note's path in the vault, a card's Trello id.
     externalId: text('external_id').notNull(),
     kind: text('kind', { enum: ['note', 'card', 'event', 'email'] }).notNull(),
-    title: text('title').notNull(),
-    text: text('text').notNull(),
+    // Title and text are stored encrypted when the item is private; `terms` then lets it still be found by word.
+    title: maybeSealedText('title').notNull(),
+    text: maybeSealedText('text').notNull(),
+    // Keyed hashes of the words of a private item (see blindTerms). Null for a normal item, which is searched as text.
+    terms: text('terms').array(),
     url: text('url'),
     place: text('place').notNull().default(''),
     sensitivity: text('sensitivity', { enum: ['normal', 'private'] }).notNull().default('normal'),
@@ -246,7 +251,7 @@ export const items = pgTable(
     // When it was last read for things worth remembering; read again only if the source changed since.
     learnedAt: timestamp('learned_at', { withTimezone: true }),
   },
-  (t) => [uniqueIndex('items_source_idx').on(t.connectorId, t.externalId), index('items_user_idx').on(t.userId, t.sourceUpdatedAt)],
+  (t) => [uniqueIndex('items_source_idx').on(t.connectorId, t.externalId), index('items_user_idx').on(t.userId, t.sourceUpdatedAt), index('items_terms_idx').using('gin', t.terms)],
 );
 
 // The Atlas: people, projects, topics, places and organisations, and what mentions them.

@@ -9,11 +9,12 @@ import { actions, connectors, conversations, entities, factHistory, facts, items
 import { isTimezone } from './proactive.ts';
 import { createFileStore, fileBlock, imageBudget, MAX_PROMPT_FILE_TEXT, pickImages, picturesBlock } from './files.ts';
 import { HttpError, type Ctx, type ReplySpeech } from './http.ts';
-import { classifySystem, Classification, EXTRACT_SYSTEM, Extraction, extractionPrompt, redact, selectFacts, tokens } from './memory.ts';
+import { classifySystem, Classification, EXTRACT_SYSTEM, Extraction, extractionPrompt, redact, relevance, selectFacts, tokens } from './memory.ts';
 import { persona, inferenceBlock, memoryBlock, sourcesBlock } from './persona.ts';
 import { addEntity, entityScope } from './routes-atlas.ts';
 import { closeInMeaning } from './routes-embed.ts';
 import { fuse } from './embed.ts';
+import { blindTerms } from './atrest.ts';
 import { filesByIds } from './routes-stream.ts';
 import { activeFacts, applyExtraction, inferencesFor, logCall, monthSpendUsd, toMessages } from './store.ts';
 import { forcedSkillBlock } from './skills.ts';
@@ -218,9 +219,27 @@ export function chatRoutes(app: FastifyInstance, ctx: Ctx) {
         const doc = dsql`to_tsvector('english', ${items.title} || ' ' || ${items.text})`;
         const query = dsql`to_tsquery('english', ${terms})`;
         found = await fromItems()
-          .where(and(eq(items.userId, user.id), dsql`${doc} @@ ${query}`))
+          .where(and(eq(items.userId, user.id), eq(items.sensitivity, 'normal'), dsql`${doc} @@ ${query}`))
           .orderBy(dsql`ts_rank(${doc}, ${query}) desc`, desc(items.sourceUpdatedAt))
           .limit(ITEM_LIMIT * 3);
+      }
+      // Private items are stored encrypted, so the database cannot search their text. It can say which ones hold
+      // any of the words asked about (a keyed-hash index); those are decrypted here and ranked by shared words.
+      const asked = tokens(recent.slice(-2).filter((m) => m.role === 'user').map((m) => m.content).join('\n'));
+      const hashes = blindTerms([...asked].slice(0, 24).join(' '));
+      if (hashes.length) {
+        const hidden = await fromItems()
+          .where(and(eq(items.userId, user.id), eq(items.sensitivity, 'private'), dsql`${items.terms} && ARRAY[${dsql.join(hashes.map((h) => dsql`${h}`), dsql`, `)}]::text[]`))
+          .orderBy(desc(items.sourceUpdatedAt))
+          .limit(200);
+        const ranked = hidden
+          .map((r) => ({ r, score: relevance(asked, { subject: r.i.title, text: r.i.text }) }))
+          .filter((x) => x.score > 0)
+          .sort((a, b) => b.score - a.score || b.r.i.sourceUpdatedAt.getTime() - a.r.i.sourceUpdatedAt.getTime())
+          .slice(0, ITEM_LIMIT * 3)
+          .map((x) => x.r);
+        const byId = new Map([...found, ...ranked].map((r) => [r.i.id, r]));
+        found = fuse(found.map((r) => r.i.id), ranked.map((r) => r.i.id)).map((id) => byId.get(id)!);
       }
       // Items close in meaning, mixed in with the keyword hits. Only normal items have a vector, and the check is
       // repeated here in case one was re-tagged in the last minute.
@@ -260,8 +279,10 @@ export function chatRoutes(app: FastifyInstance, ctx: Ctx) {
           .select({ title: items.title, place: items.place, dueAt: items.dueAt, done: items.done, sensitivity: items.sensitivity })
           .from(items)
           .where(and(eq(items.userId, user.id), eq(items.kind, 'card'), inArray(items.place, named)))
-          .orderBy(asc(items.place), asc(items.title))
+          .orderBy(asc(items.place))
           .limit(500);
+        // Sorted here, not in the query: a private card's title is stored encrypted.
+        onThem.sort((a, b) => a.place.localeCompare(b.place) || a.title.localeCompare(b.title));
         // The same gate as everything else: a private card is held back, and counted so the owner is told.
         // Only a card's title and list are read here, so a standing allowance covers it when one of those names the topic.
         const cards = onThem.filter(mayItem);

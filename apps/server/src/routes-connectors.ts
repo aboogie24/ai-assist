@@ -2,6 +2,7 @@ import { ConnectorInput, ConnectorPatch, type ConnectorInfo, type ConnectorsPage
 import { and, asc, desc, eq, gte, lt, notInArray, sql as dsql } from 'drizzle-orm';
 import { randomBytes } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
+import { blindTerms, sealText } from './atrest.ts';
 import { z } from 'zod';
 import { calendarEvent, cardPatch, eventPatch, mailLabels, newListTarget, pickCard, pickEvent, pickList, pickMail, rawEmail, readNewListTarget, zonedInstant, type ActionKind, type CardChangePayload, type CardPayload, type EmailChangePayload, type EmailPayload, type EventChangePayload, type EventPayload } from './actions.ts';
 import { createTrello, loadSecretsKey, scheduleWindow, SCHEDULE_LIMIT, whenOf, readVault, seal, SourceError, trelloFromEnv, unseal, vaultAvailable, type RawItem } from './connectors.ts';
@@ -105,16 +106,20 @@ export async function connectorRoutes(app: FastifyInstance, ctx: Ctx) {
           // The same filter as typed text: credentials out, sensitive topics tagged private.
           const text = redact(r.text);
           const title = redact(r.title).slice(0, 300) || '(untitled)';
+          const sensitivity = finalSensitivity(`${title}\n${text}`, 'You', row.defaultSensitivity);
+          // A private item is stored encrypted, with a word index that does not hold the words.
+          const hidden = sensitivity === 'private';
           return {
             userId: row.userId,
             connectorId: row.id,
             externalId: r.externalId.slice(0, 500),
             kind: r.kind,
-            title,
-            text,
+            title: hidden ? sealText(title) : title,
+            text: hidden ? sealText(text) : text,
+            terms: hidden ? blindTerms(`${title}\n${text}`) : null,
             url: r.url,
             place: r.place.slice(0, 300),
-            sensitivity: finalSensitivity(`${title}\n${text}`, 'You', row.defaultSensitivity),
+            sensitivity,
             dueAt: r.dueAt,
             done: r.done,
             sourceUpdatedAt: r.updatedAt,
@@ -129,6 +134,7 @@ export async function connectorRoutes(app: FastifyInstance, ctx: Ctx) {
             set: {
               title: dsql`excluded.title`,
               text: dsql`excluded.text`,
+              terms: dsql`excluded.terms`,
               url: dsql`excluded.url`,
               place: dsql`excluded.place`,
               sensitivity: dsql`excluded.sensitivity`,
@@ -314,7 +320,12 @@ export async function connectorRoutes(app: FastifyInstance, ctx: Ctx) {
   app.get<{ Querystring: { q?: string } }>('/items', async (req): Promise<ItemInfo[]> => {
     const user = await ctx.requireUser(req);
     const q = (req.query.q ?? '').trim().slice(0, 100);
-    const where = q ? and(eq(items.userId, user.id), dsql`(${items.title} || ' ' || ${items.text}) ilike ${'%' + q.replace(/[%_\\]/g, '\\$&') + '%'}`) : eq(items.userId, user.id);
+    // Normal items are searched as text. Private ones are stored encrypted, so they are found through their word
+    // index: whole words only, and every word typed has to be in the item.
+    const hashes = q ? blindTerms(q) : [];
+    const plain = dsql`(${items.sensitivity} = 'normal' and (${items.title} || ' ' || ${items.text}) ilike ${'%' + q.replace(/[%_\\]/g, '\\$&') + '%'})`;
+    const blind = hashes.length ? dsql`(${items.sensitivity} = 'private' and ${items.terms} @> ARRAY[${dsql.join(hashes.map((h) => dsql`${h}`), dsql`, `)}]::text[])` : dsql`false`;
+    const where = q ? and(eq(items.userId, user.id), dsql`(${plain} or ${blind})`) : eq(items.userId, user.id);
     const rows = await db
       .select({ i: items, source: connectors.name })
       .from(items)
