@@ -134,6 +134,17 @@ export function createMockProvider(): Provider {
         // Canned: one observation, so the daily look-over can be tested.
         const due = (req.prompt.match(/^- \[(?:card|event)\]/gm) ?? []).length;
         value = { nudges: due ? [{ title: `${due} ${due === 1 ? 'thing needs' : 'things need'} you in the next few days`, text: 'Mock observation: nothing has time set aside for it yet.' }] : [] };
+      } else if (req.purpose === 'tidy') {
+        // Canned: a group whose lines name different weekdays is a conflict; otherwise merge into its longest line.
+        const blocks = req.prompt.split(/^Group (\d+) /m).slice(1);
+        const groups: unknown[] = [];
+        for (let i = 0; i + 1 < blocks.length; i += 2) {
+          const lines = [...blocks[i + 1]!.matchAll(/^- \[[^\]]+\] (.+)$/gm)].map((m) => m[1]!);
+          const days = new Set(lines.flatMap((l) => l.match(/\b(?:Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)days?\b/gi) ?? []).map((d) => d.toLowerCase()));
+          if (days.size > 1) groups.push({ group: Number(blocks[i]), verdict: 'conflict', text: '' });
+          else groups.push({ group: Number(blocks[i]), verdict: 'merge', text: [...lines].sort((a, b) => b.length - a.length)[0] ?? '' });
+        }
+        value = { groups };
       } else if (req.purpose === 'entities') {
         // Canned: any capitalised word that appears at least twice becomes a topic.
         const counts = new Map<string, number>();

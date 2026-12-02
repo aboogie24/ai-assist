@@ -27,6 +27,7 @@ import { proactiveRoutes } from './routes-proactive.ts';
 import { chatRoutes } from './routes-chat.ts';
 import { connectorRoutes } from './routes-connectors.ts';
 import { memoryRoutes } from './routes-memory.ts';
+import { tidyRoutes } from './routes-tidy.ts';
 import { streamRoutes } from './routes-stream.ts';
 import { voiceRoutes } from './routes-voice.ts';
 import { createElevenLabs, createMockSpeech, type SpeechProvider } from './voice.ts';
@@ -231,6 +232,7 @@ export async function buildApp({ db, sql, env }: { db: Db; sql: Sql; env: Env })
 
   chatRoutes(app, ctx);
   memoryRoutes(app, ctx);
+  tidyRoutes(app, ctx);
   streamRoutes(app, ctx);
   voiceRoutes(app, ctx);
   await connectorRoutes(app, ctx);

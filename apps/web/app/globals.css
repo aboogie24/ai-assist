@@ -91,6 +91,11 @@ h2 { font-family: var(--serif); font-weight: 500; font-size: 17px; color: var(--
   border: 1px solid var(--line); border-radius: 10px; padding: 7px 10px; background: var(--panel);
 }
 .gate, .undo { border-color: var(--clay); }
+.fact.tidy { align-items: flex-start; }
+.fact.tidy.done { align-items: center; }
+.tidy-line { display: flex; gap: 10px; align-items: center; justify-content: space-between; margin-top: 6px; padding-left: 10px; border-left: 2px solid var(--line); }
+.tidy-new { margin-top: 8px; padding-left: 10px; border-left: 2px solid var(--gold); }
+.src-inline { color: var(--muted); font-size: 12px; }
 .gate-choices { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
 .memchip { border-left: 2px solid var(--gold); }
 .memchip b { color: var(--gold); font-weight: 500; }

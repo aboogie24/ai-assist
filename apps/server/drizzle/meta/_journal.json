@@ -113,6 +113,13 @@
       "when": 1796209471765,
       "tag": "0015_sleepy_risque",
       "breakpoints": true
+    },
+    {
+      "idx": 16,
+      "version": "7",
+      "when": 1796211139465,
+      "tag": "0016_equal_stellaris",
+      "breakpoints": true
     }
   ]
 }
