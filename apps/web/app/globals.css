@@ -63,7 +63,8 @@ input:focus { outline: none; border-color: var(--gold); }
 /* ---------- Phase 1: signed-in app ---------- */
 [hidden] { display: none !important; }
 h2 { font-family: var(--serif); font-weight: 500; font-size: 17px; color: var(--gold); margin: 26px 0 6px; }
-.app { height: 100dvh; display: flex; flex-direction: column; max-width: 860px; margin: 0 auto; }
+/* Every lens takes the whole window. */
+.app { height: 100dvh; display: flex; flex-direction: column; }
 .bar { display: flex; align-items: center; gap: 12px; padding: 12px 16px; border-bottom: 1px solid var(--line); flex: none; }
 .orb.small { width: 28px; height: 28px; box-shadow: 0 0 14px rgba(219, 169, 74, 0.35); }
 .tabs { margin-left: auto; display: flex; gap: 4px; background: var(--panel2); border-radius: 999px; padding: 3px; }
@@ -75,7 +76,8 @@ h2 { font-family: var(--serif); font-weight: 500; font-size: 17px; color: var(--
 .chat { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .thread { flex: 1; overflow-y: auto; padding: 20px 16px; display: flex; flex-direction: column; gap: 14px; }
 .empty { margin: auto; text-align: center; display: flex; flex-direction: column; gap: 10px; align-items: center; }
-.msg { display: flex; flex-direction: column; gap: 5px; max-width: 86%; }
+/* A bubble stops at a width that is still comfortable to read, however wide the window is. */
+.msg { display: flex; flex-direction: column; gap: 5px; max-width: min(86%, 980px); }
 .msg.user { align-self: flex-end; align-items: flex-end; }
 .msg.assistant { align-self: flex-start; align-items: flex-start; }
 .bubble { padding: 10px 14px; border-radius: 16px; white-space: pre-wrap; overflow-wrap: anywhere; }
@@ -233,12 +235,12 @@ ol.steps { margin: 4px 0 10px; padding-left: 20px; display: flex; flex-direction
 ol.steps code { overflow-wrap: anywhere; }
 
 /* Atlas */
-.atlas { max-width: 1200px; margin: 0 auto; padding: 18px 20px 40px; }
+.atlas { padding: 18px 20px 40px; }
 .atlas-head { display: flex; gap: 16px; justify-content: space-between; align-items: flex-end; flex-wrap: wrap; }
 .atlas-head h1 { margin: 0 0 4px; }
 .atlas-head .hint { max-width: 520px; margin: 0; }
 .atlas-body { display: flex; gap: 16px; align-items: flex-start; margin-top: 12px; flex-wrap: wrap; }
-.atlas-map { flex: 3 1 520px; min-width: 0; border: 1px solid var(--line); border-radius: 16px; background: radial-gradient(circle at 50% 45%, var(--panel2), var(--bg) 75%); }
+.atlas-map { flex: 3 1 520px; min-width: 0; max-height: calc(100dvh - 230px); border: 1px solid var(--line); border-radius: 16px; background: radial-gradient(circle at 50% 45%, var(--panel2), var(--bg) 75%); }
 .atlas-side { flex: 1 1 300px; max-width: 420px; border: 1px solid var(--line); border-radius: 16px; padding: 14px; max-height: 76vh; overflow: auto; }
 .atlas-side h2 { font-size: 14px; margin: 14px 0 6px; }
 .atlas-name { display: flex; gap: 6px; margin-bottom: 8px; }
@@ -330,7 +332,6 @@ a.chip { text-decoration: none; }
 .bar .btn { white-space: nowrap; }
 
 /* Conversations down the side of the Stream */
-.app.wide { max-width: 1120px; }
 .pane.with-chats { flex-direction: row; }
 .pane.with-chats > .pane { min-width: 0; }
 .chats { width: 250px; flex: none; display: flex; flex-direction: column; gap: 6px; padding: 12px 10px; border-right: 1px solid var(--line); min-height: 0; }
@@ -430,3 +431,51 @@ a.chip { text-decoration: none; }
 .skill-form input { background: var(--panel2); border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; width: 100%; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
 .skill-form input:focus { outline: none; border-color: var(--gold); }
 .profile code { font: 0.9em ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--text); }
+
+/* ---------- The Schedule: a string of days ---------- */
+.sched { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.sched-tools { display: flex; align-items: center; gap: 8px; padding: 8px 16px; flex: none; flex-wrap: wrap; }
+.sched-tools .chip { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); background: none; }
+.sched-tools .chip.lit { color: var(--text); background: var(--panel2); }
+.sched-tools .chip.gold { color: #1b1206; background: var(--gold); }
+.sched-tools .chip i, .sched-kind i { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
+.sched-readout { margin-left: auto; font-size: 13px; color: var(--muted); }
+.sched-readout b { color: var(--text); font-family: var(--serif); font-weight: 500; font-size: 15px; }
+.sched-stage { flex: 1; min-height: 0; position: relative; display: flex; }
+.sched-svg { flex: 1; min-width: 0; min-height: 0; display: block; touch-action: none; cursor: grab; user-select: none; -webkit-user-select: none; }
+.sched-svg:active { cursor: grabbing; }
+.sched-svg [data-id], .sched-svg [data-act] { cursor: pointer; }
+.sched-svg text { font-family: var(--sans); fill: var(--text); }
+.sched-svg .halo { paint-order: stroke; stroke: var(--bg); stroke-width: 4px; stroke-linejoin: round; }
+.sched-svg .picked { font-weight: 700; }
+.sched-svg .done { text-decoration: line-through; }
+.sched-svg .string { fill: none; stroke: var(--gold); stroke-linecap: round; }
+.sched-svg .spoke { stroke: var(--line); stroke-width: 1; opacity: 0.7; }
+.sched-svg .day { font-size: 10.5px; letter-spacing: 1.2px; fill: var(--muted); }
+.sched-svg .day.today { fill: var(--gold); font-weight: 700; }
+.sched-svg .foot { font-size: 12px; fill: var(--muted); }
+.sched-svg .pulse { animation: sched-pulse 2.4s ease-in-out infinite; }
+@keyframes sched-pulse { 50% { opacity: 0.35; } }
+@media (prefers-reduced-motion: reduce) { .sched-svg .pulse { animation: none; } }
+.sched-note { position: absolute; left: 50%; top: 42%; transform: translate(-50%, -50%); text-align: center; max-width: 380px; margin: 0; padding: 0 16px; }
+.sched-list { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; list-style: none; }
+.sched-card {
+  position: absolute; right: 16px; bottom: 16px; width: 300px; background: var(--panel); border: 1px solid var(--line); border-radius: 16px;
+  padding: 16px; display: flex; flex-direction: column; gap: 8px; box-shadow: 0 12px 40px rgba(0, 0, 0, 0.5);
+}
+.sched-card h2 { font-size: 20px; line-height: 1.25; color: var(--text); margin: 0; padding-right: 18px; overflow-wrap: anywhere; }
+.sched-card p { margin: 0; }
+.sched-card p.when { font-size: 14px; }
+.sched-card .chips { margin: 2px 0; }
+.sched-kind { font-size: 11px; letter-spacing: 0.1em; text-transform: uppercase; display: flex; align-items: center; gap: 6px; }
+.sched-x { position: absolute; top: 8px; right: 10px; background: none; border: 0; color: var(--muted); font-size: 18px; cursor: pointer; }
+@media (max-width: 639px) {
+  .sched-card { left: 10px; right: 10px; width: auto; bottom: 10px; }
+  .sched-readout { margin-left: 0; }
+}
+/* Four lenses in the bar: on the narrowest phones the orb alone opens Ask, and the tabs sit closer. */
+@media (max-width: 430px) {
+  .bar { gap: 8px; padding-left: 10px; padding-right: 10px; }
+  .bar .kbd { display: none; }
+  .tabs button { padding: 5px 8px; }
+}

@@ -429,6 +429,10 @@ export const ItemInfo = z.object({
 });
 export type ItemInfo = z.infer<typeof ItemInfo>;
 
+/** Something with a date, for the Schedule. An all-day event belongs to a calendar day (`day`), not to an instant. */
+export const ScheduleItem = ItemInfo.extend({ dueAt: z.string(), endAt: z.string().nullable(), allDay: z.boolean(), day: z.string().nullable() });
+export type ScheduleItem = z.infer<typeof ScheduleItem>;
+
 // ---------- Phase 4: the Atlas ----------
 
 export const EntityKind = z.enum(['person', 'project', 'topic', 'place', 'org']);
@@ -752,6 +756,8 @@ export function createClient(opts: ClientOptions) {
     cancelAction: (id: string) => call(Action, 'POST', `/actions/${id}/cancel`),
     trelloBoards: (id: string) => call(z.array(TrelloBoardChoice), 'GET', `/connectors/${id}/boards`),
     items: (q?: string) => call(z.array(ItemInfo), 'GET', `/items${q ? `?q=${encodeURIComponent(q)}` : ''}`),
+    /** Events and cards with a date between two instants, soonest first. */
+    schedule: (from: Date, to: Date) => call(z.array(ScheduleItem), 'GET', `/schedule?from=${encodeURIComponent(from.toISOString())}&to=${encodeURIComponent(to.toISOString())}`),
 
     atlas: () => call(Atlas, 'GET', '/atlas'),
     /** Asks the model to look for new people, projects and topics, then re-links everything. */
