@@ -1,5 +1,5 @@
 import { ChatInput, type ChatEvent } from '@ai-assist/core';
-import { decide, describeProviderError, type TaskClass } from '@ai-assist/router';
+import { decide, describeProviderError, type ChatTurn, type ImagePart, type TaskClass } from '@ai-assist/router';
 import { and, asc, desc, eq, gt, inArray, isNull, sql as dsql } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
 import { actionsPrompt, claimsCard, extractProposals, NO_CARD_NOTE, proposalNote, withoutProposal, type ActionKind, type ActionPayload } from './actions.ts';
@@ -7,7 +7,7 @@ import { itemsBlock, namedPlaces, ROSTER_LIMIT, rosterBlock, searchTerms, Source
 import { WEEK_INSTRUCTIONS } from './atlas.ts';
 import { actions, connectors, conversations, factHistory, facts, items, messages, users } from './db/schema.ts';
 import { isTimezone } from './proactive.ts';
-import { fileBlock, MAX_PROMPT_FILE_TEXT } from './files.ts';
+import { createFileStore, fileBlock, imageBudget, MAX_PROMPT_FILE_TEXT, pickImages, picturesBlock } from './files.ts';
 import { HttpError, type Ctx, type ReplySpeech } from './http.ts';
 import { classifySystem, Classification, EXTRACT_SYSTEM, Extraction, extractionPrompt, redact, selectFacts, tokens } from './memory.ts';
 import { persona, inferenceBlock, memoryBlock, sourcesBlock } from './persona.ts';
@@ -25,6 +25,7 @@ const BRIEF_RECENT_LIMIT = 10;
 
 export function chatRoutes(app: FastifyInstance, ctx: Ctx) {
   const { db, env } = ctx;
+  const fileStore = createFileStore(env.filesDir);
 
   app.get('/conversations', async (req) => {
     const user = await ctx.requireUser(req);
@@ -325,25 +326,36 @@ export function chatRoutes(app: FastifyInstance, ctx: Ctx) {
       .join('\n\n');
 
     // ----- files: the text of anything attached goes in front of the message it came with, newest first for the budget -----
+    // Images (PNG, JPEG, GIF, WebP) go as pictures beside that text. Unlike file text, a picture has not been
+    // through `redact` and cannot be: it reaches the model provider exactly as the owner attached it.
     const attachedIds = [...new Set(recent.flatMap((m) => m.fileIds))];
     const attachedRows = new Map((await filesByIds(db, user.id, attachedIds)).map((f) => [f.id, f]));
     const fileText = new Map<string, string>();
+    const fileImages = new Map<string, ImagePart[]>();
     let fileBudget = MAX_PROMPT_FILE_TEXT;
+    const imagesLeft = imageBudget();
     for (const m of [...recent].reverse()) {
       const rows = m.fileIds.map((id) => attachedRows.get(id)).filter((f) => f !== undefined);
       if (rows.length === 0) continue;
-      const { block, used } = fileBlock(rows, fileBudget);
+      const { images, notes: imageNotes } = await pickImages(rows, imagesLeft, fileStore.read);
+      const { block, used } = fileBlock(rows, fileBudget, imageNotes);
       fileBudget -= used;
       fileText.set(m.id, block);
+      if (images.length) fileImages.set(m.id, images);
     }
+    // She is told in her instructions that pictures are in front of her: see picturesBlock for why that is needed.
+    const picturesSent = [...fileImages.values()].reduce((n, list) => n + list.length, 0);
+    const systemForReply = [system, picturesBlock(picturesSent, fileImages.get(recent[recent.length - 1]?.id ?? '')?.length ?? 0)].filter(Boolean).join('\n\n');
     // What became of anything she proposed earlier in this conversation, so she does not propose it twice or claim it was done.
     const earlier = recent.length ? await db.select().from(actions).where(inArray(actions.messageId, recent.map((m) => m.id))) : [];
     const notes = new Map<string, string>();
     for (const a of earlier) notes.set(a.messageId, [notes.get(a.messageId), proposalNote(a.kind, a.payload as ActionPayload, a.status, a.result)].filter(Boolean).join('\n'));
-    const modelMessages = recent.map((m) => ({
-      role: m.role,
-      content: [fileText.get(m.id), m.content, notes.get(m.id)].filter(Boolean).join('\n\n'),
-    }));
+    const modelMessages: ChatTurn[] = recent.map((m) => {
+      const text = [fileText.get(m.id), m.content, notes.get(m.id)].filter(Boolean).join('\n\n');
+      const images = fileImages.get(m.id);
+      // Pictures first, then the words about them: the order the API's guidance asks for.
+      return { role: m.role, content: images ? [...images, { type: 'text', text }] : text };
+    });
 
     // ----- from here on the response is a stream -----
     reply.hijack();
@@ -375,7 +387,7 @@ export function chatRoutes(app: FastifyInstance, ctx: Ctx) {
       const result = await provider.stream({
         model: choice.model,
         effort: choice.effort,
-        system,
+        system: systemForReply,
         messages: modelMessages,
         signal: abort.signal,
         // The proposal block, if she writes one, is held back from the screen and turned into a card below.
