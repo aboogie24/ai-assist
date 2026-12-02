@@ -40,6 +40,16 @@ export async function loadSecretsKey(fromEnv: string, filesDir: string): Promise
   return key;
 }
 
+/** The key this server made for itself before SECRETS_KEY was set, if there is one. Never creates it. */
+export async function readKeyFile(filesDir: string): Promise<Buffer | null> {
+  try {
+    const hex = (await readFile(path.join(filesDir, '.secrets-key'), 'utf8')).trim();
+    return /^[0-9a-f]{64}$/.test(hex) ? Buffer.from(hex, 'hex') : null;
+  } catch {
+    return null;
+  }
+}
+
 export function seal(key: Buffer, plain: string): string {
   const iv = randomBytes(12);
   const cipher = createCipheriv('aes-256-gcm', key, iv);

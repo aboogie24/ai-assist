@@ -30,6 +30,9 @@ import { memoryRoutes } from './routes-memory.ts';
 import { tidyRoutes } from './routes-tidy.ts';
 import { embedRoutes } from './routes-embed.ts';
 import { pickEmbedder } from './embed.ts';
+import { setAtRestKey } from './atrest.ts';
+import { prepareAtRest } from './atrest-start.ts';
+import { loadSecretsKey, readKeyFile } from './connectors.ts';
 import { streamRoutes } from './routes-stream.ts';
 import { voiceRoutes } from './routes-voice.ts';
 import { createElevenLabs, createMockSpeech, type SpeechProvider } from './voice.ts';
@@ -52,6 +55,10 @@ export async function buildApp({ db, sql, env }: { db: Db; sql: Sql; env: Env })
   const hops = Math.max(0, Math.floor(env.trustProxyHops) || 0);
   // Hop 0 is whoever connected to this server directly (the web app); each further hop is one address back in the header.
   const app = Fastify({ logger: true, trustProxy: hops > 0 ? (_address: string, hop: number) => hop < hops : false });
+  // Before any query: memory text is stored encrypted, and the key has to be the one it was encrypted with.
+  const atRestKey = await loadSecretsKey(env.secretsKey, env.filesDir);
+  setAtRestKey(atRestKey);
+  await prepareAtRest(sql, { info: (msg) => app.log.info(msg) }, { key: atRestKey, oldKey: env.secretsKey ? await readKeyFile(env.filesDir) : null });
   await app.register(cookie);
   await app.register(multipart, { limits: { fileSize: env.maxUploadMb * 1024 * 1024, files: 1 } });
 
