@@ -122,7 +122,7 @@ export const modelCalls = pgTable(
     userId: uuid('user_id')
       .notNull()
       .references(() => users.id, { onDelete: 'cascade' }),
-    purpose: text('purpose', { enum: ['chat', 'classify', 'extract', 'transcribe', 'speak', 'entities', 'nudge', 'tidy'] }).notNull(),
+    purpose: text('purpose', { enum: ['chat', 'classify', 'extract', 'transcribe', 'speak', 'entities', 'nudge', 'tidy', 'learn'] }).notNull(),
     provider: text('provider').notNull(),
     model: text('model').notNull(),
     taskClass: text('task_class', { enum: ['deep', 'general', 'quick'] }),
@@ -157,6 +157,8 @@ export const files = pgTable(
     size: integer('size').notNull(),
     // Extracted text, after the filter layer. Null when the file type cannot be read yet (images, for example).
     text: text('text'),
+    // When it was last read for things worth remembering. Only ever at the owner's asking.
+    learnedAt: timestamp('learned_at', { withTimezone: true }),
     createdAt: createdAt(),
   },
   (t) => [index('files_user_idx').on(t.userId, t.createdAt)],
@@ -171,7 +173,7 @@ export const connectors = pgTable('connectors', {
   kind: text('kind', { enum: ['obsidian', 'trello', 'gcal', 'gmail'] }).notNull(),
   name: text('name').notNull(),
   // `write` is true once the owner has granted this connection permission to change things, not only read.
-  config: jsonb('config').$type<{ boards?: { id: string; name: string }[]; write?: boolean; /** Gmail: the wider permission to file mail was granted too. */ modify?: boolean }>().notNull().default({}),
+  config: jsonb('config').$type<{ boards?: { id: string; name: string }[]; write?: boolean; /** The owner let her read new items from here each night for things worth remembering. */ learn?: boolean; /** Gmail: the wider permission to file mail was granted too. */ modify?: boolean }>().notNull().default({}),
   // Keys and tokens, encrypted with the server's secrets key. Never returned by the API.
   secret: text('secret'),
   // What everything from this source is tagged unless the filter layer finds a reason to mark it private.
@@ -241,6 +243,8 @@ export const items = pgTable(
     done: boolean('done').notNull().default(false),
     sourceUpdatedAt: timestamp('source_updated_at', { withTimezone: true }).notNull(),
     syncedAt: timestamp('synced_at', { withTimezone: true }).notNull().defaultNow(),
+    // When it was last read for things worth remembering; read again only if the source changed since.
+    learnedAt: timestamp('learned_at', { withTimezone: true }),
   },
   (t) => [uniqueIndex('items_source_idx').on(t.connectorId, t.externalId), index('items_user_idx').on(t.userId, t.sourceUpdatedAt)],
 );
@@ -376,12 +380,18 @@ export const memorySuggestions = pgTable(
       .references(() => users.id, { onDelete: 'cascade' }),
     // The ids of the memories in the set, sorted and joined.
     key: text('key').notNull(),
-    kind: text('kind', { enum: ['merge', 'condense', 'conflict'] }).notNull(),
+    // "learn": a new memory found in a file or a connected source. It has no memories in its set yet.
+    kind: text('kind', { enum: ['merge', 'condense', 'conflict', 'learn'] }).notNull(),
     factIds: jsonb('fact_ids').$type<string[]>().notNull(),
     // The one memory that would replace them. Empty for a conflict, where the owner picks which is true.
     text: text('text').notNull().default(''),
     // "rule": the same words, settled on this server. "model": a model read the set (normal memories only).
     foundBy: text('found_by', { enum: ['rule', 'model'] }).notNull(),
+    // For "learn": who the new memory is about, its tag, where it was found and the words it rests on.
+    subject: text('subject').notNull().default('You'),
+    sensitivity: text('sensitivity', { enum: ['normal', 'private'] }).notNull().default('normal'),
+    source: jsonb('source').$type<{ kind: 'file' | 'note' | 'card' | 'event' | 'email'; id: string; title: string; from: string }>(),
+    quote: text('quote').notNull().default(''),
     status: text('status', { enum: ['open', 'accepted', 'dismissed'] }).notNull().default('open'),
     // What accepting it did, so it can be undone: the memory that was kept and what it said before.
     applied: jsonb('applied').$type<{ keptId: string; previousText: string; removedIds: string[] }>(),

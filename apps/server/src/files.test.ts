@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { cleanName, extractText, fileBlock, imageBudget, MAX_IMAGE_BYTES, MAX_PROMPT_IMAGES, pickImages, picturesBlock, sniffImage, type FileRow } from './files.ts';
 
-const row = (name: string, text: string | null): FileRow => ({ id: name, userId: 'u', name, mime: 'text/plain', size: 1, text, createdAt: new Date() });
+const row = (name: string, text: string | null): FileRow => ({ id: name, userId: 'u', name, mime: 'text/plain', size: 1, text, learnedAt: null, createdAt: new Date() });
 
 test('cleanName drops path parts and control characters', () => {
   assert.equal(cleanName('../../etc/passwd'), 'passwd');
@@ -63,7 +63,7 @@ const webp = (w: number, h: number) => {
   b.writeUIntLE(h - 1, 27, 3);
   return b;
 };
-const image = (name: string, bytes: Buffer, mime = 'image/png'): FileRow => ({ id: name, userId: 'u', name, mime, size: bytes.length, text: null, createdAt: new Date() });
+const image = (name: string, bytes: Buffer, mime = 'image/png'): FileRow => ({ id: name, userId: 'u', name, mime, size: bytes.length, text: null, learnedAt: null, createdAt: new Date() });
 const reader = (files: Record<string, Buffer>) => async (id: string) => {
   const buf = files[id];
   if (!buf) throw new Error('missing');

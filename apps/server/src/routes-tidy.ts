@@ -1,9 +1,10 @@
 import type { TidyPage, TidySuggestion } from '@ai-assist/core';
-import { and, desc, eq, inArray, isNull } from 'drizzle-orm';
+import { and, desc, eq, inArray, isNull, sql as dsql } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import { factHistory, facts, memorySuggestions, users } from './db/schema.ts';
+import { connectors, factHistory, facts, files, items, memorySuggestions, users } from './db/schema.ts';
 import { HttpError, type Ctx } from './http.ts';
+import { fromLearned, Learned, LEARN_SYSTEM, learnPrompt, type LearnSource } from './learn.ts';
 import { finalSensitivity, redact } from './memory.ts';
 import { localTime } from './proactive.ts';
 import { activeFacts, logCall, monthSpendUsd } from './store.ts';
@@ -17,6 +18,8 @@ const MAX_NEW = 10;
 /** Sets shown to the model in one look. */
 const MAX_FOR_MODEL = 12;
 const UNDO_MS = 86_400_000;
+/** New or changed items read for memories in one night, across every source the owner switched this on for. */
+const LEARN_ITEMS = 12;
 
 type Row = typeof memorySuggestions.$inferSelect;
 
@@ -47,6 +50,10 @@ export function tidyRoutes(app: FastifyInstance, ctx: Ctx) {
       text: r.text,
       foundBy: r.foundBy,
       status: r.status === 'accepted' ? 'accepted' : 'open',
+      subject: r.subject,
+      sensitivity: r.sensitivity,
+      source: r.source ?? null,
+      quote: r.quote,
       facts: r.factIds.flatMap((id) => {
         const f = byId.get(id);
         return f ? [{ id: f.id, text: f.text, subject: f.subject, sensitivity: f.sensitivity, updatedAt: f.updatedAt.toISOString() }] : [];
@@ -105,6 +112,49 @@ export function tidyRoutes(app: FastifyInstance, ctx: Ctx) {
     return added;
   }
 
+  /**
+   * Reads sources for things worth remembering and files each finding as a suggestion. One model call.
+   * The caller decides what may be read: a file the owner pointed at, or items from a source they switched on.
+   */
+  async function learn(userId: string, sources: LearnSource[]): Promise<number> {
+    const readable = sources.filter((s) => s.text.trim().length >= 40);
+    if (!readable.length || !ctx.provider) return 0;
+    if (env.monthlyBudgetUsd > 0 && (await monthSpendUsd(db, userId)) >= env.monthlyBudgetUsd) throw new HttpError(409, 'budget_spent', 'The monthly budget is used up, so I did not read it.');
+    const all = await activeFacts(db, userId);
+    // Only normal memories are shown, to avoid repeats; a private one is never sent to help with this.
+    const existing = all.filter((f) => f.sensitivity === 'normal').slice(0, 150);
+    const model = env.models.general;
+    const result = await ctx.provider.json({ purpose: 'learn', model: model.model, effort: model.effort, system: LEARN_SYSTEM, prompt: learnPrompt({ sources: readable, existing, today: new Date().toISOString().slice(0, 10) }), schema: Learned });
+    await logCall(db, { userId, purpose: 'learn', provider: ctx.provider.name, model: result.model, taskClass: 'general', usage: result.usage, factIds: existing.map((f) => f.id), privateSent: readable.filter((s) => s.private).length, itemsSent: readable.length });
+    let added = 0;
+    for (const f of fromLearned(readable, result.value?.facts ?? [], all.map((x) => x.text), redact)) {
+      const made = await db
+        .insert(memorySuggestions)
+        .values({ userId, key: f.key, kind: 'learn', factIds: [], text: f.text, foundBy: 'model', subject: f.subject, sensitivity: f.sensitivity, source: f.source, quote: f.quote })
+        .onConflictDoNothing()
+        .returning({ id: memorySuggestions.id });
+      added += made.length;
+    }
+    return added;
+  }
+
+  /** The nightly read of sources the owner switched learning on for: what is new or changed since it was last read. */
+  async function learnFromSources(userId: string) {
+    const on = (await db.select().from(connectors).where(eq(connectors.userId, userId))).filter((c) => c.config.learn);
+    if (!on.length) return;
+    const names = new Map(on.map((c) => [c.id, c.name]));
+    const fresh = await db
+      .select()
+      .from(items)
+      .where(and(eq(items.userId, userId), inArray(items.connectorId, [...names.keys()]), dsql`(${items.learnedAt} is null or ${items.learnedAt} < ${items.sourceUpdatedAt})`))
+      .orderBy(desc(items.sourceUpdatedAt))
+      .limit(LEARN_ITEMS);
+    if (!fresh.length) return;
+    // Marked first, so an item is read once per version whatever happens to the call.
+    await db.update(items).set({ learnedAt: new Date() }).where(inArray(items.id, fresh.map((i) => i.id)));
+    await learn(userId, fresh.map((i) => ({ kind: i.kind, id: i.id, title: i.title, from: names.get(i.connectorId) ?? 'a connected source', text: `${i.title}\n${i.place}\n${i.text}`, private: i.sensitivity === 'private' })));
+  }
+
   async function run(userId: string, day: string) {
     if (running) return;
     running = true;
@@ -112,6 +162,7 @@ export function tidyRoutes(app: FastifyInstance, ctx: Ctx) {
       // Marked first, so whatever happens it is tried once a day and never loops on a failure.
       await db.update(users).set({ lastTidyDay: day }).where(eq(users.id, userId));
       await look(userId);
+      await learnFromSources(userId).catch((err) => app.log.warn({ err }, 'learning from sources failed'));
     } finally {
       running = false;
     }
@@ -140,6 +191,15 @@ export function tidyRoutes(app: FastifyInstance, ctx: Ctx) {
     const row = await own(user.id, req.params.id);
     if (row.status !== 'open') throw new HttpError(409, 'decided', 'That one was already decided.');
     const { keep } = z.object({ keep: z.string().optional() }).parse(req.body ?? {});
+    if (row.kind === 'learn') {
+      // A new memory, in the owner's name: they read it and said yes.
+      await db.transaction(async (tx) => {
+        const [made] = await tx.insert(facts).values({ userId: user.id, text: row.text, subject: row.subject, sensitivity: row.sensitivity, source: row.source?.kind === 'file' ? 'file' : 'source' }).returning();
+        await tx.insert(factHistory).values({ factId: made!.id, change: `Found in ${row.source ? `"${row.source.title.slice(0, 80)}" (${row.source.from})` : 'a source'}, accepted by you` });
+        await tx.update(memorySuggestions).set({ status: 'accepted', decidedAt: new Date(), applied: { keptId: made!.id, previousText: '', removedIds: [] } }).where(eq(memorySuggestions.id, row.id));
+      });
+      return page(user.id);
+    }
     const set = await db.select().from(facts).where(and(eq(facts.userId, user.id), inArray(facts.id, row.factIds), isNull(facts.deletedAt)));
     if (set.length !== row.factIds.length) {
       await db.delete(memorySuggestions).where(eq(memorySuggestions.id, row.id));
@@ -187,6 +247,14 @@ export function tidyRoutes(app: FastifyInstance, ctx: Ctx) {
     await db.transaction(async (tx) => {
       const now = new Date();
       const [kept] = await tx.select().from(facts).where(and(eq(facts.id, did.keptId), eq(facts.userId, user.id))).limit(1);
+      if (row.kind === 'learn') {
+        if (kept && !kept.deletedAt) {
+          await tx.update(facts).set({ deletedAt: now }).where(eq(facts.id, kept.id));
+          await tx.insert(factHistory).values({ factId: kept.id, change: 'Forgotten: you undid accepting it' });
+        }
+        await tx.update(memorySuggestions).set({ status: 'dismissed', decidedAt: now, applied: null }).where(eq(memorySuggestions.id, row.id));
+        return;
+      }
       // Only put the old wording back if the owner has not edited it since.
       if (kept && !kept.deletedAt && kept.text !== did.previousText && (row.kind === 'conflict' || kept.text === row.text)) {
         await tx.update(facts).set({ text: did.previousText, updatedAt: now }).where(eq(facts.id, kept.id));
@@ -198,6 +266,19 @@ export function tidyRoutes(app: FastifyInstance, ctx: Ctx) {
       }
       await tx.update(memorySuggestions).set({ status: 'dismissed', decidedAt: now, applied: null }).where(eq(memorySuggestions.id, row.id));
     });
+    return page(user.id);
+  });
+
+  // The owner points at one file: that is their say-so to read it. Findings arrive as suggestions like the rest.
+  app.post<{ Params: { id: string } }>('/files/:id/learn', async (req): Promise<TidyPage> => {
+    const user = await ctx.requireUser(req);
+    if (!/^[0-9a-f-]{36}$/i.test(req.params.id)) throw new HttpError(404, 'not_found', 'No such file.');
+    const [file] = await db.select().from(files).where(and(eq(files.id, req.params.id), eq(files.userId, user.id))).limit(1);
+    if (!file) throw new HttpError(404, 'not_found', 'No such file.');
+    if (!file.text?.trim()) throw new HttpError(409, 'unreadable', 'I cannot read the text of that file.');
+    if (!ctx.provider) throw new HttpError(409, 'no_model', 'No model is connected.');
+    await db.update(files).set({ learnedAt: new Date() }).where(eq(files.id, file.id));
+    await learn(user.id, [{ kind: 'file', id: file.id, title: file.name, from: 'a file you uploaded', text: file.text, private: false }]);
     return page(user.id);
   });
 

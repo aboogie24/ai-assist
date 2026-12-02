@@ -134,6 +134,17 @@ export function createMockProvider(): Provider {
         // Canned: one observation, so the daily look-over can be tested.
         const due = (req.prompt.match(/^- \[(?:card|event)\]/gm) ?? []).length;
         value = { nudges: due ? [{ title: `${due} ${due === 1 ? 'thing needs' : 'things need'} you in the next few days`, text: 'Mock observation: nothing has time set aside for it yet.' }] : [] };
+      } else if (req.purpose === 'learn') {
+        // Canned: each sentence that says someone "is" or "prefers" something becomes a fact, quoted as written.
+        // A sentence with "ungrounded" in it is returned with a made-up quote, to test that it is thrown away.
+        const found: unknown[] = [];
+        for (const m of req.prompt.matchAll(/<source number="(\d+)"[^>]*>\n([\s\S]*?)\n<\/source>/g)) {
+          for (const s of (m[2]!.match(/[^.!?\n]+[.!?]/g) ?? []).map((x) => x.trim()).filter((x) => /\b(is|prefers|will)\b/.test(x)).slice(0, 3)) {
+            const who = /^([A-Z][a-z]+) (?:is|prefers|will)\b/.exec(s)?.[1];
+            found.push({ source: Number(m[1]), text: s, subject: who && !['The', 'This', 'It', 'There'].includes(who) ? who : 'You', sensitivity: 'normal', quote: /ungrounded/.test(s) ? 'words that are not in the document' : s });
+          }
+        }
+        value = { facts: found };
       } else if (req.purpose === 'tidy') {
         // Canned: a group whose lines name different weekdays is a conflict; otherwise merge into its longest line.
         const blocks = req.prompt.split(/^Group (\d+) /m).slice(1);

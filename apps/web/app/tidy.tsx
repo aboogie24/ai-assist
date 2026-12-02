@@ -8,7 +8,9 @@ const TITLE: Record<TidySuggestion['kind'], string> = {
   merge: 'These say the same thing',
   condense: 'These old ones could be said in fewer words',
   conflict: 'These cannot both be true',
+  learn: 'Worth remembering?',
 };
+const KIND: Record<string, string> = { file: 'file', note: 'note', card: 'card', event: 'event', email: 'mail' };
 
 /**
  * Me → Memory: suggestions for tidying memory, found at night. Nothing changes until one is accepted, and an
@@ -46,9 +48,9 @@ export function Tidy({ active, version, onChanged }: { active: boolean; version:
 
   return (
     <>
-      <h2>Tidy up{page.suggestions.length > 0 ? ` (${page.suggestions.length})` : ''}</h2>
+      <h2>Suggestions{page.suggestions.length > 0 ? ` (${page.suggestions.length})` : ''}</h2>
       <p className="hint">
-        Each night I look for memories that repeat each other, old ones that could be said in fewer words, and pairs that disagree. Nothing changes unless you accept it here, and you can undo it for a day.{' '}
+        Each night I look for memories that repeat each other, old ones that could be said in fewer words, and pairs that disagree. Things I find in a file you point me at, or in a source you let me learn from, land here too. Nothing changes unless you accept it here, and you can undo it for a day.{' '}
         {page.lastRun ? `Last looked ${page.lastRun}.` : 'I have not looked yet.'}
       </p>
       <div className="chips">
@@ -64,7 +66,21 @@ export function Tidy({ active, version, onChanged }: { active: boolean; version:
             <li key={s.id} className="fact tidy">
               <div>
                 <b>{TITLE[s.kind]}</b>
-                <span className="tag">{s.foundBy === 'rule' ? 'same words' : 'read by the model'}</span>
+                {s.kind !== 'learn' && <span className="tag">{s.foundBy === 'rule' ? 'same words' : 'read by the model'}</span>}
+                {s.kind === 'learn' && (
+                  <>
+                    <div className="tidy-new">
+                      {s.subject !== 'You' && <span className="src-inline">{s.subject}: </span>}
+                      {s.text}
+                      {s.sensitivity === 'private' && <span className="tag private">private</span>}
+                    </div>
+                    {s.source && (
+                      <div className="src">
+                        From the {KIND[s.source.kind] ?? s.source.kind} “{s.source.title}” ({s.source.from}). It says: “{s.quote}”
+                      </div>
+                    )}
+                  </>
+                )}
                 {s.facts.map((f) => (
                   <div key={f.id} className="tidy-line">
                     <span>
@@ -80,7 +96,7 @@ export function Tidy({ active, version, onChanged }: { active: boolean; version:
                     )}
                   </div>
                 ))}
-                {s.kind !== 'conflict' && (
+                {(s.kind === 'merge' || s.kind === 'condense') && (
                   <div className="tidy-new">
                     <span className="src-inline">Would become: </span>
                     {s.text}
@@ -90,11 +106,11 @@ export function Tidy({ active, version, onChanged }: { active: boolean; version:
               <div className="chips tight">
                 {s.kind !== 'conflict' && (
                   <button className="chip gold" disabled={busy} onClick={() => void act(() => api.acceptTidy(s.id), true)}>
-                    Accept
+                    {s.kind === 'learn' ? 'Remember it' : 'Accept'}
                   </button>
                 )}
                 <button className="chip" disabled={busy} onClick={() => void act(() => api.dismissTidy(s.id), false)} title="Leave them as they are; I will not suggest this again">
-                  {s.kind === 'conflict' ? 'Both are fine' : 'Leave them'}
+                  {s.kind === 'conflict' ? 'Both are fine' : s.kind === 'learn' ? 'No' : 'Leave them'}
                 </button>
               </div>
             </li>
@@ -102,8 +118,17 @@ export function Tidy({ active, version, onChanged }: { active: boolean; version:
           {page.recent.map((s) => (
             <li key={s.id} className="fact tidy done">
               <div>
-                <span className="src-inline">Tidied: </span>
-                {s.facts.length} memories about {s.facts[0]?.subject === 'You' ? 'you' : s.facts[0]?.subject ?? 'this'} said as one.
+                {s.kind === 'learn' ? (
+                  <>
+                    <span className="src-inline">Remembered: </span>
+                    {s.text}
+                  </>
+                ) : (
+                  <>
+                    <span className="src-inline">Tidied: </span>
+                    {s.facts.length} memories about {s.facts[0]?.subject === 'You' ? 'you' : s.facts[0]?.subject ?? 'this'} said as one.
+                  </>
+                )}
               </div>
               <button className="chip" disabled={busy} onClick={() => void act(() => api.undoTidy(s.id), true)}>
                 Undo
