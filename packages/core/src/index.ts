@@ -63,6 +63,28 @@ export const Fact = z.object({
 });
 export type Fact = z.infer<typeof Fact>;
 
+export const TidySuggestion = z.object({
+  id: z.string(),
+  /** "merge": they say the same thing. "condense": old ones said in fewer words. "conflict": they cannot both be true. */
+  kind: z.enum(['merge', 'condense', 'conflict']),
+  /** The one memory that would replace them. Empty for a conflict. */
+  text: z.string(),
+  /** "rule": the same words, matched on the server. "model": a model read them (normal memories only). */
+  foundBy: z.enum(['rule', 'model']),
+  status: z.enum(['open', 'accepted']),
+  facts: z.array(z.object({ id: z.string(), text: z.string(), subject: z.string(), sensitivity: Sensitivity, updatedAt: z.string() })),
+});
+export type TidySuggestion = z.infer<typeof TidySuggestion>;
+
+export const TidyPage = z.object({
+  suggestions: z.array(TidySuggestion),
+  /** Accepted in the last day, so each can still be undone. */
+  recent: z.array(TidySuggestion),
+  /** The local day memory was last looked over, or null if never. */
+  lastRun: z.string().nullable(),
+});
+export type TidyPage = z.infer<typeof TidyPage>;
+
 export const FactInput = z.object({
   text: z.string().trim().min(1).max(1000),
   subject: z.string().trim().min(1).max(80).optional(),
@@ -771,6 +793,13 @@ export function createClient(opts: ClientOptions) {
     /** Everything the owner allowed for good, including what has dropped off the map. */
     allowedTopics: () => call(z.array(AtlasNode), 'GET', '/atlas/allowed'),
     updateEntity: (id: string, patch: EntityPatch) => call(AtlasNode, 'PATCH', `/atlas/${id}`, patch),
+    /** Suggestions for tidying memory: duplicates, old ones said in fewer words, and pairs that disagree. */
+    tidy: () => call(TidyPage, 'GET', '/tidy'),
+    runTidy: () => call(TidyPage, 'POST', '/tidy/run'),
+    /** `keep` is needed for a conflict: the memory that is true. */
+    acceptTidy: (id: string, keep?: string) => call(TidyPage, 'POST', `/tidy/${id}/accept`, { keep }),
+    dismissTidy: (id: string) => call(TidyPage, 'POST', `/tidy/${id}/dismiss`, {}),
+    undoTidy: (id: string) => call(TidyPage, 'POST', `/tidy/${id}/undo`, {}),
     inferences: () => call(InferencePage, 'GET', '/inferences'),
     /** Says a conclusion is wrong; it is not drawn again. */
     refuseInference: (key: string) => call(InferencePage, 'POST', '/inferences/refuse', { key }),

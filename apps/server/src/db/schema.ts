@@ -26,6 +26,8 @@ export const users = pgTable('users', {
   noticeAt: text('notice_at').default('15:00'),
   // The owner's local date she last did that, so it happens once a day even across restarts.
   lastNoticeDay: text('last_notice_day'),
+  // The last local day memory was looked over for duplicates. Marked before the look, so a failure never loops.
+  lastTidyDay: text('last_tidy_day'),
   // Whether she may search the web and read pages. Off until the owner turns it on: queries leave the server.
   webAccess: boolean('web_access').notNull().default(false),
   // In the owner's own words, sent with every message: what she is for, who they are, how to work with them.
@@ -120,7 +122,7 @@ export const modelCalls = pgTable(
     userId: uuid('user_id')
       .notNull()
       .references(() => users.id, { onDelete: 'cascade' }),
-    purpose: text('purpose', { enum: ['chat', 'classify', 'extract', 'transcribe', 'speak', 'entities', 'nudge'] }).notNull(),
+    purpose: text('purpose', { enum: ['chat', 'classify', 'extract', 'transcribe', 'speak', 'entities', 'nudge', 'tidy'] }).notNull(),
     provider: text('provider').notNull(),
     model: text('model').notNull(),
     taskClass: text('task_class', { enum: ['deep', 'general', 'quick'] }),
@@ -361,4 +363,30 @@ export const inferenceRejections = pgTable(
     createdAt: createdAt(),
   },
   (t) => [uniqueIndex('inference_rejections_user_key').on(t.userId, t.key)],
+);
+
+// Tidying memory: sets of memories that say the same thing, could be said in fewer words, or disagree. Found at
+// night; nothing changes until the owner accepts one. Decided ones are kept so the same set is not raised again.
+export const memorySuggestions = pgTable(
+  'memory_suggestions',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    // The ids of the memories in the set, sorted and joined.
+    key: text('key').notNull(),
+    kind: text('kind', { enum: ['merge', 'condense', 'conflict'] }).notNull(),
+    factIds: jsonb('fact_ids').$type<string[]>().notNull(),
+    // The one memory that would replace them. Empty for a conflict, where the owner picks which is true.
+    text: text('text').notNull().default(''),
+    // "rule": the same words, settled on this server. "model": a model read the set (normal memories only).
+    foundBy: text('found_by', { enum: ['rule', 'model'] }).notNull(),
+    status: text('status', { enum: ['open', 'accepted', 'dismissed'] }).notNull().default('open'),
+    // What accepting it did, so it can be undone: the memory that was kept and what it said before.
+    applied: jsonb('applied').$type<{ keptId: string; previousText: string; removedIds: string[] }>(),
+    createdAt: createdAt(),
+    decidedAt: timestamp('decided_at', { withTimezone: true }),
+  },
+  (t) => [uniqueIndex('memory_suggestions_key_idx').on(t.userId, t.key), index('memory_suggestions_open_idx').on(t.userId, t.status)],
 );

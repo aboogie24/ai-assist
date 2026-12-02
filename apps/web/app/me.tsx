@@ -11,6 +11,7 @@ import { ProactivePanel } from './proactive';
 import { McpServers } from './mcp';
 import { Profile } from './profile';
 import { Skills } from './skills';
+import { Tidy } from './tidy';
 import { shortUrl, WebAccess } from './webaccess';
 
 const money = (n: number) => (n > 0 && n < 0.01 ? '<$0.01' : `$${n.toFixed(2)}`);
@@ -328,6 +329,7 @@ export function Me({ user, version, active, onChanged }: { user: User; version: 
 
       {tab === 'memory' && (
         <>
+      <Tidy active={active} version={version} onChanged={onChanged} />
       <h2>What I know</h2>
       <input className="search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search memory: a person, a project, a word…" aria-label="Search memory" />
       <div className="chips">

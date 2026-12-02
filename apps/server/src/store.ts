@@ -88,7 +88,7 @@ export async function logCall(
   db: Db,
   call: {
     userId: string;
-    purpose: 'chat' | 'classify' | 'extract' | 'entities' | 'nudge';
+    purpose: 'chat' | 'classify' | 'extract' | 'entities' | 'nudge' | 'tidy';
     provider: string;
     model: string;
     taskClass: TaskClass | null;
