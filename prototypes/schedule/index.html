@@ -1,0 +1,428 @@
+<!doctype html>
+<!--
+  PROTOTYPE, throwaway. Three variants of a Schedule lens: time as a string you wind through.
+  D combines A and C and opens first. Switch with the bar at the bottom, the left/right arrow keys, or ?variant=a|b|c|d.
+  Fake data only. Nothing is saved, nothing talks to a server. See NOTES.md.
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Schedule prototype</title>
+<style>
+  :root {
+    --bg: #0c0913; --panel: #17111f; --panel2: #201829; --line: #32273f; --text: #f1e9dd; --muted: #a093ad;
+    --gold: #dba94a; --lapis: #6f8cff; --clay: #d2644a; --ok: #6fcf97;
+    --serif: 'Iowan Old Style', 'Palatino Linotype', Palatino, Georgia, serif;
+    --sans: -apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Roboto, sans-serif;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text); font: 15px/1.5 var(--sans); overflow: hidden; }
+  button { font: inherit; color: inherit; cursor: pointer; }
+  [hidden] { display: none !important; }
+  .app { height: 100dvh; display: flex; flex-direction: column; }
+  .bar { display: flex; align-items: center; gap: 12px; padding: 10px 16px; border-bottom: 1px solid var(--line); flex: none; }
+  .orb { width: 28px; height: 28px; border-radius: 50%; flex: none; background: radial-gradient(circle at 35% 30%, #ffe2a6, var(--gold) 30%, var(--clay) 62%, #3a1730 100%); box-shadow: 0 0 14px rgba(219,169,74,.35); }
+  .mark { font-family: var(--serif); color: var(--gold); letter-spacing: .14em; text-transform: uppercase; font-size: 14px; }
+  .tabs { margin-left: auto; display: flex; gap: 4px; background: var(--panel2); border-radius: 999px; padding: 3px; }
+  .tabs span { padding: 5px 14px; border-radius: 999px; color: var(--muted); font-size: 13px; }
+  .tabs span.on { background: var(--gold); color: #1b1206; font-weight: 600; }
+  .tools { display: flex; align-items: center; gap: 8px; padding: 8px 16px; flex: none; flex-wrap: wrap; }
+  .chip { border: 1px solid var(--line); background: none; border-radius: 999px; padding: 3px 11px; font-size: 12px; color: var(--muted); display: inline-flex; align-items: center; gap: 6px; }
+  .chip i { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
+  .chip.on { color: var(--text); background: var(--panel2); }
+  .chip.gold { background: var(--gold); color: #1b1206; border-color: var(--gold); font-weight: 600; }
+  .readout { margin-left: auto; font-size: 13px; color: var(--muted); }
+  .readout b { color: var(--text); font-family: var(--serif); font-weight: 500; font-size: 15px; }
+  #stage { flex: 1; min-height: 0; position: relative; display: flex; flex-direction: column; }
+  #svg { flex: 1; min-height: 0; width: 100%; display: block; touch-action: none; cursor: grab; user-select: none; -webkit-user-select: none; }
+  #svg.drag { cursor: grabbing; }
+  #svg [data-id], #svg [data-act] { cursor: pointer; }
+  #svg text { font-family: var(--sans); }
+  .halo { paint-order: stroke; stroke: var(--bg); stroke-width: 4px; stroke-linejoin: round; }
+  @keyframes pulse { 50% { opacity: .35; } }
+  .pulse { animation: pulse 2.4s ease-in-out infinite; }
+  @media (prefers-reduced-motion: reduce) { .pulse { animation: none; } }
+  #list { flex: none; max-height: 42%; overflow-y: auto; border-top: 1px solid var(--line); padding: 6px 12px 70px; }
+  #list h3 { font: 500 12px var(--sans); letter-spacing: .08em; text-transform: uppercase; color: var(--muted); margin: 10px 4px 4px; }
+  #list button { display: flex; gap: 10px; align-items: baseline; width: 100%; text-align: left; background: none; border: 0; padding: 7px 4px; border-bottom: 1px solid var(--line); font-size: 14px; }
+  #list button i { width: 8px; height: 8px; border-radius: 50%; flex: none; }
+  #list button small { color: var(--muted); width: 54px; flex: none; }
+  #detail { position: absolute; right: 16px; bottom: 74px; width: 290px; background: var(--panel); border: 1px solid var(--line); border-radius: 16px; padding: 16px; display: flex; flex-direction: column; gap: 8px; box-shadow: 0 12px 40px rgba(0,0,0,.5); }
+  #detail .k { font-size: 11px; letter-spacing: .1em; text-transform: uppercase; display: flex; align-items: center; gap: 6px; }
+  #detail .k i { width: 8px; height: 8px; border-radius: 50%; }
+  #detail h2 { font: 500 20px/1.25 var(--serif); margin: 0; }
+  #detail p { margin: 0; font-size: 13px; color: var(--muted); }
+  #detail p.when { color: var(--text); font-size: 14px; }
+  #detail .acts { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
+  #detail .x { position: absolute; top: 8px; right: 10px; background: none; border: 0; color: var(--muted); font-size: 18px; }
+  @media (max-width: 639px) { #detail { left: 10px; right: 10px; width: auto; bottom: 66px; } .tabs span:not(.on) { display: none; } }
+  #toast { position: fixed; left: 50%; top: 64px; transform: translateX(-50%); background: var(--panel2); border: 1px solid var(--gold); border-radius: 12px; padding: 9px 14px; font-size: 13px; max-width: min(440px, 92vw); z-index: 30; }
+  /* The prototype switcher: deliberately not part of the design. */
+  .proto { position: fixed; left: 50%; bottom: 14px; transform: translateX(-50%); z-index: 40; display: flex; align-items: center; gap: 4px; background: #fff; color: #111; border-radius: 999px; padding: 4px; box-shadow: 0 6px 24px rgba(0,0,0,.6); font: 600 13px var(--sans); white-space: nowrap; }
+  .proto button { border: 0; background: #111; color: #fff; width: 30px; height: 30px; border-radius: 50%; }
+  .proto span { padding: 0 12px; }
+</style>
+</head>
+<body>
+<div class="app">
+  <header class="bar">
+    <div class="orb"></div><span class="mark">Nefertiti</span>
+    <div class="tabs"><span>Stream</span><span>Atlas</span><span class="on">Schedule</span></div>
+  </header>
+  <div class="tools" id="tools"></div>
+  <main id="stage">
+    <svg id="svg" role="img" aria-label="Schedule"></svg>
+    <div id="list" hidden></div>
+    <aside id="detail" hidden></aside>
+  </main>
+</div>
+<div id="toast" hidden></div>
+<nav class="proto"><button id="prev" aria-label="Previous variant">←</button><span id="vlabel"></span><button id="next" aria-label="Next variant">→</button></nav>
+
+<script>
+const DAY = 86400000, TWO_PI = Math.PI * 2, SPAN = 43;
+const now = new Date(), midnight = new Date(now); midnight.setHours(0, 0, 0, 0);
+const nowD = (now - midnight) / DAY;            // time is "days since today's midnight"
+const wd0 = (midnight.getDay() + 6) % 7;        // today's weekday, Monday = 0
+const KIND = { event: ['Calendar', 'var(--lapis)'], card: ['Trello card', 'var(--gold)'], mail: ['Mail to answer', 'var(--clay)'], her: ['From her', 'var(--ok)'] };
+
+// Fake data. [day offset, hour or null for "due that day", kind, title, where it lives, note, done?]
+const items = [
+  [0, 8, 'her', 'Morning brief', 'Nefertiti', 'Three things today; one bill due this week.', true],
+  [0, 14, 'event', 'Dentist', 'Google Calendar · Personal', '45 minutes. Leave by 1:30.'],
+  [0, null, 'card', 'Renew car registration', 'Trello · Home › This week', 'Needs the insurance card.'],
+  [1, 9.5, 'event', 'Team standup', 'Google Calendar · Work', ''],
+  [1, 12, 'event', 'Lunch with Sam', 'Google Calendar · Personal', 'The place on 4th.'],
+  [1, null, 'card', 'Send invoice to client', 'Trello · Work › Doing', ''],
+  [2, 10, 'mail', 'Reply to landlord about the lease', 'Gmail', 'They asked for an answer by Thursday.'],
+  [2, 18.5, 'event', 'Gym class', 'Google Calendar · Personal', ''],
+  [3, 15, 'event', 'Project review', 'Google Calendar · Work', 'Slides are half done.'],
+  [3, null, 'card', 'Book flights', 'Trello · Travel › To do', 'Prices go up after Friday.'],
+  [4, 19, 'event', 'Dinner reservation', 'Google Calendar · Personal', 'Table for four.'],
+  [5, 10, 'event', 'Groceries, prep + weekly review', 'Google Calendar · Personal', 'Repeats every week.'],
+  [6, 9, 'event', 'Quarterly planning', 'Google Calendar · Work', 'All morning.'],
+  [6, 16, 'her', 'Week review with her', 'Nefertiti', 'What slipped, what is next.'],
+  [8, null, 'card', 'Pay electricity bill', 'Trello · Home › This month', ''],
+  [9, 14, 'event', 'Dentist follow-up', 'Google Calendar · Personal', ''],
+  [10, 18, 'event', 'School concert', 'Google Calendar · Family', 'Doors at 5:30.'],
+  [12, 10, 'event', 'Groceries, prep + weekly review', 'Google Calendar · Personal', ''],
+  [13, null, 'card', 'Draft talk outline', 'Trello · Work › To do', ''],
+  [14, 11, 'mail', 'Answer the conference organisers', 'Gmail', ''],
+  [15, 7.25, 'event', 'Flight out', 'Google Calendar · Travel', 'Gate closes 6:45.'],
+  [17, 16.5, 'event', 'Flight home', 'Google Calendar · Travel', ''],
+  [19, 10, 'event', 'Groceries, prep + weekly review', 'Google Calendar · Personal', ''],
+  [20, 8, 'event', 'Car service', 'Google Calendar · Personal', 'Drop off, pick up at 4.'],
+  [22, null, 'card', 'Post the holiday cards', 'Trello · Home › This month', ''],
+  [24, 15, 'event', 'Holiday dinner', 'Google Calendar · Family', ''],
+  [26, 10, 'event', 'Groceries, prep + weekly review', 'Google Calendar · Personal', ''],
+  [30, 17, 'her', 'Year in review with her', 'Nefertiti', ''],
+  [31, 11, 'event', 'New Year brunch', 'Google Calendar · Personal', ''],
+  [34, null, 'card', 'Renew passport', 'Trello · Home › Later', 'Takes six weeks.'],
+  [38, null, 'card', 'Gather tax documents', 'Trello · Home › Later', ''],
+  [41, 12, 'mail', 'Conference proposal deadline', 'Gmail', ''],
+].map(([d, h, kind, title, source, note, done], i) => ({ id: 'i' + i, t: d + (h ?? 12) / 24, timed: h !== null, kind, title, source, note, done: !!done }));
+
+const VARIANTS = [['a', 'Nautilus: the weeks coil inward'], ['b', 'Coil: a strand you scroll down'], ['c', 'Spool: the string pulled flat'], ['d', 'Unwound: A + C, flat days off the spiral']];
+let variant = VARIANTS.findIndex(([k]) => k === new URLSearchParams(location.search).get('variant')); if (variant < 0) variant = 3;
+let head = nowD, target = nowD, sel = null, hideDone = false;
+const show = { event: true, card: true, mail: true, her: true };
+
+const svg = document.getElementById('svg'), $ = (id) => document.getElementById(id);
+const esc = (s) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const dateOf = (t) => new Date(midnight.getTime() + t * DAY);
+const dayName = (k) => dateOf(k + 0.5).toLocaleDateString(undefined, { weekday: 'short' }).toUpperCase();
+const dayNum = (k) => { const d = dateOf(k + 0.5); return d.getDate() === 1 && k !== 0 ? d.toLocaleDateString(undefined, { month: 'short' }) + ' 1' : String(d.getDate()); };
+const fmtDay = (t) => dateOf(t).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' });
+function fmtTime(it) {
+  if (!it.timed) return 'due';
+  const d = dateOf(it.t), h = d.getHours(), m = d.getMinutes();
+  return `${h % 12 || 12}${m ? ':' + String(m).padStart(2, '0') : ''}${h < 12 ? 'a' : 'p'}`;
+}
+function rel(t) {
+  const days = Math.floor(t) - Math.floor(nowD), hours = Math.round((t - nowD) * 24);
+  if (days === 0) return Math.abs(hours) < 1 ? 'now' : hours > 0 ? `in ${hours} h` : `${-hours} h ago`;
+  return days === 1 ? 'tomorrow' : days > 0 ? `in ${days} days` : `${-days} days ago`;
+}
+const visible = () => items.filter((it) => show[it.kind] && !(hideDone && it.done));
+const trunc = (s, chars) => (chars < 4 ? '' : s.length > chars ? s.slice(0, Math.max(1, chars - 1)).trimEnd() + '…' : s);
+const ang = (t) => -Math.PI / 2 + TWO_PI * ((wd0 + t) / 7);  // one turn is one week; Monday at the top
+const pastFade = (d) => (d < 0 ? Math.max(0, 1 + d / 1.4) : 1);
+function relax(ls, gap, maxY) {
+  ls.sort((a, b) => a.y - b.y);
+  for (let i = 1; i < ls.length; i++) if (ls[i].y < ls[i - 1].y + gap) ls[i].y = ls[i - 1].y + gap;
+  if (ls.length && ls[ls.length - 1].y > maxY) { ls[ls.length - 1].y = maxY; for (let i = ls.length - 2; i >= 0; i--) if (ls[i].y > ls[i + 1].y - gap) ls[i].y = ls[i + 1].y - gap; }
+}
+function bead(it, x, y, r, op) {
+  const c = KIND[it.kind][1], on = sel === it.id;
+  return `${on ? `<circle cx="${x}" cy="${y}" r="${r + 5}" fill="none" stroke="var(--text)" stroke-width="1.5"/>` : ''}<circle data-id="${it.id}" cx="${x}" cy="${y}" r="${r}" fill="${it.done ? 'var(--bg)' : c}" stroke="${c}" stroke-width="${it.done ? 1.6 : 0}" opacity="${op}"><title>${esc(it.title)} · ${fmtDay(it.t)}</title></circle><circle data-id="${it.id}" cx="${x}" cy="${y}" r="${Math.max(r, 11)}" fill="transparent"/>`;
+}
+function label(it, x, y, anchor, chars, op) {
+  const title = trunc(it.title, chars - fmtTime(it).length - 1);
+  if (!title) return '';
+  return `<text data-id="${it.id}" class="halo" x="${x}" y="${y + 4}" text-anchor="${anchor}" font-size="12.5" opacity="${op}" fill="var(--text)" ${sel === it.id ? 'font-weight="700"' : ''} ${it.done ? 'text-decoration="line-through"' : ''}><tspan fill="${KIND[it.kind][1]}">${fmtTime(it)}</tspan> ${esc(title)}</text>`;
+}
+
+/* ---------- A. Nautilus: a flat spiral. Now is the outer end; each turn inward is a week further out. ---------- */
+function drawA(w, h) {
+  const narrow = w < 640, cx = w / 2, cy = narrow ? h / 2 : (h - 44) / 2;
+  const R = Math.max(80, narrow ? Math.min(w, h) / 2 - 34 : Math.min(w / 2 - 250, (h - 44) / 2 - 56));
+  const rOf = (d) => (d >= 0 ? R * Math.exp(-d / 19.8) : R * (1 - d * 0.06));
+  const P = (t) => { const d = t - head, r = rOf(d), a = ang(t); return { x: cx + r * Math.cos(a), y: cy + r * Math.sin(a), r, d, a, s: Math.min(1.1, r / R) }; };
+  let o = '<defs><radialGradient id="hub" cx="35%" cy="30%"><stop offset="0" stop-color="#ffe2a6"/><stop offset=".3" stop-color="#dba94a"/><stop offset=".62" stop-color="#d2644a"/><stop offset="1" stop-color="#3a1730"/></radialGradient></defs>';
+  let names = '';
+  for (let i = 0; i < 7; i++) {   // weekday spokes: every Monday sits on the same line
+    const a = -Math.PI / 2 + TWO_PI * i / 7, m = a + TWO_PI / 14, rn = R * 1.1 + 14;
+    o += `<line x1="${cx + R * .13 * Math.cos(a)}" y1="${cy + R * .13 * Math.sin(a)}" x2="${cx + R * 1.04 * Math.cos(a)}" y2="${cy + R * 1.04 * Math.sin(a)}" stroke="var(--line)" stroke-width="1" opacity=".7"/>`;
+    names += `<text class="halo" x="${cx + rn * Math.cos(m)}" y="${cy + rn * Math.sin(m) + 4}" text-anchor="middle" font-size="10.5" letter-spacing="1.5" fill="var(--muted)">${['MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT', 'SUN'][i]}</text>`;
+  }
+  for (let t = head - 1.4; t < head + SPAN; t += 0.5) {   // the string, thinner and fainter as it winds in
+    let pts = ''; for (let j = 0; j <= 6; j++) { const p = P(t + j / 12); pts += `${p.x.toFixed(1)},${p.y.toFixed(1)} `; }
+    const m = P(t + .25);
+    o += `<polyline points="${pts}" fill="none" stroke="var(--gold)" stroke-linecap="round" stroke-width="${(1 + 2.6 * m.s).toFixed(2)}" opacity="${(pastFade(m.d) * (.22 + .68 * m.s)).toFixed(2)}"/>`;
+  }
+  for (let k = Math.ceil(head - 1.4); k <= head + SPAN; k++) {   // a knot at each midnight, the date beside it
+    const p = P(k), n = P(k + .5), q = 3 + 3 * p.s, f = pastFade(p.d);
+    o += `<line x1="${cx + (p.r - q) * Math.cos(p.a)}" y1="${cy + (p.r - q) * Math.sin(p.a)}" x2="${cx + (p.r + q) * Math.cos(p.a)}" y2="${cy + (p.r + q) * Math.sin(p.a)}" stroke="var(--text)" stroke-width="1" opacity="${f * (.2 + .5 * p.s)}"/>`;
+    if (n.s > .22 && n.d > -1) { const ri = n.r - (9 + 8 * n.s); o += `<text x="${cx + ri * Math.cos(n.a)}" y="${cy + ri * Math.sin(n.a) + 4}" text-anchor="middle" font-size="${(8 + 4.5 * n.s).toFixed(1)}" fill="${k === 0 ? 'var(--gold)' : 'var(--muted)'}" opacity="${(pastFade(n.d) * (.4 + .6 * n.s)).toFixed(2)}" ${k === 0 ? 'font-weight="700"' : ''}>${dayNum(k)}</text>`; }
+  }
+  const pn = P(nowD);
+  if (pn.d > -1.4 && pn.d < SPAN) o += `<circle class="pulse" cx="${pn.x}" cy="${pn.y}" r="${6 + 8 * pn.s}" fill="none" stroke="var(--gold)" stroke-width="1.5"/><text class="halo" x="${cx + (pn.r + 20) * Math.cos(pn.a)}" y="${cy + (pn.r + 20) * Math.sin(pn.a) + 4}" text-anchor="middle" font-size="10.5" fill="var(--gold)" opacity="${pastFade(pn.d)}">now</text>`;
+  const L = R * 1.1 + 34, sides = { 1: [], '-1': [] }; let beads = '';
+  for (const it of visible()) {
+    const p = P(it.t); if (p.d < -1.4 || p.d > SPAN) continue;
+    beads += bead(it, p.x, p.y, 2.5 + 6 * p.s, pastFade(p.d) * (.5 + .5 * p.s));
+    if (!narrow && p.d > -.3 && p.d < 7) sides[Math.cos(p.a) >= 0 ? 1 : -1].push({ it, p, y: cy + L * Math.sin(p.a) });
+  }
+  for (const side of [1, -1]) {
+    relax(sides[side], 19, h - 58);
+    for (const l of sides[side]) {
+      const dy = l.y - cy, x = cx + side * Math.max(Math.abs(L * Math.cos(l.p.a)), Math.sqrt(Math.max(0, L * L - dy * dy))), op = Math.max(.35, 1 - l.p.d / 9) * pastFade(l.p.d);
+      o += `<line x1="${l.p.x}" y1="${l.p.y}" x2="${x - side * 7}" y2="${l.y}" stroke="${KIND[l.it.kind][1]}" stroke-width="1" opacity="${op * .4}"/>`;
+      o += label(l.it, x, l.y, side > 0 ? 'start' : 'end', (side > 0 ? w - x - 10 : x - 10) / 6.5, op);
+    }
+  }
+  o += names + beads + `<circle data-act="today" cx="${cx}" cy="${cy}" r="${R * .1}" fill="url(#hub)"><title>Back to now</title></circle>`;
+  return o;
+}
+
+/* ---------- B. Coil: the same weekly turn, seen from the side. Time runs down the page like a list. ---------- */
+function drawB(w, h) {
+  const narrow = w < 640, ax = w / 2, A = Math.min(150, w * .16), pitch = narrow ? 50 : 58, top = 60;
+  const Y = (t) => top + (t - head) * pitch, th = (t) => TWO_PI * ((wd0 + t) / 7), t1 = head + (h - top) / pitch + .4;
+  let back = '', front = '', o = '';
+  for (let t = head - 1.2; t < t1; t += .25) {
+    let pts = ''; for (let j = 0; j <= 4; j++) { const u = t + j / 16; pts += `${(ax + A * Math.sin(th(u))).toFixed(1)},${Y(u).toFixed(1)} `; }
+    const z = Math.cos(th(t + .125)), f = pastFade(t - head);
+    const seg = `<polyline points="${pts}" fill="none" stroke="var(--gold)" stroke-linecap="round" stroke-width="${z > 0 ? 3 : 1.4}" opacity="${(f * (z > 0 ? .85 : .28)).toFixed(2)}"/>`;
+    if (z > 0) front += seg; else back += seg;
+  }
+  for (let k = Math.ceil(head - 1.2); k < t1; k++) {
+    const y = Y(k), f = pastFade(k - head + .5), mon = (wd0 + k) % 7 === 0;
+    o += `<line x1="${ax - A - 14}" y1="${y}" x2="${ax + A + 14}" y2="${y}" stroke="var(--line)" stroke-width="1" opacity="${f * (mon ? 1 : .55)}"/>`;
+    o += `<text class="halo" x="${ax}" y="${y + pitch / 2 + 4}" text-anchor="middle" font-size="10.5" letter-spacing="1.2" fill="${k === 0 ? 'var(--gold)' : 'var(--muted)'}" opacity="${f * .9}" ${k === 0 ? 'font-weight="700"' : ''}>${k === 0 ? 'TODAY' : dayName(k) + ' ' + dayNum(k)}</text>`;
+  }
+  const yn = Y(nowD);
+  if (yn > top - 60 && yn < h) o += `<line class="pulse" x1="14" y1="${yn}" x2="${w - 14}" y2="${yn}" stroke="var(--gold)" stroke-width="1" stroke-dasharray="2 6"/><text x="16" y="${yn - 6}" font-size="10.5" fill="var(--gold)">now</text>`;
+  const sides = { 1: [], '-1': [] }, bs = [];
+  visible().forEach((it, i) => {
+    if (it.t < head - 1.2 || it.t > t1) return;
+    const s = Math.sin(th(it.t)), z = Math.cos(th(it.t)), x = ax + A * s, y = Y(it.t);
+    bs.push({ it, x, y, z });
+    if (it.t - head > -.5) sides[Math.abs(s) < .12 ? (i % 2 ? 1 : -1) : s > 0 ? 1 : -1].push({ it, x, y0: y, y, z });
+  });
+  for (const side of [1, -1]) {
+    relax(sides[side], 19, h - 12);
+    for (const l of sides[side]) {
+      const lx = ax + side * (A + 24), op = pastFade(l.it.t - head) * (.62 + .38 * (l.z + 1) / 2);
+      o += `<polyline points="${l.x},${l.y0} ${lx - side * 12},${l.y} ${lx - side * 5},${l.y}" fill="none" stroke="${KIND[l.it.kind][1]}" stroke-width="1" opacity="${op * .45}"/>`;
+      o += label(l.it, lx, l.y, side > 0 ? 'start' : 'end', (side > 0 ? w - lx - 10 : lx - 10) / 6.5, op);
+    }
+  }
+  bs.sort((a, b) => a.z - b.z);
+  return back + o + front + bs.map((b) => bead(b.it, b.x, b.y, 4 + (b.z + 1) * 2.4, pastFade(b.it.t - head) * (.6 + .4 * (b.z + 1) / 2))).join('');
+}
+
+/* ---------- C. Spool: the next days pulled out flat and wide; everything later is still wound on the spool. ---------- */
+function drawC(w, h) {
+  const narrow = w < 640, padL = narrow ? 16 : 44, sr = narrow ? 30 : 56, D = narrow ? 3.2 : 7, T = narrow ? 2.4 : 7;
+  const x1 = w - padL - sr * 2 - 20, W = x1 - padL, norm = 1 - Math.exp(-D / T), w0 = W * (1 - Math.exp(-1 / T)) / norm;
+  const X = (d) => (d >= 0 ? padL + W * (1 - Math.exp(-d / T)) / norm : padL + d * w0), y0 = Math.max(96, h * .2);
+  const col = (k) => [X(k - head), X(k + 1 - head)];
+  const Y = (t) => { const k = Math.floor(t), u = t - k, [a, b] = col(k); return y0 + Math.min(30, (b - a) * .2) * 4 * u * (1 - u); };
+  let o = '', pts = '', past = '';
+  for (let t = head - .7; t <= head + D + .001; t += .04) { const s = `${X(t - head).toFixed(1)},${Y(t).toFixed(1)} `; if (t <= head + .04) past += s; if (t >= head) pts += s; }
+  const sx = w - padL - sr, sy = y0 + sr;
+  o += `<polyline points="${past}" fill="none" stroke="var(--gold)" stroke-width="2" opacity=".3"/><polyline points="${pts}${sx},${sy - sr}" fill="none" stroke="var(--gold)" stroke-width="3" stroke-linecap="round" opacity=".85"/>`;
+  const SP = (u) => { const a = -Math.PI / 2 + u * 3.5 * TWO_PI, r = sr * (1 - .8 * u); return [sx + r * Math.cos(a), sy + r * Math.sin(a)]; };
+  let sp = ''; for (let u = 0; u <= 1.001; u += .01) sp += SP(u).map((v) => v.toFixed(1)).join(',') + ' ';
+  o += `<polyline points="${sp}" fill="none" stroke="var(--gold)" stroke-width="2" opacity=".5"/>`;
+  for (let k = Math.ceil(head - .7); k <= head + D; k++) {
+    const [a, b] = col(k), cw = b - a, f = pastFade((k - head) * 2);
+    o += `<line x1="${a}" y1="${y0 - 24}" x2="${a}" y2="${y0 + 5}" stroke="var(--text)" stroke-width="1" opacity="${.45 * f}"/><circle cx="${a}" cy="${y0}" r="2.5" fill="var(--text)" opacity="${.6 * f}"/>`;
+    const xm = Math.max(a, padL) + (Math.min(b, x1) - Math.max(a, padL)) / 2, room = Math.min(b, x1) - Math.max(a, padL);
+    const txt = room > 78 ? (k === 0 ? 'TODAY' : dayName(k) + ' ' + dayNum(k)) : room > 22 ? dayNum(k).split(' ').pop() : '';
+    if (txt) o += `<text x="${xm}" y="${y0 - 34}" text-anchor="middle" font-size="${room > 78 ? 11.5 : 10}" letter-spacing="1.2" fill="${k === 0 ? 'var(--gold)' : 'var(--muted)'}" ${k === 0 ? 'font-weight="700"' : ''}>${txt}</text>`;
+  }
+  if (nowD >= head - .7 && nowD <= head + D) o += `<circle class="pulse" cx="${X(nowD - head)}" cy="${Y(nowD)}" r="12" fill="none" stroke="var(--gold)" stroke-width="1.5"/>`;
+  const byDay = new Map(); let later = 0, last = null, beads = '';
+  for (const it of visible()) {
+    const d = it.t - head;
+    if (d > D) { if (d <= SPAN) { later++; last = it; const [bx, by] = SP(Math.min(1, (d - D) / (SPAN - D))); beads += bead(it, bx, by, 3.2, .9); } continue; }
+    if (d < -.7) continue;
+    const k = Math.floor(it.t); if (!byDay.has(k)) byDay.set(k, []); byDay.get(k).push(it);
+  }
+  for (const [k, list] of byDay) {
+    const [a, b] = col(k), base = y0 + 64;
+    list.sort((p, q) => p.t - q.t).forEach((it, i) => {   // the earliest tag hangs lowest, so no thread crosses a title
+      const bx = X(it.t - head), by = Y(it.t), ry = base + (list.length - 1 - i) * 24, c = KIND[it.kind][1], f = pastFade((it.t - head) * 2);
+      const right = Math.min(b, x1) - bx - 12, left = bx - Math.max(a, 4) - 12, side = right >= left ? 1 : -1;
+      o += `<line x1="${bx}" y1="${by}" x2="${bx}" y2="${ry}" stroke="${c}" stroke-width="1" opacity="${.4 * f}"/>`;
+      beads += bead(it, bx, by, 6, f) + `<circle data-id="${it.id}" cx="${bx}" cy="${ry}" r="3" fill="${c}" opacity="${f}"/>`;
+      o += label(it, bx + side * 8, ry, side > 0 ? 'start' : 'end', Math.max(right, left) / 6.5, f);
+    });
+  }
+  o += `<text x="${sx}" y="${sy + sr + 22}" text-anchor="middle" font-size="12" fill="var(--text)">${later} later</text>`;
+  if (last) o += `<text x="${sx}" y="${sy + sr + 38}" text-anchor="middle" font-size="10.5" fill="var(--muted)">to ${fmtDay(Math.max(...visible().map((i) => i.t))).split(', ')[1]}</text>`;
+  return o + beads;
+}
+
+/* ---------- D. Unwound: A and C together. The coming days run flat and wide; the string then winds into the spiral, which holds the weeks after. ---------- */
+function drawD(w, h) {
+  if (w < 640) return drawA(w, h);   // on a phone the flat part is the list under the spiral
+  const padL = 44, y0 = Math.max(92, h * .16), D = 5, T = 7;
+  const R = Math.max(90, Math.min((h - y0 - 74) / 2, w * .21)), cx = w - R * 1.12 - 48, cy = y0 + R, x1 = cx - R * .95, W = x1 - padL;
+  const norm = 1 - Math.exp(-D / T), w0 = W * (1 - Math.exp(-1 / T)) / norm;
+  const X = (d) => (d >= 0 ? padL + W * (1 - Math.exp(-d / T)) / norm : padL + d * w0);
+  const col = (k) => [X(k - head), X(k + 1 - head)];
+  const Y = (t) => { const k = Math.floor(t), u = t - k, [a, b] = col(k); return y0 + Math.min(30, (b - a) * .2) * 4 * u * (1 - u); };
+  const aOf = (t) => -Math.PI / 2 + TWO_PI * (t - head - D) / 7;   // the spiral turns as the string is pulled off it
+  const P = (t) => { const d = t - head - D, r = R * Math.exp(-d / 19.8), a = aOf(t); return { x: cx + r * Math.cos(a), y: cy + r * Math.sin(a), r, d, a, s: r / R }; };
+  let o = '<defs><radialGradient id="hub" cx="35%" cy="30%"><stop offset="0" stop-color="#ffe2a6"/><stop offset=".3" stop-color="#dba94a"/><stop offset=".62" stop-color="#d2644a"/><stop offset="1" stop-color="#3a1730"/></radialGradient></defs>';
+  let names = '', beads = '', pts = '', past = '';
+  // the spiral
+  for (let k = Math.ceil(head + D), i = 0; i < 7; i++, k++) {
+    const a = aOf(k), m = aOf(k + .5), rn = R * 1.08 + 14;
+    o += `<line x1="${cx + R * .13 * Math.cos(a)}" y1="${cy + R * .13 * Math.sin(a)}" x2="${cx + R * 1.03 * Math.cos(a)}" y2="${cy + R * 1.03 * Math.sin(a)}" stroke="var(--line)" stroke-width="1" opacity=".7"/>`;
+    names += `<text class="halo" x="${cx + rn * Math.cos(m)}" y="${cy + rn * Math.sin(m) + 4}" text-anchor="middle" font-size="10.5" letter-spacing="1.5" fill="var(--muted)">${dayName(k)}</text>`;
+  }
+  for (let t = head + D; t < head + SPAN; t += .5) {
+    let q = ''; for (let j = 0; j <= 6; j++) { const p = P(t + j / 12); q += `${p.x.toFixed(1)},${p.y.toFixed(1)} `; }
+    const m = P(t + .25);
+    o += `<polyline points="${q}" fill="none" stroke="var(--gold)" stroke-linecap="round" stroke-width="${(1 + 2.2 * m.s).toFixed(2)}" opacity="${(.22 + .63 * m.s).toFixed(2)}"/>`;
+  }
+  for (let k = Math.ceil(head + D); k <= head + SPAN; k++) {
+    const p = P(k), n = P(k + .5), q = 3 + 3 * p.s;
+    o += `<line x1="${cx + (p.r - q) * Math.cos(p.a)}" y1="${cy + (p.r - q) * Math.sin(p.a)}" x2="${cx + (p.r + q) * Math.cos(p.a)}" y2="${cy + (p.r + q) * Math.sin(p.a)}" stroke="var(--text)" stroke-width="1" opacity="${.2 + .5 * p.s}"/>`;
+    if (n.s > .22 && n.d < SPAN - D) { const ri = n.r - (9 + 8 * n.s); o += `<text x="${cx + ri * Math.cos(n.a)}" y="${cy + ri * Math.sin(n.a) + 4}" text-anchor="middle" font-size="${(8 + 4.5 * n.s).toFixed(1)}" fill="var(--muted)" opacity="${(.4 + .6 * n.s).toFixed(2)}">${dayNum(k)}</text>`; }
+  }
+  // the flat stretch, and the lead from it onto the top of the spiral
+  for (let t = head - .7; t <= head + D + .001; t += .04) { const q = `${X(t - head).toFixed(1)},${Y(t).toFixed(1)} `; if (t <= head + .04) past += q; if (t >= head) pts += q; }
+  o += `<polyline points="${past}" fill="none" stroke="var(--gold)" stroke-width="2" opacity=".3"/><polyline points="${pts}" fill="none" stroke="var(--gold)" stroke-width="3.2" stroke-linecap="round" opacity=".85"/>`;
+  o += `<path d="M${x1},${Y(head + D)} Q${cx - (cx - x1) * .45},${y0} ${cx},${y0}" fill="none" stroke="var(--gold)" stroke-width="3.2" stroke-linecap="round" opacity=".85"/>`;
+  for (let k = Math.ceil(head - .7); k <= head + D; k++) {
+    const [a, b] = col(k), f = pastFade((k - head) * 2), lo = Math.max(a, padL), hi = Math.min(b, x1), room = hi - lo;
+    o += `<line x1="${a}" y1="${y0 - 24}" x2="${a}" y2="${y0 + 5}" stroke="var(--text)" stroke-width="1" opacity="${.45 * f}"/><circle cx="${a}" cy="${y0}" r="2.5" fill="var(--text)" opacity="${.6 * f}"/>`;
+    const txt = room > 78 ? (k === 0 ? 'TODAY' : dayName(k) + ' ' + dayNum(k)) : room > 22 ? dayNum(k).split(' ').pop() : '';
+    if (txt) o += `<text x="${lo + room / 2}" y="${y0 - 34}" text-anchor="middle" font-size="${room > 78 ? 11.5 : 10}" letter-spacing="1.2" fill="${k === 0 ? 'var(--gold)' : 'var(--muted)'}" ${k === 0 ? 'font-weight="700"' : ''}>${txt}</text>`;
+  }
+  if (nowD >= head - .7 && nowD <= head + D) o += `<circle class="pulse" cx="${X(nowD - head)}" cy="${Y(nowD)}" r="12" fill="none" stroke="var(--gold)" stroke-width="1.5"/>`;
+  // Tags hang off the flat stretch with their whole title. Working from the latest back, each one hangs
+  // below every tag whose thread would otherwise cross its words, so they step down like a staircase.
+  let later = 0; const flat = [];
+  for (const it of visible()) {
+    const d = it.t - head;
+    if (d > D) { if (d <= SPAN) { later++; const p = P(it.t); beads += bead(it, p.x, p.y, 2.5 + 6 * p.s, .5 + .5 * p.s); } continue; }
+    if (d >= -.7) flat.push(it);
+  }
+  const placed = [];
+  flat.sort((p, q) => q.t - p.t).forEach((it) => {
+    const bx = X(it.t - head), by = Y(it.t), c = KIND[it.kind][1], f = pastFade((it.t - head) * 2);
+    const chars = Math.min(it.title.length + fmtTime(it).length + 1, Math.floor((x1 - 14 - bx) / 6.6)), end = bx + 10 + Math.max(0, chars) * 6.6;
+    const row = placed.reduce((m, q) => (q.bx < end + 6 ? Math.max(m, q.row + 1) : m), 0), ry = y0 + 62 + row * 22;
+    placed.push({ bx, row });
+    o += `<line x1="${bx}" y1="${by}" x2="${bx}" y2="${ry}" stroke="${c}" stroke-width="1" opacity="${.4 * f}"/>`;
+    beads += bead(it, bx, by, 6.5, f) + `<circle data-id="${it.id}" cx="${bx}" cy="${ry}" r="3" fill="${c}" opacity="${f}"/>`;
+    o += label(it, bx + 8, ry, 'start', chars + 1, f);
+  });
+  o += `<text x="${padL}" y="${h - 62}" font-size="12" fill="var(--muted)">${later} more wound on the spiral, to ${fmtDay(Math.max(...items.map((i) => i.t))).split(', ')[1]}. Each turn is a week.</text>`;
+  return o + names + beads + `<circle data-act="today" cx="${cx}" cy="${cy}" r="${R * .1}" fill="url(#hub)"><title>Back to now</title></circle>`;
+}
+
+/* ---------- Shared: toolbar, detail card, list, input ---------- */
+function draw() {
+  const narrowA = innerWidth < 640 && (variant === 0 || variant === 3);
+  $('list').hidden = !narrowA;
+  if (narrowA) {
+    const next = visible().filter((it) => it.t >= head - .05 && it.t < head + 7).sort((a, b) => a.t - b.t);
+    $('list').innerHTML = `<h3>The outer turn: 7 days from ${fmtDay(head)}</h3>` + (next.map((it) => `<button data-id="${it.id}"><i style="background:${KIND[it.kind][1]}"></i><small>${dayName(Math.floor(it.t)).slice(0, 3)} ${fmtTime(it)}</small><span>${esc(it.title)}</span></button>`).join('') || '<p style="color:var(--muted);font-size:13px;margin:8px 4px">Nothing in these seven days.</p>');
+  }
+  const w = svg.clientWidth, h = svg.clientHeight;
+  svg.setAttribute('viewBox', `0 0 ${w} ${h}`);
+  svg.innerHTML = [drawA, drawB, drawC, drawD][variant](w, h);
+  const away = Math.abs(head - nowD) > .08;
+  $('tools').innerHTML = Object.entries(KIND).map(([k, [name, c]]) => `<button class="chip ${show[k] ? 'on' : ''}" data-kind="${k}"><i style="background:${c}"></i>${name}</button>`).join('') +
+    `<button class="chip ${hideDone ? 'on' : ''}" data-act="done">Hide done</button><span class="readout">Looking at <b>${fmtDay(head)}</b>${away ? ` · ${rel(head)}` : ' · now'}</span>${away ? '<button class="chip gold" data-act="today">Back to now</button>' : ''}`;
+  $('vlabel').textContent = `${VARIANTS[variant][0].toUpperCase()} · ${VARIANTS[variant][1]}`;
+}
+function detail() {
+  const it = items.find((i) => i.id === sel), el = $('detail');
+  el.hidden = !it; if (!it) return;
+  const [name, c] = KIND[it.kind];
+  el.innerHTML = `<button class="x" data-act="close" aria-label="Close">×</button><div class="k" style="color:${c}"><i style="background:${c}"></i>${name}${it.done ? ' · done' : ''}</div><h2>${esc(it.title)}</h2>
+    <p class="when">${fmtDay(it.t)}${it.timed ? ', ' + dateOf(it.t).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }) : ' (due that day)'} · ${rel(it.t)}</p><p>${esc(it.source)}</p>${it.note ? `<p>${esc(it.note)}</p>` : ''}
+    <div class="acts"><button class="chip gold" data-toast="This would open the Stream with “${esc(it.title)}” already in scope.">Ask her about this</button><button class="chip on" data-toast="She would propose the change as a card; nothing moves until you confirm.">${it.kind === 'event' ? 'Move it' : it.kind === 'card' ? 'Mark complete' : 'Draft a reply'}</button><button class="chip" data-toast="Opens it where it lives (${esc(it.source.split(' · ')[0])}).">Open ↗</button></div>`;
+}
+let toastTimer;
+function toast(text) { const el = $('toast'); el.textContent = text; el.hidden = false; clearTimeout(toastTimer); toastTimer = setTimeout(() => (el.hidden = true), 3200); }
+const clamp = (v) => Math.max(-1, Math.min(SPAN - 2, v));
+let raf = 0;
+function tick() { raf = 0; head += (target - head) * .2; if (Math.abs(target - head) < .002) head = target; draw(); if (head !== target) kick(); }
+function kick() { if (!raf) raf = requestAnimationFrame(tick); }
+function go(t) { target = clamp(t); kick(); }
+function select(id) { sel = id; const it = items.find((i) => i.id === id); if (it) go(it.t - [.12, 1.2, .35, innerWidth < 640 ? .12 : .35][variant]); detail(); draw(); }
+function setVariant(v) { variant = (v + VARIANTS.length) % VARIANTS.length; try { history.replaceState(null, '', '?variant=' + VARIANTS[variant][0]); } catch { /* a preview without a real address */ } draw(); }
+
+document.addEventListener('click', (e) => {
+  const t = e.target.closest('[data-kind],[data-act],[data-toast],#list [data-id]'); if (!t) return;
+  if (t.dataset.kind) show[t.dataset.kind] = !show[t.dataset.kind];
+  else if (t.dataset.act === 'done') hideDone = !hideDone;
+  else if (t.dataset.act === 'today' && !svg.contains(t)) go(nowD);
+  else if (t.dataset.act === 'close') { sel = null; detail(); }
+  else if (t.dataset.toast) return toast(t.dataset.toast);
+  else if (t.dataset.id) return select(t.dataset.id);
+  draw();
+});
+svg.addEventListener('wheel', (e) => { e.preventDefault(); go(target + (Math.abs(e.deltaY) > Math.abs(e.deltaX) ? e.deltaY : e.deltaX) * .006); }, { passive: false });
+let drag = null;
+svg.addEventListener('pointerdown', (e) => { drag = { x: e.clientX, y: e.clientY, at: target, moved: false }; svg.setPointerCapture(e.pointerId); });
+svg.addEventListener('pointermove', (e) => {
+  if (!drag) return;
+  const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
+  if (Math.abs(dx) + Math.abs(dy) > 5) { drag.moved = true; svg.classList.add('drag'); }
+  if (drag.moved) go(drag.at - (variant === 2 || (variant === 3 && innerWidth >= 640) ? dx / 90 : dy / (variant === 1 ? 58 : 34)));
+});
+svg.addEventListener('pointerup', (e) => {
+  const d = drag; drag = null; svg.classList.remove('drag'); if (!d || d.moved) return;
+  const hit = document.elementFromPoint(e.clientX, e.clientY)?.closest('[data-id],[data-act]');
+  if (hit?.dataset.id) select(hit.dataset.id); else if (hit?.dataset.act === 'today') go(nowD); else if (sel) { sel = null; detail(); draw(); }
+});
+document.addEventListener('keydown', (e) => {
+  if (e.target.closest('input,textarea,[contenteditable]')) return;
+  if (e.key === 'ArrowLeft') setVariant(variant - 1);
+  else if (e.key === 'ArrowRight') setVariant(variant + 1);
+  else if (e.key === 'ArrowDown' || e.key === 'ArrowUp' || e.key === 'j' || e.key === 'k') {
+    e.preventDefault();
+    const list = visible().sort((a, b) => a.t - b.t), fwd = e.key === 'ArrowDown' || e.key === 'j', cur = items.find((i) => i.id === sel)?.t ?? (fwd ? head - .001 : head + .001);
+    const nxt = fwd ? list.find((i) => i.t > cur) : [...list].reverse().find((i) => i.t < cur);
+    if (nxt) select(nxt.id);
+  } else if (e.key === 't') go(nowD);
+  else if (e.key === 'Escape') { sel = null; detail(); draw(); }
+});
+$('prev').onclick = () => setVariant(variant - 1);
+$('next').onclick = () => setVariant(variant + 1);
+addEventListener('resize', draw);
+draw();
+</script>
+</body>
+</html>

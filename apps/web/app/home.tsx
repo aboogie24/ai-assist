@@ -6,10 +6,11 @@ import { api } from './api';
 import { Atlas } from './atlas';
 import { Chats, type Chat } from './chats';
 import { Me } from './me';
+import { Schedule } from './schedule';
 import { Stream } from './stream';
 
 export function Home({ user, onSignOut }: { user: User; onSignOut: () => void }) {
-  const [lens, setLens] = useState<'stream' | 'atlas' | 'me'>('stream');
+  const [lens, setLens] = useState<'stream' | 'atlas' | 'schedule' | 'me'>('stream');
   // The conversations down the side of the Stream, and which one the main pane is showing.
   const [chats, setChats] = useState<Conversation[]>([]);
   const [chat, setChat] = useState<Chat>({ kind: 'today' });
@@ -33,6 +34,8 @@ export function Home({ user, onSignOut }: { user: User; onSignOut: () => void })
   const toToday = useCallback(() => setChat({ kind: 'today' }), []);
   // What the Stream's next messages are about, chosen on the Atlas.
   const [scope, setScope] = useState<{ id: string; name: string } | null>(null);
+  // Words put in the Stream's message box from elsewhere, for the owner to finish and send. The number makes a repeat count again.
+  const [compose, setCompose] = useState<{ text: string; n: number } | null>(null);
   // Bumped to have the Stream ask for a review of the week.
   const [reviewAsk, setReviewAsk] = useState(0);
   // Coming back from Google's sign-in lands on Me, where Connections reports how it went.
@@ -87,7 +90,7 @@ export function Home({ user, onSignOut }: { user: User; onSignOut: () => void })
   }, []);
 
   return (
-    <div className={`app${lens === 'stream' ? ' wide' : ''}`}>
+    <div className="app">
       <header className="bar">
         <button className="orb small orb-btn" onClick={() => setPresence(true)} aria-label="Ask Nefertiti" title="Ask Nefertiti (⌘K)" />
         <span className="mark">Nefertiti</span>
@@ -100,6 +103,9 @@ export function Home({ user, onSignOut }: { user: User; onSignOut: () => void })
           </button>
           <button className={lens === 'atlas' ? 'on' : ''} onClick={() => setLens('atlas')}>
             Atlas
+          </button>
+          <button className={lens === 'schedule' ? 'on' : ''} onClick={() => setLens('schedule')}>
+            Schedule
           </button>
           <button className={lens === 'me' ? 'on' : ''} onClick={() => setLens('me')}>
             Me
@@ -143,6 +149,7 @@ export function Home({ user, onSignOut }: { user: User; onSignOut: () => void })
             scope={scope}
             onClearScope={() => setScope(null)}
             reviewAsk={reviewAsk}
+            compose={compose}
             show={show}
             refresh={saidElsewhere}
             onActivity={loadChats}
@@ -184,6 +191,16 @@ export function Home({ user, onSignOut }: { user: User; onSignOut: () => void })
           }}
           onReview={() => {
             setReviewAsk((n) => n + 1);
+            setChat({ kind: 'today' });
+            setLens('stream');
+          }}
+        />
+      </div>
+      <div className="pane" hidden={lens !== 'schedule'}>
+        <Schedule
+          active={lens === 'schedule'}
+          onAsk={(text) => {
+            setCompose((old) => ({ text, n: (old?.n ?? 0) + 1 }));
             setChat({ kind: 'today' });
             setLens('stream');
           }}

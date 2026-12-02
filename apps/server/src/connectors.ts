@@ -324,6 +324,39 @@ export function searchTerms(words: Iterable<string>, max = 24): string {
 }
 
 /** How many card titles a named list can add to one reply. */
+/** The most the Schedule shows at once, and the widest stretch of time it may ask for. */
+export const SCHEDULE_LIMIT = 400;
+const SCHEDULE_MAX_DAYS = 120;
+
+/** The stretch of time a Schedule request covers. Anything missing or unreadable falls back to two days ago through six weeks out. */
+export function scheduleWindow(query: { from?: string; to?: string }, now: Date): { from: Date; to: Date } {
+  const read = (v: string | undefined) => {
+    const d = v ? new Date(v) : null;
+    return d && !Number.isNaN(d.getTime()) ? d : null;
+  };
+  const day = 86_400_000;
+  const from = read(query.from) ?? new Date(now.getTime() - 2 * day);
+  let to = read(query.to) ?? new Date(from.getTime() + 47 * day);
+  if (to.getTime() <= from.getTime()) to = new Date(from.getTime() + 47 * day);
+  if (to.getTime() - from.getTime() > SCHEDULE_MAX_DAYS * day) to = new Date(from.getTime() + SCHEDULE_MAX_DAYS * day);
+  return { from, to };
+}
+
+/**
+ * What the Schedule needs from an event's stored text, whose first line says when it is.
+ * An all-day event is stored at midnight UTC of its date, which is the evening before in the Americas, so it
+ * gets the calendar day it belongs to and can be drawn on that day wherever the owner is.
+ */
+export function whenOf(item: { kind: string; text: string; dueAt: Date }): { day: string | null; endAt: Date | null; rest: string } {
+  if (item.kind !== 'event' || !item.text.startsWith('When: ')) return { day: null, endAt: null, rest: item.text };
+  const [first = '', ...more] = item.text.split('\n');
+  const rest = more.join('\n');
+  if (first.startsWith('When: all day')) return { day: item.dueAt.toISOString().slice(0, 10), endAt: null, rest };
+  const end = / to (\S+)$/.exec(first);
+  const endAt = end ? new Date(end[1]!) : null;
+  return { day: null, endAt: endAt && !Number.isNaN(endAt.getTime()) && endAt.getTime() > item.dueAt.getTime() ? endAt : null, rest };
+}
+
 export const ROSTER_LIMIT = 60;
 
 /**

@@ -1,10 +1,10 @@
-import { ConnectorInput, ConnectorPatch, type ConnectorInfo, type ConnectorsPage, type ItemInfo, type TrelloBoardChoice } from '@ai-assist/core';
-import { and, desc, eq, notInArray, sql as dsql } from 'drizzle-orm';
+import { ConnectorInput, ConnectorPatch, type ConnectorInfo, type ConnectorsPage, type ItemInfo, type ScheduleItem, type TrelloBoardChoice } from '@ai-assist/core';
+import { and, asc, desc, eq, gte, lt, notInArray, sql as dsql } from 'drizzle-orm';
 import { randomBytes } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { calendarEvent, cardPatch, eventPatch, mailLabels, newListTarget, pickCard, pickEvent, pickList, pickMail, rawEmail, readNewListTarget, zonedInstant, type ActionKind, type CardChangePayload, type CardPayload, type EmailChangePayload, type EmailPayload, type EventChangePayload, type EventPayload } from './actions.ts';
-import { createTrello, loadSecretsKey, readVault, seal, SourceError, trelloFromEnv, unseal, vaultAvailable, type RawItem } from './connectors.ts';
+import { createTrello, loadSecretsKey, scheduleWindow, SCHEDULE_LIMIT, whenOf, readVault, seal, SourceError, trelloFromEnv, unseal, vaultAvailable, type RawItem } from './connectors.ts';
 import type { Db } from './db/index.ts';
 import { connectors, items, users } from './db/schema.ts';
 import { HttpError, type Ctx } from './http.ts';
@@ -333,6 +333,38 @@ export async function connectorRoutes(app: FastifyInstance, ctx: Ctx) {
       done: i.done,
       updatedAt: i.sourceUpdatedAt.toISOString(),
     }));
+  });
+
+  // The Schedule: everything with a date in a stretch of time, soonest first. Read only, and only for the owner's own eyes.
+  app.get<{ Querystring: { from?: string; to?: string } }>('/schedule', async (req): Promise<ScheduleItem[]> => {
+    const user = await ctx.requireUser(req);
+    const { from, to } = scheduleWindow(req.query, new Date());
+    const rows = await db
+      .select({ i: items, source: connectors.name })
+      .from(items)
+      .innerJoin(connectors, eq(connectors.id, items.connectorId))
+      .where(and(eq(items.userId, user.id), gte(items.dueAt, from), lt(items.dueAt, to)))
+      .orderBy(asc(items.dueAt))
+      .limit(SCHEDULE_LIMIT);
+    return rows.map(({ i, source }) => {
+      const { day, endAt, rest } = whenOf({ kind: i.kind, text: i.text, dueAt: i.dueAt! });
+      return {
+        id: i.id,
+        kind: i.kind,
+        source,
+        title: i.title,
+        place: i.place,
+        excerpt: rest.replace(/\s+/g, ' ').trim().slice(0, 200),
+        url: i.url,
+        sensitivity: i.sensitivity,
+        dueAt: i.dueAt!.toISOString(),
+        endAt: endAt?.toISOString() ?? null,
+        done: i.done,
+        updatedAt: i.sourceUpdatedAt.toISOString(),
+        allDay: day !== null,
+        day,
+      };
+    });
   });
 
   // ----- writing: the one place anything outside this server is changed, and only from the confirm route -----

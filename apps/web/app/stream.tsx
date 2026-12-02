@@ -138,6 +138,7 @@ export function Stream({
   scope,
   onClearScope,
   reviewAsk,
+  compose,
   show,
   chat,
   refresh = 0,
@@ -157,6 +158,8 @@ export function Stream({
   onClearScope: () => void;
   /** Goes up by one each time a weekly review is asked for from elsewhere. */
   reviewAsk: number;
+  /** Words to put in the message box, from the Schedule. Nothing is sent until the owner sends it. */
+  compose?: { text: string; n: number } | null;
   /** A reply to bring into view, from a clicked notification. */
   show: { messageId: string | null; n: number } | null;
   /**
@@ -420,6 +423,14 @@ export function Stream({
     shown.current = show.n;
     if (show.messageId) void reveal(show.messageId);
   }, [show, loaded, reveal]);
+
+  const composed = useRef(0);
+  useEffect(() => {
+    if (!compose || compose.n === composed.current) return;
+    composed.current = compose.n;
+    setDraft(compose.text);
+    inputRef.current?.focus();
+  }, [compose]);
 
   const lastReview = useRef(0);
   useEffect(() => {

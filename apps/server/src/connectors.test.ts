@@ -4,7 +4,7 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
-import { createTrello, itemsBlock, loadSecretsKey, namedPlaces, rosterBlock, readVault, seal, searchTerms, SourceError, trelloFromEnv, unseal, vaultAvailable } from './connectors.ts';
+import { scheduleWindow, whenOf, createTrello, itemsBlock, loadSecretsKey, namedPlaces, rosterBlock, readVault, seal, searchTerms, SourceError, trelloFromEnv, unseal, vaultAvailable } from './connectors.ts';
 
 test('secrets round-trip and fail with the wrong key or a changed value', () => {
   const key = randomBytes(32);
@@ -135,4 +135,32 @@ test('a list named in a message about cards is found; a passing word is not', ()
   assert.match(block, /1 in all/);
   assert.match(block, /- "Say \\"hi\\"" \(complete\)/);
   assert.equal(rosterBlock([], false), '');
+});
+
+test('the schedule window defaults, and refuses nonsense or too wide a stretch', () => {
+  const now = new Date('2026-12-01T12:00:00Z');
+  const d = scheduleWindow({}, now);
+  assert.equal(d.from.toISOString(), '2026-11-29T12:00:00.000Z');
+  assert.equal(d.to.toISOString(), '2027-01-15T12:00:00.000Z');
+  const asked = scheduleWindow({ from: '2026-12-10T00:00:00Z', to: '2026-12-20T00:00:00Z' }, now);
+  assert.equal(asked.from.toISOString(), '2026-12-10T00:00:00.000Z');
+  assert.equal(asked.to.toISOString(), '2026-12-20T00:00:00.000Z');
+  // Unreadable dates fall back; an end before the start is replaced; a ten-year ask is cut to 120 days.
+  assert.equal(scheduleWindow({ from: 'soon', to: 'later' }, now).from.toISOString(), d.from.toISOString());
+  assert.equal(scheduleWindow({ from: '2026-12-10T00:00:00Z', to: '2026-12-01T00:00:00Z' }, now).to.toISOString(), '2027-01-26T00:00:00.000Z');
+  assert.equal(scheduleWindow({ from: '2026-12-01T00:00:00Z', to: '2036-12-01T00:00:00Z' }, now).to.toISOString(), '2027-03-31T00:00:00.000Z');
+});
+
+test('an event gives up its day or its end from the first line of its text; cards are left alone', () => {
+  const at = new Date('2026-12-25T00:00:00Z');
+  assert.deepEqual(whenOf({ kind: 'event', text: 'When: all day 2026-12-25\nBring a dish', dueAt: at }), { day: '2026-12-25', endAt: null, rest: 'Bring a dish' });
+  const timed = whenOf({ kind: 'event', text: 'When: 2026-12-02T09:00:00-05:00 to 2026-12-02T09:45:00-05:00\nRoom 2', dueAt: new Date('2026-12-02T14:00:00Z') });
+  assert.equal(timed.day, null);
+  assert.equal(timed.endAt?.toISOString(), '2026-12-02T14:45:00.000Z');
+  assert.equal(timed.rest, 'Room 2');
+  // No end, an unreadable end, or an end before the start: no length is claimed.
+  assert.equal(whenOf({ kind: 'event', text: 'When: 2026-12-02T09:00:00Z', dueAt: at }).endAt, null);
+  assert.equal(whenOf({ kind: 'event', text: 'When: 2026-12-02T09:00:00Z to whenever', dueAt: at }).endAt, null);
+  assert.equal(whenOf({ kind: 'event', text: 'When: 2026-12-26T09:00:00Z to 2026-12-01T09:00:00Z', dueAt: at }).endAt, null);
+  assert.deepEqual(whenOf({ kind: 'card', text: 'When: all day, honest', dueAt: at }), { day: null, endAt: null, rest: 'When: all day, honest' });
 });
