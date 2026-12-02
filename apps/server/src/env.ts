@@ -30,6 +30,12 @@ export const env = {
   modelProvider: process.env.MODEL_PROVIDER || 'anthropic',
   hasAnthropicKey: Boolean(process.env.ANTHROPIC_API_KEY),
   models: { deep: choice('deep'), general: choice('general'), quick: choice('quick') } satisfies Record<TaskClass, ModelChoice>,
+  // Search by meaning: "openai" (needs OPENAI_API_KEY) or "mock" (testing). Without a key it is off and recall is
+  // by keyword. Only normal memories, normal items and the message being answered are ever sent to it.
+  embeddingsProvider: process.env.EMBEDDINGS_PROVIDER || 'openai',
+  openAiKey: process.env.OPENAI_API_KEY || '',
+  embeddingsModel: process.env.EMBEDDINGS_MODEL || 'text-embedding-3-small',
+  openAiBaseUrl: process.env.OPENAI_BASE_URL || '',
   // Voice: "elevenlabs" (needs ELEVENLABS_API_KEY) or "mock" (canned transcript and a tone, no key, no spend).
   speechProvider: process.env.SPEECH_PROVIDER || 'elevenlabs',
   elevenLabsKey: process.env.ELEVENLABS_API_KEY || '',

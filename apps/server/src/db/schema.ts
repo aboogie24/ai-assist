@@ -1,4 +1,4 @@
-import { boolean, doublePrecision, index, integer, jsonb, pgTable, primaryKey, text, timestamp, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
+import { boolean, doublePrecision, index, integer, jsonb, pgTable, primaryKey, text, timestamp, uniqueIndex, uuid, vector } from 'drizzle-orm/pg-core';
 
 const createdAt = () => timestamp('created_at', { withTimezone: true }).notNull().defaultNow();
 
@@ -122,7 +122,7 @@ export const modelCalls = pgTable(
     userId: uuid('user_id')
       .notNull()
       .references(() => users.id, { onDelete: 'cascade' }),
-    purpose: text('purpose', { enum: ['chat', 'classify', 'extract', 'transcribe', 'speak', 'entities', 'nudge', 'tidy', 'learn'] }).notNull(),
+    purpose: text('purpose', { enum: ['chat', 'classify', 'extract', 'transcribe', 'speak', 'entities', 'nudge', 'tidy', 'learn', 'embed'] }).notNull(),
     provider: text('provider').notNull(),
     model: text('model').notNull(),
     taskClass: text('task_class', { enum: ['deep', 'general', 'quick'] }),
@@ -399,4 +399,22 @@ export const memorySuggestions = pgTable(
     decidedAt: timestamp('decided_at', { withTimezone: true }),
   },
   (t) => [uniqueIndex('memory_suggestions_key_idx').on(t.userId, t.key), index('memory_suggestions_open_idx').on(t.userId, t.status)],
+);
+
+// Search by meaning: one vector per normal memory and normal item, made by an embeddings service. Kept apart from
+// the things themselves so reading a memory never drags 1,536 numbers along. A private memory or item never has a
+// row here: making one would mean sending its text out.
+export const embeddings = pgTable(
+  'embeddings',
+  {
+    targetKind: text('target_kind', { enum: ['fact', 'item'] }).notNull(),
+    targetId: uuid('target_id').notNull(),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    model: text('model').notNull(),
+    embedding: vector('embedding', { dimensions: 1536 }).notNull(),
+    embeddedAt: timestamp('embedded_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ columns: [t.targetKind, t.targetId] }), index('embeddings_user_idx').on(t.userId, t.targetKind)],
 );

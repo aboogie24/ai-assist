@@ -106,7 +106,7 @@ spec:
             - { name: BACKUP_AT, value: {{ .Values.server.backup.at | quote }} }
             - { name: BACKUP_KEEP, value: {{ .Values.server.backup.keep | quote }} }
             {{- end }}
-            {{- range $key := list "ANTHROPIC_API_KEY" "ELEVENLABS_API_KEY" "GOOGLE_CLIENT_ID" "GOOGLE_CLIENT_SECRET" "SECRETS_KEY" "SETUP_TOKEN" "BACKUP_PASSPHRASE" "TRELLO_API_KEY" "TRELLO_TOKEN" "MCP_SERVERS" "MCP_TOKENS" }}
+            {{- range $key := list "ANTHROPIC_API_KEY" "OPENAI_API_KEY" "ELEVENLABS_API_KEY" "GOOGLE_CLIENT_ID" "GOOGLE_CLIENT_SECRET" "SECRETS_KEY" "SETUP_TOKEN" "BACKUP_PASSPHRASE" "TRELLO_API_KEY" "TRELLO_TOKEN" "MCP_SERVERS" "MCP_TOKENS" }}
             {{- include "nefertiti.secretEnv" (dict "root" $ "key" $key "optional" true) | nindent 12 }}
             {{- end }}
             {{- if .Values.travel.enabled }}
