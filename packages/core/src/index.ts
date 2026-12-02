@@ -813,6 +813,8 @@ export function createClient(opts: ClientOptions) {
     /** Reads one uploaded file for things worth remembering. They arrive as suggestions. */
     learnFromFile: (id: string) => call(TidyPage, 'POST', `/files/${id}/learn`, {}),
     undoTidy: (id: string) => call(TidyPage, 'POST', `/tidy/${id}/undo`, {}),
+    /** Whether search by meaning is on, and how many normal memories and items have a vector yet. */
+    embeddings: () => call(z.object({ provider: z.string().nullable(), model: z.string().nullable(), embedded: z.number(), pending: z.number() }), 'GET', '/embeddings'),
     inferences: () => call(InferencePage, 'GET', '/inferences'),
     /** Says a conclusion is wrong; it is not drawn again. */
     refuseInference: (key: string) => call(InferencePage, 'POST', '/inferences/refuse', { key }),

@@ -10,6 +10,7 @@ import type { ClientTool, ToolAnswer } from '@ai-assist/router';
 import type { McpClient } from './mcp.ts';
 import type { PushMessage, PushSender } from './push.ts';
 import type { SpeechProvider } from './voice.ts';
+import type { Embedder } from './embed.ts';
 
 export class HttpError extends Error {
   constructor(
@@ -101,6 +102,8 @@ export interface Ctx {
   env: Env;
   /** Null when no model is configured (no API key and not in mock mode). */
   provider: Provider | null;
+  /** Null when search by meaning is not set up (no OPENAI_API_KEY). Recall is then by keyword alone. */
+  embedder: Embedder | null;
   /** Null when voice is not set up. */
   speech: SpeechProvider | null;
   /** Reads a reply aloud while it is written. Null until the voice module has started. */

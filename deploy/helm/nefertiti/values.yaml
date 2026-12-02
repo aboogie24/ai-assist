@@ -24,6 +24,7 @@ tolerations: []
 #   POSTGRES_PASSWORD      letters and digits only; it is placed inside a connection address
 #   ANTHROPIC_API_KEY      without it she can store what you type but cannot reply
 #   ELEVENLABS_API_KEY     voice
+#   OPENAI_API_KEY         search by meaning (embeddings of normal memories and items only)
 #   GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET
 #   SECRETS_KEY            passphrase that encrypts connector tokens in the database
 #   SETUP_TOKEN            code needed to claim a server that has no owner yet

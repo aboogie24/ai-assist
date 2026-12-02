@@ -87,9 +87,11 @@ export interface FactLike {
  * Normal facts: the most relevant first, then the most recent, up to `limit`.
  * Private facts: only those relevant to the message are candidates, and they are sent only with the owner's approval.
  */
-export function selectFacts<F extends FactLike>(all: F[], recentText: string, allowPrivate: boolean, limit = 150, open: ReadonlySet<string> = new Set()): { send: F[]; withheld: F[] } {
+export function selectFacts<F extends FactLike>(all: F[], recentText: string, allowPrivate: boolean, limit = 150, open: ReadonlySet<string> = new Set(), boost: ReadonlyMap<string, number> = new Map()): { send: F[]; withheld: F[] } {
   const query = tokens(recentText);
-  const scored = all.map((fact) => ({ fact, score: relevance(query, fact) }));
+  // `boost` is closeness in meaning, already weighted. It only ever exists for normal memories: private ones are
+  // never embedded, so they stay relevant by shared words alone.
+  const scored = all.map((fact) => ({ fact, score: relevance(query, fact) + (fact.sensitivity === 'normal' ? (boost.get(fact.id) ?? 0) : 0) }));
   const byRank = (a: (typeof scored)[number], b: (typeof scored)[number]) => b.score - a.score || b.fact.updatedAt.getTime() - a.fact.updatedAt.getTime();
 
   const normal = scored.filter((s) => s.fact.sensitivity === 'normal').sort(byRank);

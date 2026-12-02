@@ -28,6 +28,8 @@ import { chatRoutes } from './routes-chat.ts';
 import { connectorRoutes } from './routes-connectors.ts';
 import { memoryRoutes } from './routes-memory.ts';
 import { tidyRoutes } from './routes-tidy.ts';
+import { embedRoutes } from './routes-embed.ts';
+import { pickEmbedder } from './embed.ts';
 import { streamRoutes } from './routes-stream.ts';
 import { voiceRoutes } from './routes-voice.ts';
 import { createElevenLabs, createMockSpeech, type SpeechProvider } from './voice.ts';
@@ -217,6 +219,7 @@ export async function buildApp({ db, sql, env }: { db: Db; sql: Sql; env: Env })
     env,
     provider: pickProvider(env),
     speech: pickSpeech(env),
+    embedder: pickEmbedder(env),
     aloud: null,
     google: env.googleMode === 'mock' ? createMockGoogle() : env.googleClientId && env.googleClientSecret ? createGoogle({ clientId: env.googleClientId, clientSecret: env.googleClientSecret }) : null,
     trelloFactory: env.trelloMode === 'mock' ? createMockTrello : undefined,
@@ -233,6 +236,7 @@ export async function buildApp({ db, sql, env }: { db: Db; sql: Sql; env: Env })
   chatRoutes(app, ctx);
   memoryRoutes(app, ctx);
   tidyRoutes(app, ctx);
+  embedRoutes(app, ctx);
   streamRoutes(app, ctx);
   voiceRoutes(app, ctx);
   await connectorRoutes(app, ctx);

@@ -17,7 +17,7 @@ import { shortUrl, WebAccess } from './webaccess';
 const money = (n: number) => (n > 0 && n < 0.01 ? '<$0.01' : `$${n.toFixed(2)}`);
 const when = (iso: string) => new Date(iso).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
 const SOURCE: Record<string, string> = { chat: 'From conversation', typed: 'Typed by you', file: 'Found in a file, accepted by you', source: 'Found in a connected source, accepted by you' };
-const PURPOSE: Record<string, string> = { chat: 'Answer', classify: 'Choosing a model', extract: 'Checking what to remember', entities: 'Looking for people and projects', transcribe: 'Hearing you', speak: 'Speaking a reply', nudge: 'Looking over your day', tidy: 'Tidying memory', learn: 'Reading for things to remember' };
+const PURPOSE: Record<string, string> = { chat: 'Answer', classify: 'Choosing a model', extract: 'Checking what to remember', entities: 'Looking for people and projects', transcribe: 'Hearing you', speak: 'Speaking a reply', nudge: 'Looking over your day', tidy: 'Tidying memory', learn: 'Reading for things to remember', embed: 'Indexing for search by meaning' };
 const VOICE_LABELS = ['gender', 'age', 'accent', 'descriptive', 'use_case'];
 
 /** The page is split into sections, one shown at a time, so each stays short. */
@@ -55,6 +55,11 @@ export function Me({ user, version, active, onChanged }: { user: User; version: 
   useEffect(() => {
     if (active && tab === 'memory') api.allowedTopics().then(setAllowed).catch(() => setAllowed([]));
   }, [active, tab]);
+  // Search by meaning: on only when an embeddings key is set.
+  const [meaning, setMeaning] = useState<{ provider: string | null; model: string | null; embedded: number; pending: number } | null>(null);
+  useEffect(() => {
+    if (active && tab === 'memory') api.embeddings().then(setMeaning).catch(() => setMeaning(null));
+  }, [active, tab, version]);
   async function stopAllowing(id: string) {
     try {
       await api.updateEntity(id, { alwaysAllow: false });
@@ -331,6 +336,13 @@ export function Me({ user, version, active, onChanged }: { user: User; version: 
         <>
       <Tidy active={active} version={version} onChanged={onChanged} />
       <h2>What I know</h2>
+      {meaning && (
+        <p className="hint">
+          {meaning.provider
+            ? `Search by meaning is on (${meaning.provider}, ${meaning.model}): ${meaning.embedded.toLocaleString()} normal memories and items indexed${meaning.pending > 0 ? `, ${meaning.pending.toLocaleString()} waiting` : ''}. Private ones are never sent; I find those by keyword.`
+            : 'Search by meaning is off, so I find things by keyword. Set OPENAI_API_KEY in .env to turn it on.'}
+        </p>
+      )}
       <input className="search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search memory: a person, a project, a word…" aria-label="Search memory" />
       <div className="chips">
         {(['all', 'normal', 'private'] as const).map((f) => (

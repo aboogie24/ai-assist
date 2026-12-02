@@ -12,6 +12,8 @@ import { HttpError, type Ctx, type ReplySpeech } from './http.ts';
 import { classifySystem, Classification, EXTRACT_SYSTEM, Extraction, extractionPrompt, redact, selectFacts, tokens } from './memory.ts';
 import { persona, inferenceBlock, memoryBlock, sourcesBlock } from './persona.ts';
 import { addEntity, entityScope } from './routes-atlas.ts';
+import { closeInMeaning } from './routes-embed.ts';
+import { fuse } from './embed.ts';
 import { filesByIds } from './routes-stream.ts';
 import { activeFacts, applyExtraction, inferencesFor, logCall, monthSpendUsd, toMessages } from './store.ts';
 import { forcedSkillBlock } from './skills.ts';
@@ -149,7 +151,10 @@ export function chatRoutes(app: FastifyInstance, ctx: Ctx) {
     const mayFact = (f: { sensitivity: string; subject: string; text: string }) => f.sensitivity === 'normal' || once || standing(factText(f));
     const mayItem = (i: { sensitivity: string; title: string; place: string; text?: string }) => i.sensitivity === 'normal' || once || standing(itemText(i));
     const openFacts = new Set(all.filter((f) => f.sensitivity === 'private' && standing(factText(f))).map((f) => f.id));
-    const picked = selectFacts(all, recentText, once, 150, openFacts);
+    // Search by meaning, when it is set up: what is close to this message among normal memories and normal items.
+    // The message is sent to the embeddings service for this, so not for a scheduled reply nobody typed.
+    const meant = ctx.embedder && !scheduled ? await closeInMeaning(db, ctx.embedder, user.id, lastUser.content, ITEM_LIMIT * 2, (err) => req.log.warn({ err }, 'search by meaning failed; using keywords')) : { boost: new Map<string, number>(), itemIds: [] };
+    const picked = selectFacts(all, recentText, once, 150, openFacts, meant.boost);
     let sentFacts = picked.send;
     let withheld = picked.withheld;
 
@@ -216,6 +221,13 @@ export function chatRoutes(app: FastifyInstance, ctx: Ctx) {
           .where(and(eq(items.userId, user.id), dsql`${doc} @@ ${query}`))
           .orderBy(dsql`ts_rank(${doc}, ${query}) desc`, desc(items.sourceUpdatedAt))
           .limit(ITEM_LIMIT * 3);
+      }
+      // Items close in meaning, mixed in with the keyword hits. Only normal items have a vector, and the check is
+      // repeated here in case one was re-tagged in the last minute.
+      if (meant.itemIds.length) {
+        const close = await fromItems().where(and(eq(items.userId, user.id), inArray(items.id, meant.itemIds), eq(items.sensitivity, 'normal')));
+        const byId = new Map([...found, ...close].map((r) => [r.i.id, r]));
+        found = fuse(found.map((r) => r.i.id), meant.itemIds.filter((id) => byId.has(id))).map((id) => byId.get(id)!);
       }
     }
     if (scope && scope.itemIds.size) {
