@@ -118,7 +118,7 @@ export interface StreamResult {
 
 export interface JsonRequest<T> {
   /** What the call is for. Providers do not need it; the mock uses it to pick a canned answer. */
-  purpose: 'classify' | 'extract' | 'entities' | 'nudge' | 'tidy';
+  purpose: 'classify' | 'extract' | 'entities' | 'nudge' | 'tidy' | 'learn';
   model: string;
   effort: Effort;
   system: string;

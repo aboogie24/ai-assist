@@ -33,6 +33,7 @@ async function toInfo(db: Db, row: ConnectorRow): Promise<ConnectorInfo> {
     boards: row.config.boards ?? [],
     canWrite: Boolean(row.config.write),
     canFile: Boolean(row.config.write && row.config.modify),
+    learns: Boolean(row.config.learn),
   };
 }
 
@@ -286,6 +287,7 @@ export async function connectorRoutes(app: FastifyInstance, ctx: Ctx) {
       if (patch.write && row.kind !== 'trello') throw new HttpError(400, 'invalid_input', 'Turn this on with the button that takes you to Google.');
       set.config = { ...(set.config ?? row.config), write: patch.write, ...(patch.write ? {} : { modify: false }) };
     }
+    if (patch.learn !== undefined) set.config = { ...(set.config ?? row.config), learn: patch.learn };
     if (Object.keys(set).length) await db.update(connectors).set(set).where(eq(connectors.id, row.id));
     // The other settings change what is stored, so read the source again; a change of permission alone does not.
     if (patch.defaultSensitivity || patch.boardIds) await sync((await find(user.id, row.id))!);

@@ -198,6 +198,15 @@ export function Connections({ active }: { active: boolean }) {
                   <button className="chip" disabled={busy} onClick={() => void act(c.id, () => api.updateConnector(c.id, { defaultSensitivity: other }))}>
                     Make {other} by default
                   </button>
+                  <button
+                    className={`chip ${c.learns ? 'on' : ''}`}
+                    disabled={busy}
+                    aria-pressed={c.learns}
+                    title={`${c.learns ? 'On. ' : ''}Each night, up to 12 new or changed items from here are sent to the model to look for things worth remembering${c.defaultSensitivity === 'private' ? ', private ones included' : ''}. Nothing is remembered until you accept it under Me → Memory.`}
+                    onClick={() => void act(c.id, () => api.updateConnector(c.id, { learn: !c.learns }))}
+                  >
+                    {c.learns ? 'Learning from this · stop' : 'Learn from this'}
+                  </button>
                   {c.kind === 'gmail' && c.canWrite && !c.canFile && (
                     <button className="chip gold" disabled={busy} title="Takes you to Google to grant one more permission: marking mail read, starring, archiving and moving to Trash. She still acts only when you confirm, and cannot delete mail for good." onClick={() => void startGoogle('gmail', true)}>
                       Let her file mail

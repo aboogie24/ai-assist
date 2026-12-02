@@ -66,13 +66,20 @@ export type Fact = z.infer<typeof Fact>;
 export const TidySuggestion = z.object({
   id: z.string(),
   /** "merge": they say the same thing. "condense": old ones said in fewer words. "conflict": they cannot both be true. */
-  kind: z.enum(['merge', 'condense', 'conflict']),
-  /** The one memory that would replace them. Empty for a conflict. */
+  /** "learn": a new memory found in a file or a connected source, with no existing memories in its set. */
+  kind: z.enum(['merge', 'condense', 'conflict', 'learn']),
+  /** The one memory that would replace them, or the new one. Empty for a conflict. */
   text: z.string(),
   /** "rule": the same words, matched on the server. "model": a model read them (normal memories only). */
   foundBy: z.enum(['rule', 'model']),
   status: z.enum(['open', 'accepted']),
   facts: z.array(z.object({ id: z.string(), text: z.string(), subject: z.string(), sensitivity: Sensitivity, updatedAt: z.string() })),
+  /** For "learn": who the new memory is about and how it would be tagged. */
+  subject: z.string().default('You'),
+  sensitivity: Sensitivity.default('normal'),
+  /** For "learn": where it was found, and the words in it that the memory rests on. */
+  source: z.object({ kind: z.enum(['file', 'note', 'card', 'event', 'email']), id: z.string(), title: z.string(), from: z.string() }).nullable().default(null),
+  quote: z.string().default(''),
 });
 export type TidySuggestion = z.infer<typeof TidySuggestion>;
 
@@ -408,6 +415,8 @@ export const ConnectorInfo = z.object({
   canWrite: z.boolean().default(false),
   /** Gmail: she may also mark, star, archive and trash mail. Granted separately from drafting and sending on older connections. */
   canFile: z.boolean().default(false),
+  /** True when the owner let her read new items from here each night for things worth remembering. */
+  learns: z.boolean().default(false),
 });
 export type ConnectorInfo = z.infer<typeof ConnectorInfo>;
 
@@ -433,6 +442,8 @@ export const ConnectorPatch = z.object({
   boardIds: z.array(z.string().regex(/^[A-Za-z0-9]{1,64}$/)).max(50).optional(),
   /** Trello: let her add cards. Google: only `false` is accepted here; turning it on goes through Google's consent screen. */
   write: z.boolean().optional(),
+  /** Let her read new and changed items from here each night for things worth remembering. She only suggests. */
+  learn: z.boolean().optional(),
 });
 export type ConnectorPatch = z.infer<typeof ConnectorPatch>;
 
@@ -799,6 +810,8 @@ export function createClient(opts: ClientOptions) {
     /** `keep` is needed for a conflict: the memory that is true. */
     acceptTidy: (id: string, keep?: string) => call(TidyPage, 'POST', `/tidy/${id}/accept`, { keep }),
     dismissTidy: (id: string) => call(TidyPage, 'POST', `/tidy/${id}/dismiss`, {}),
+    /** Reads one uploaded file for things worth remembering. They arrive as suggestions. */
+    learnFromFile: (id: string) => call(TidyPage, 'POST', `/files/${id}/learn`, {}),
     undoTidy: (id: string) => call(TidyPage, 'POST', `/tidy/${id}/undo`, {}),
     inferences: () => call(InferencePage, 'GET', '/inferences'),
     /** Says a conclusion is wrong; it is not drawn again. */

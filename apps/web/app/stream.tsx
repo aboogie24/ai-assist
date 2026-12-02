@@ -230,6 +230,9 @@ export function Stream({
   const [uploading, setUploading] = useState(0);
   const [dragging, setDragging] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null);
+  // Reading a file for memories: which one is being read, and what came of each.
+  const [learning, setLearning] = useState<string | null>(null);
+  const [learned, setLearned] = useState<Record<string, string>>({});
   const [topError, setTopError] = useState<string | null>(null);
   /** The reply the Presence bar is showing, if it started one. */
   const [presenceKey, setPresenceKey] = useState<string | null>(null);
@@ -473,6 +476,19 @@ export function Stream({
     setRows((all) => all.map((r) => (r.key === row.key ? reply : r)));
     if (presenceKey === row.key) setPresenceKey(reply.key);
     void run({ retryOf: row.id, web: false, taskClass }, reply.key, null);
+  }
+
+  async function learnFrom(row: { key: string; id: string }) {
+    setLearning(row.key);
+    try {
+      const before = (await api.tidy()).suggestions.length;
+      const found = (await api.learnFromFile(row.id)).suggestions.length - before;
+      setLearned((all) => ({ ...all, [row.key]: found > 0 ? `${found} to review under Me` : 'Nothing new to remember' }));
+    } catch (err) {
+      setLearned((all) => ({ ...all, [row.key]: errorText(err) }));
+    } finally {
+      setLearning(null);
+    }
   }
 
   async function undo(row: MessageRow, change: MemoryChange) {
@@ -725,6 +741,11 @@ export function Stream({
                         <a className="chip" href={api.fileUrl(row.id)}>
                           Download
                         </a>
+                        {row.file.textChars > 0 && (
+                          <button className="chip" disabled={learning === row.key} title="I read this file for things worth remembering. Each one is a suggestion under Me → Memory; nothing is remembered until you accept it." onClick={() => void learnFrom(row)}>
+                            {learning === row.key ? 'Reading…' : learned[row.key] ?? 'Find things to remember'}
+                          </button>
+                        )}
                         {confirmDelete === row.key ? (
                           <>
                             <button className="chip danger" onClick={() => void removeFile(row)}>
