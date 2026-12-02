@@ -1,9 +1,54 @@
 import type { z } from 'zod';
 import type { Effort, Usage } from './policy.ts';
 
+/** The image types the Claude API accepts. Anything else never becomes an image part. */
+export const IMAGE_MEDIA_TYPES = ['image/png', 'image/jpeg', 'image/gif', 'image/webp'] as const;
+export type ImageMediaType = (typeof IMAGE_MEDIA_TYPES)[number];
+
+export interface TextPart {
+  type: 'text';
+  text: string;
+}
+/** One picture, as its bytes. The caller has already checked the type and size against the provider's limits. */
+export interface ImagePart {
+  type: 'image';
+  mediaType: ImageMediaType;
+  /** Base64, no line breaks. */
+  data: string;
+  /** The file's name, for logs and the mock. The model is told the name in the text beside it. */
+  name?: string;
+  width?: number;
+  height?: number;
+}
+export type ChatPart = TextPart | ImagePart;
+
 export interface ChatTurn {
   role: 'user' | 'assistant';
-  content: string;
+  /** Plain text, or a list of parts when the turn carries images. */
+  content: string | ChatPart[];
+}
+
+/** The words of a turn, without its images. */
+export function turnText(turn: ChatTurn | undefined): string {
+  if (!turn) return '';
+  if (typeof turn.content === 'string') return turn.content;
+  return turn.content.filter((p) => p.type === 'text').map((p) => p.text).join('\n\n');
+}
+export function turnImages(turn: ChatTurn | undefined): ImagePart[] {
+  return turn && typeof turn.content !== 'string' ? turn.content.filter((p) => p.type === 'image') : [];
+}
+
+/**
+ * Roughly what one image costs in input tokens: one per 28x28 patch, after the API shrinks anything over its
+ * limits (2,576 px on the long edge and 4,784 tokens on current models). An estimate: the real count comes back
+ * in the provider's usage and that is what the ledger records. Unknown size is priced at the ceiling.
+ */
+export const MAX_IMAGE_TOKENS = 4784;
+export function estimateImageTokens(width?: number, height?: number): number {
+  if (!width || !height) return MAX_IMAGE_TOKENS;
+  const scale = Math.min(1, 2576 / Math.max(width, height));
+  const patches = Math.ceil((width * scale) / 28) * Math.ceil((height * scale) / 28);
+  return Math.min(MAX_IMAGE_TOKENS, Math.max(1, patches));
 }
 
 /** Lets the model search the web and read pages for this one call. Absent: it cannot reach the internet at all. */

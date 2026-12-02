@@ -1,6 +1,6 @@
 import Anthropic from '@anthropic-ai/sdk';
 import { zodOutputFormat } from '@anthropic-ai/sdk/helpers/zod';
-import type { ClientTool, JsonRequest, JsonResult, Provider, StreamRequest, StreamResult, WebRequest, WebSource, WebUse } from './provider.ts';
+import type { ChatTurn, ClientTool, JsonRequest, JsonResult, Provider, StreamRequest, StreamResult, WebRequest, WebSource, WebUse } from './provider.ts';
 
 // Models whose safety classifiers can decline a request and that support server-side fallback.
 // With `fallbacks: "default"` the API re-runs a declined request on another model inside the same call.
@@ -36,6 +36,20 @@ export function clientTools(tools: ClientTool[]): Anthropic.ToolUnion[] {
     description: t.description,
     input_schema: { ...t.inputSchema, type: 'object' as const },
     ...(i === tools.length - 1 ? { cache_control: { type: 'ephemeral' as const } } : {}),
+  }));
+}
+
+/**
+ * The conversation in the shape the API wants. A turn with images becomes a list of blocks, each image as base64;
+ * a turn without stays a plain string.
+ */
+export function toMessageParams(turns: ChatTurn[]): Anthropic.MessageParam[] {
+  return turns.map((t) => ({
+    role: t.role,
+    content:
+      typeof t.content === 'string'
+        ? t.content
+        : t.content.map((p): Anthropic.ContentBlockParam => (p.type === 'text' ? { type: 'text', text: p.text } : { type: 'image', source: { type: 'base64', media_type: p.mediaType, data: p.data } })),
   }));
 }
 
@@ -93,7 +107,7 @@ export function createAnthropicProvider(opts: { apiKey?: string } = {}): Provide
       };
 
       // The conversation as it grows: each round of her own tools adds what she asked for and what came back.
-      const convo: Anthropic.MessageParam[] = [...req.messages];
+      const convo: Anthropic.MessageParam[] = toMessageParams(req.messages);
       // What she has said in a turn that paused, to be handed back so the server carries on where it stopped.
       let partial: unknown[] = [];
       const said: unknown[] = [];

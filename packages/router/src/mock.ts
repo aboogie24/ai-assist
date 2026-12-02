@@ -1,4 +1,4 @@
-import type { JsonRequest, JsonResult, Provider, StreamRequest, StreamResult } from './provider.ts';
+import { estimateImageTokens, turnImages, turnText, type JsonRequest, type JsonResult, type Provider, type StreamRequest, type StreamResult } from './provider.ts';
 
 /**
  * Offline stand-in for a real model, enabled with MODEL_PROVIDER=mock.
@@ -15,7 +15,10 @@ export function createMockProvider(): Provider {
     name: 'mock',
 
     async stream(req: StreamRequest): Promise<StreamResult> {
-      const last = req.messages[req.messages.length - 1]?.content ?? '';
+      const last = turnText(req.messages[req.messages.length - 1]);
+      // Images cannot be read by a canned reply, but it says exactly what arrived, so the image path can be tested.
+      const images = req.messages.flatMap((m) => turnImages(m));
+      const seen = turnImages(req.messages[req.messages.length - 1]);
       const remembered = req.system
         .split('\n')
         .filter((l) => l.startsWith('- '))
@@ -107,11 +110,18 @@ export function createMockProvider(): Provider {
         for (const url of urls) req.onWeb?.({ kind: 'fetch', text: url });
         text = `[mock web] ${text}`;
       }
+      if (seen.length) {
+        const list = seen.map((i) => `${i.name ?? 'unnamed'} (${i.mediaType}, ${i.width ?? '?'}x${i.height ?? '?'}, ${Buffer.from(i.data, 'base64').length} bytes)`).join('; ');
+        text += ` I received ${seen.length} ${seen.length === 1 ? 'image' : 'images'} with this message: ${list}.`;
+      }
+      if (images.length > seen.length) text += ` ${images.length - seen.length} earlier ${images.length - seen.length === 1 ? 'image is' : 'images are'} still in view.`;
       for (const word of text.split(/(?<= )/)) {
         if (req.signal?.aborted) break;
         req.onText(word);
       }
-      return { text, model: req.model, usage: { ...usage(req.system + last, text), webSearches: web?.searches ?? 0 }, refused: false, truncated: false, web };
+      const counted = usage(req.system + last, text);
+      counted.inputTokens += images.reduce((n, i) => n + estimateImageTokens(i.width, i.height), 0);
+      return { text, model: req.model, usage: { ...counted, webSearches: web?.searches ?? 0 }, refused: false, truncated: false, web };
     },
 
     async json<T>(req: JsonRequest<T>): Promise<JsonResult<T>> {
