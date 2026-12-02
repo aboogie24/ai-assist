@@ -4,14 +4,14 @@ import { and, asc, desc, eq, gt, inArray, isNull, sql as dsql } from 'drizzle-or
 import type { FastifyInstance } from 'fastify';
 import { actionsPrompt, claimsCard, extractProposals, NO_CARD_NOTE, proposalNote, withoutProposal, type ActionKind, type ActionPayload } from './actions.ts';
 import { itemsBlock, namedPlaces, ROSTER_LIMIT, rosterBlock, searchTerms, SourceError } from './connectors.ts';
-import { WEEK_INSTRUCTIONS } from './atlas.ts';
-import { actions, connectors, conversations, factHistory, facts, items, messages, users } from './db/schema.ts';
+import { guessKind, isAboutOwner, standingAllowance, topicsNamed, WEEK_INSTRUCTIONS } from './atlas.ts';
+import { actions, connectors, conversations, entities, factHistory, facts, items, messages, users } from './db/schema.ts';
 import { isTimezone } from './proactive.ts';
 import { createFileStore, fileBlock, imageBudget, MAX_PROMPT_FILE_TEXT, pickImages, picturesBlock } from './files.ts';
 import { HttpError, type Ctx, type ReplySpeech } from './http.ts';
 import { classifySystem, Classification, EXTRACT_SYSTEM, Extraction, extractionPrompt, redact, selectFacts, tokens } from './memory.ts';
 import { persona, inferenceBlock, memoryBlock, sourcesBlock } from './persona.ts';
-import { entityScope } from './routes-atlas.ts';
+import { addEntity, entityScope } from './routes-atlas.ts';
 import { filesByIds } from './routes-stream.ts';
 import { activeFacts, applyExtraction, inferencesFor, logCall, monthSpendUsd, toMessages } from './store.ts';
 import { forcedSkillBlock } from './skills.ts';
@@ -137,7 +137,19 @@ export function chatRoutes(app: FastifyInstance, ctx: Ctx) {
     // ----- memory: choose what she is told, holding back private facts unless approved -----
     const all = await activeFacts(db, user.id);
     const recentText = recent.slice(-3).map((m) => m.content).join('\n');
-    const picked = selectFacts(all, recentText, Boolean(input.allowPrivate));
+    // Standing allowances: private things that name a person or topic the owner allowed for good pass the gate
+    // without being asked for. Matched here against the text as it is now, not against stored links, so a memory
+    // learned a minute ago is covered. Not in a scheduled reply or one that reads the web: nothing private goes there.
+    const loadTopics = () => db.select({ id: entities.id, name: entities.name, aliases: entities.aliases, alwaysAllow: entities.alwaysAllow }).from(entities).where(and(eq(entities.userId, user.id), eq(entities.hidden, false)));
+    let topics = await loadTopics();
+    const standing = standingAllowance(topics, !scheduled && !web.on);
+    const once = Boolean(input.allowPrivate);
+    const factText = (f: { subject: string; text: string }) => `${f.subject}\n${f.text}`;
+    const itemText = (i: { title: string; place: string; text?: string }) => `${i.title}\n${i.place}\n${i.text ?? ''}`;
+    const mayFact = (f: { sensitivity: string; subject: string; text: string }) => f.sensitivity === 'normal' || once || standing(factText(f));
+    const mayItem = (i: { sensitivity: string; title: string; place: string; text?: string }) => i.sensitivity === 'normal' || once || standing(itemText(i));
+    const openFacts = new Set(all.filter((f) => f.sensitivity === 'private' && standing(factText(f))).map((f) => f.id));
+    const picked = selectFacts(all, recentText, once, 150, openFacts);
     let sentFacts = picked.send;
     let withheld = picked.withheld;
 
@@ -159,13 +171,11 @@ export function chatRoutes(app: FastifyInstance, ctx: Ctx) {
     if (input.entityId && !scope) throw new HttpError(404, 'not_found', 'That is no longer on the map.');
     if (scope) {
       const about = all.filter((f) => scope.factIds.has(f.id));
-      const first = about.filter((f) => input.allowPrivate || f.sensitivity === 'normal');
+      const first = about.filter(mayFact);
       const ids = new Set(first.map((f) => f.id));
       sentFacts = [...first, ...sentFacts.filter((f) => !ids.has(f.id))].slice(0, 150);
-      if (!input.allowPrivate) {
-        const held = new Set(withheld.map((f) => f.id));
-        withheld = [...withheld, ...about.filter((f) => f.sensitivity === 'private' && !held.has(f.id))];
-      }
+      const held = new Set(withheld.map((f) => f.id));
+      withheld = [...withheld, ...about.filter((f) => !mayFact(f) && !held.has(f.id))];
     }
     const privateFactsSent = sentFacts.filter((f) => f.sensitivity === 'private').length;
 
@@ -217,8 +227,9 @@ export function chatRoutes(app: FastifyInstance, ctx: Ctx) {
       found = [...about, ...found.filter((r) => !seen.has(r.i.id))];
     }
     const wide = Boolean(input.brief || input.review);
-    const allowed = found.filter((r) => input.allowPrivate || r.i.sensitivity === 'normal').slice(0, wide ? BRIEF_DUE_LIMIT + BRIEF_RECENT_LIMIT : scope ? ITEM_LIMIT + 4 : ITEM_LIMIT);
-    const withheldItems = input.allowPrivate ? 0 : found.filter((r) => r.i.sensitivity === 'private').length;
+    const allowed = found.filter((r) => mayItem(r.i)).slice(0, wide ? BRIEF_DUE_LIMIT + BRIEF_RECENT_LIMIT : scope ? ITEM_LIMIT + 4 : ITEM_LIMIT);
+    const heldItems = found.filter((r) => !mayItem(r.i));
+    const withheldItems = heldItems.length;
     const withheldTotal = withheld.length + withheldItems + heldConclusions;
     const privateSent = privateFactsSent + allowed.filter((r) => r.i.sensitivity === 'private').length + sentConclusions.filter((c) => c.sensitivity === 'private').length;
     const { block: sourceBlock } = itemsBlock(allowed.map((r) => ({ ...r.i, source: r.source })));
@@ -228,6 +239,7 @@ export function chatRoutes(app: FastifyInstance, ctx: Ctx) {
     let roster = '';
     let rosterCount = 0;
     let rosterHeld = 0;
+    let rosterPrivate = 0;
     if (!scheduled) {
       const places = (await db.selectDistinct({ place: items.place }).from(items).where(and(eq(items.userId, user.id), eq(items.kind, 'card')))).map((p) => p.place);
       const named = namedPlaces(lastUser.content, places);
@@ -239,8 +251,10 @@ export function chatRoutes(app: FastifyInstance, ctx: Ctx) {
           .orderBy(asc(items.place), asc(items.title))
           .limit(500);
         // The same gate as everything else: a private card is held back, and counted so the owner is told.
-        const cards = onThem.filter((c) => input.allowPrivate || c.sensitivity === 'normal');
+        // Only a card's title and list are read here, so a standing allowance covers it when one of those names the topic.
+        const cards = onThem.filter(mayItem);
         rosterHeld = onThem.length - cards.length;
+        rosterPrivate = cards.filter((c) => c.sensitivity === 'private').length;
         rosterCount = Math.min(cards.length, ROSTER_LIMIT);
         roster = rosterBlock(cards.slice(0, ROSTER_LIMIT), cards.length > ROSTER_LIMIT);
       }
@@ -258,7 +272,7 @@ export function chatRoutes(app: FastifyInstance, ctx: Ctx) {
         .where(and(eq(facts.userId, user.id), isNull(facts.deletedAt), gt(factHistory.createdAt, since)))
         .orderBy(desc(factHistory.createdAt))
         .limit(80);
-      const shown = changes.filter((c) => input.allowPrivate || c.sensitivity === 'normal');
+      const shown = changes.filter(mayFact);
       weekPrivateHeld = changes.length - shown.length;
       const threads = await db.select({ title: conversations.title, at: conversations.updatedAt }).from(conversations).where(and(eq(conversations.userId, user.id), gt(conversations.updatedAt, since))).orderBy(desc(conversations.updatedAt)).limit(30);
       weekBlock = [
@@ -272,6 +286,14 @@ export function chatRoutes(app: FastifyInstance, ctx: Ctx) {
       ].join('\n');
     }
     const withheldAll = withheldTotal + weekPrivateHeld + rosterHeld;
+    // Who and what the held-back ones name, so the owner can allow one of them for good. Shown to the owner only.
+    // Someone a held-back memory is about may not be on the map yet (it is only filled in when the Atlas is opened).
+    if (!scheduled) {
+      let added = false;
+      for (const subject of new Set(withheld.map((f) => f.subject))) if (!isAboutOwner(subject) && (await addEntity(db, user.id, subject, guessKind(subject), 'memory'))) added = true;
+      if (added) topics = await loadTopics();
+    }
+    const withheldTopics = scheduled ? [] : topicsNamed(topics.filter((t) => !t.alwaysAllow), [...withheld.map(factText), ...heldItems.map((r) => itemText(r.i))]);
 
     // ----- actions: what she may propose to do, and what time it is where the owner is -----
     // The device's zone is trusted for telling the time unless the owner chose one themselves under Me.
@@ -296,7 +318,7 @@ export function chatRoutes(app: FastifyInstance, ctx: Ctx) {
 
     // Outside tools: not in a scheduled reply (nobody is there to confirm) and not in one that reads the web
     // (a page must not be able to steer a tool).
-    const outside = !scheduled && !web.on && ctx.tools ? await ctx.tools.forReply(user.id, { privateIncluded: Boolean(input.allowPrivate), onStep: (step) => send({ type: 'tool', ...step }) }) : null;
+    const outside = !scheduled && !web.on && ctx.tools ? await ctx.tools.forReply(user.id, { privateIncluded: once || privateSent + rosterPrivate > 0, onStep: (step) => send({ type: 'tool', ...step }) }) : null;
 
     // Skills: the owner's own instructions, loaded on demand. Offered in every kind of reply, including ones that
     // read the web and scheduled ones, because loading one only reads text the owner wrote.
@@ -379,6 +401,7 @@ export function chatRoutes(app: FastifyInstance, ctx: Ctx) {
       taskClass: decision.taskClass,
       model: choice.model,
       withheldPrivate: withheldAll,
+      withheldTopics,
       notice: [decision.reason, web.note].filter(Boolean).join(' ') || null,
       web: web.on,
     });
@@ -445,7 +468,7 @@ export function chatRoutes(app: FastifyInstance, ctx: Ctx) {
       aloud?.end();
       const [saved] = await db
         .insert(messages)
-        .values({ conversationId: conversationId!, role: 'assistant', content, model: result.model, taskClass: decision.taskClass, withheldPrivate: withheldAll, web: usedWeb ? { searches: usedWeb.searches, fetches: usedWeb.fetches, sources: usedWeb.sources } : null })
+        .values({ conversationId: conversationId!, role: 'assistant', content, model: result.model, taskClass: decision.taskClass, withheldPrivate: withheldAll, withheldTopics, web: usedWeb ? { searches: usedWeb.searches, fetches: usedWeb.fetches, sources: usedWeb.sources } : null })
         .returning();
       await db.update(conversations).set({ updatedAt: new Date() }).where(eq(conversations.id, conversationId!));
       // Stamped a millisecond apart so the cards keep the order she wrote them in.

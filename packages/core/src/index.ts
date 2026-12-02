@@ -158,6 +158,8 @@ export const ChatMessage = z.object({
   taskClass: TaskClass.nullable(),
   /** How many relevant private memories were held back from this answer. */
   withheldPrivate: z.number(),
+  /** The people and topics the held-back ones name, most-named first. Each can be allowed for good. */
+  withheldTopics: z.array(z.object({ id: z.string(), name: z.string() })).default([]),
   files: z.array(FileRef).default([]),
   /** Actions this reply proposed. */
   actions: z.array(Action).default([]),
@@ -182,6 +184,7 @@ export const ChatEvent = z.discriminatedUnion('type', [
     taskClass: TaskClass,
     model: z.string(),
     withheldPrivate: z.number(),
+    withheldTopics: z.array(z.object({ id: z.string(), name: z.string() })).default([]),
     notice: z.string().nullable(),
     /** True when this reply is allowed to use the web. */
     web: z.boolean().default(false),
@@ -558,6 +561,8 @@ export const AtlasNode = z.object({
   itemCount: z.number(),
   /** True for the owner: the middle of the map, joined to whoever and whatever their own memories mention. */
   me: z.boolean().optional(),
+  /** True when the owner said private memories and notes that name this may always be used. */
+  alwaysAllow: z.boolean().optional(),
 });
 export type AtlasNode = z.infer<typeof AtlasNode>;
 
@@ -650,7 +655,7 @@ export function layoutAtlas(data: Atlas, w: number, h: number): Map<string, { x:
 /** How big an entity is drawn: more memories and items, bigger circle. */
 export const atlasNodeSize = (n: AtlasNode) => (n.me ? 26 : 9 + Math.min(22, Math.sqrt(n.factCount * 3 + n.itemCount) * 3.2));
 
-export const EntityPatch = z.object({ name: z.string().trim().min(2).max(60).optional(), kind: EntityKind.optional(), hidden: z.boolean().optional() });
+export const EntityPatch = z.object({ name: z.string().trim().min(2).max(60).optional(), kind: EntityKind.optional(), hidden: z.boolean().optional(), alwaysAllow: z.boolean().optional() });
 export type EntityPatch = z.infer<typeof EntityPatch>;
 
 export class ApiError extends Error {
@@ -763,6 +768,8 @@ export function createClient(opts: ClientOptions) {
     /** Asks the model to look for new people, projects and topics, then re-links everything. */
     rebuildAtlas: () => call(Atlas, 'POST', '/atlas/rebuild'),
     entity: (id: string) => call(EntityDetail, 'GET', `/atlas/${id}`),
+    /** Everything the owner allowed for good, including what has dropped off the map. */
+    allowedTopics: () => call(z.array(AtlasNode), 'GET', '/atlas/allowed'),
     updateEntity: (id: string, patch: EntityPatch) => call(AtlasNode, 'PATCH', `/atlas/${id}`, patch),
     inferences: () => call(InferencePage, 'GET', '/inferences'),
     /** Says a conclusion is wrong; it is not drawn again. */

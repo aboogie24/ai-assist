@@ -18,6 +18,7 @@ export function Presence({
   reply,
   onAsk,
   onAllowPrivate,
+  onAllowTopic,
 }: {
   open: boolean;
   onClose: () => void;
@@ -28,6 +29,7 @@ export function Presence({
   /** Returns false if nothing was sent (she is still answering, for example). `spoken`: it was said aloud, so the answer is too. */
   onAsk: (text: string, spoken?: boolean) => boolean;
   onAllowPrivate: (row: MessageRow) => void;
+  onAllowTopic: (row: MessageRow, topic: { id: string; name: string }) => void;
 }) {
   const [draft, setDraft] = useState('');
   const [asked, setAsked] = useState<string | null>(null);
@@ -134,9 +136,16 @@ export function Presence({
                 <span>
                   I held back {shown.withheldPrivate} private {shown.withheldPrivate === 1 ? 'memory or note' : 'memories or notes'}.
                 </span>
-                <button className="chip gold" disabled={busy} onClick={() => onAllowPrivate(shown)}>
-                  Use {shown.withheldPrivate === 1 ? 'it' : 'them'} this once
-                </button>
+                <span className="gate-choices">
+                  <button className="chip gold" disabled={busy} onClick={() => onAllowPrivate(shown)}>
+                    Use {shown.withheldPrivate === 1 ? 'it' : 'them'} this once
+                  </button>
+                  {shown.withheldTopics.map((t) => (
+                    <button key={t.id} className="chip" disabled={busy} title={`From now on, use private memories and notes that name ${t.name} whenever they are relevant, without asking. Undo it under Me.`} onClick={() => onAllowTopic(shown, t)}>
+                      Always for {t.name}
+                    </button>
+                  ))}
+                </span>
               </div>
             )}
             {shown.changes.map((c) => (

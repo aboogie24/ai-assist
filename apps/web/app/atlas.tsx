@@ -198,6 +198,11 @@ export function Atlas({ active, onTalk, onReview }: { active: boolean; onTalk: (
                   <button className="chip gold" onClick={() => onTalk({ id: detail.node.id, name: detail.node.name })}>
                     Talk about this
                   </button>
+                  {detail.node.me ? null : (
+                    <button className={`chip ${detail.node.alwaysAllow ? 'on' : ''}`} aria-pressed={Boolean(detail.node.alwaysAllow)} onClick={() => void change({ alwaysAllow: !detail.node.alwaysAllow })}>
+                      {detail.node.alwaysAllow ? 'Private always allowed · stop' : 'Always allow private'}
+                    </button>
+                  )}
                   {detail.node.me ? null : confirmHide ? (
                     <button className="chip danger" onClick={() => void change({ hidden: true })}>
                       Yes, take it off the map
@@ -208,6 +213,8 @@ export function Atlas({ active, onTalk, onReview }: { active: boolean; onTalk: (
                     </button>
                   )}
                 </div>
+
+                {detail.node.alwaysAllow && <p className="hint">Private memories and notes that name {detail.node.name} are used whenever they are relevant, without asking you first. Never in a reply that reads the web, or one I write on my own.</p>}
 
                 {detail.related.length > 0 && (
                   <>

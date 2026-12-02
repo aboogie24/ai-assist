@@ -91,6 +91,7 @@ h2 { font-family: var(--serif); font-weight: 500; font-size: 17px; color: var(--
   border: 1px solid var(--line); border-radius: 10px; padding: 7px 10px; background: var(--panel);
 }
 .gate, .undo { border-color: var(--clay); }
+.gate-choices { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
 .memchip { border-left: 2px solid var(--gold); }
 .memchip b { color: var(--gold); font-weight: 500; }
 .composer { flex: none; border-top: 1px solid var(--line); padding: 12px 16px 16px; display: flex; flex-direction: column; gap: 8px; }

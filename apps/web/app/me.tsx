@@ -49,6 +49,19 @@ export function Me({ user, version, active, onChanged }: { user: User; version: 
   const [error, setError] = useState<string | null>(null);
   const [tab, setTab] = useState<Tab>('memory');
   const [allCalls, setAllCalls] = useState(false);
+  // People and topics whose private memories are used without asking. Each can be withdrawn here.
+  const [allowed, setAllowed] = useState<{ id: string; name: string }[]>([]);
+  useEffect(() => {
+    if (active && tab === 'memory') api.allowedTopics().then(setAllowed).catch(() => setAllowed([]));
+  }, [active, tab]);
+  async function stopAllowing(id: string) {
+    try {
+      await api.updateEntity(id, { alwaysAllow: false });
+      setAllowed((all) => all.filter((t) => t.id !== id));
+    } catch (err) {
+      setError(errorText(err));
+    }
+  }
 
   // Come back to the section you were last on. Returning from Google's sign-in lands on Connections.
   useEffect(() => {
@@ -210,6 +223,19 @@ export function Me({ user, version, active, onChanged }: { user: User; version: 
           marked private
         </div>
       </div>
+      {allowed.length > 0 && (
+        <>
+          <h2>Always allowed</h2>
+          <p className="hint">Private memories and notes that name these are used whenever they are relevant, without asking you first. Press one to go back to being asked.</p>
+          <div className="chips">
+            {allowed.map((t) => (
+              <button key={t.id} className="chip on" onClick={() => void stopAllowing(t.id)} title={`Stop always allowing ${t.name}`}>
+                {t.name} ✕
+              </button>
+            ))}
+          </div>
+        </>
+      )}
 
         </>
       )}

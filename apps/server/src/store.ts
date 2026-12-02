@@ -37,6 +37,7 @@ export async function toMessages(db: Db, userId: string, rows: MessageRow[]): Pr
     model: m.model,
     taskClass: m.taskClass,
     withheldPrivate: m.withheldPrivate,
+    withheldTopics: m.withheldTopics,
     // A file deleted since then simply drops off the message.
     files: m.fileIds.filter((id) => names.has(id)).map((id) => ({ id, name: names.get(id)! })),
     actions: proposed.filter((a) => a.messageId === m.id).map(toAction),

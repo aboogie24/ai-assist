@@ -13,6 +13,8 @@ export interface MessageRow {
   model: string | null;
   taskClass: TaskClass | null;
   withheldPrivate: number;
+  /** Who and what the held-back ones name; each can be allowed for good. */
+  withheldTopics: { id: string; name: string }[];
   notice: string | null;
   files: { id: string; name: string }[];
   changes: MemoryChange[];
@@ -39,6 +41,7 @@ const blank = (role: MessageRow['role'], content = ''): MessageRow => ({
   model: null,
   taskClass: null,
   withheldPrivate: 0,
+  withheldTopics: [],
   notice: null,
   files: [],
   changes: [],
@@ -58,6 +61,7 @@ const fromServer = (item: StreamItem): Row =>
         model: item.message.model,
         taskClass: item.message.taskClass,
         withheldPrivate: item.message.withheldPrivate,
+        withheldTopics: item.message.withheldTopics ?? [],
         files: item.message.files,
         actions: item.message.actions ?? [],
         pending: false,
@@ -120,7 +124,7 @@ export function useTalk(api: Client) {
           if (event.type === 'meta') {
             conv.current = event.conversationId;
             if (userKey && event.userMessageId) patch(userKey, (r) => ({ ...r, id: event.userMessageId, conversationId: event.conversationId }));
-            patch(replyKey, (r) => ({ ...r, conversationId: event.conversationId, model: event.model, taskClass: event.taskClass, withheldPrivate: event.withheldPrivate, notice: event.notice }));
+            patch(replyKey, (r) => ({ ...r, conversationId: event.conversationId, model: event.model, taskClass: event.taskClass, withheldPrivate: event.withheldPrivate, withheldTopics: event.withheldTopics ?? [], notice: event.notice }));
           } else if (event.type === 'delta') {
             patch(replyKey, (r) => ({ ...r, content: r.content + event.text }));
           } else if (event.type === 'speech') {
@@ -195,6 +199,24 @@ export function useTalk(api: Client) {
     }
   }, [api, rows]);
 
-  return { rows, hasMore, loaded, busy, error, scope, setScope, say, allowPrivate, decide, loadEarlier, reload: load };
+  /** Allows one person or topic for good, then answers again off the web. Returns the new reply's key. */
+  const allowTopic = useCallback(
+    async (row: MessageRow, topic: { id: string; name: string }): Promise<string | null> => {
+      if (!row.id || busy) return null;
+      try {
+        await api.updateEntity(topic.id, { alwaysAllow: true });
+      } catch (err) {
+        setError(errorText(err));
+        return null;
+      }
+      const reply = blank('assistant');
+      setRows((all) => all.map((r) => (r.key === row.key ? reply : r)));
+      void run({ retryOf: row.id, web: false }, reply.key, null);
+      return reply.key;
+    },
+    [busy, run],
+  );
+
+  return { rows, hasMore, loaded, busy, error, scope, setScope, say, allowPrivate, allowTopic, decide, loadEarlier, reload: load };
 }
 export type Talk = ReturnType<typeof useTalk>;
