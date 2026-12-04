@@ -7,6 +7,7 @@
     "dev": "tsx watch src/index.ts",
     "start": "tsx src/index.ts",
     "restore": "tsx src/restore.ts",
+    "set-password": "tsx src/set-password.ts",
     "db:generate": "drizzle-kit generate",
     "typecheck": "tsc -p tsconfig.json",
     "test": "tsx --test src/*.test.ts"

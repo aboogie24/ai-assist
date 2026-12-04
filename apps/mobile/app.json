@@ -23,8 +23,7 @@
         "monochromeImage": "./assets/android-icon-monochrome.png"
       },
       "predictiveBackGestureEnabled": false,
-      "package": "dev.aiassist.nefertiti",
-      "usesCleartextTraffic": true
+      "package": "dev.aiassist.nefertiti"
     },
     "web": {
       "favicon": "./assets/favicon.png"

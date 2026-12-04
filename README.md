@@ -157,6 +157,8 @@ What you say aloud goes to ElevenLabs as audio, before the filter layer can see 
 
 Sign-in is a single owner password. It is hashed with scrypt, sessions are stored hashed, and sign-in attempts are rate-limited. Passkeys need HTTPS, which same-Wi-Fi testing over plain HTTP does not have, so they wait until the app sits behind the Kubernetes proxy. Until then, traffic on your Wi-Fi is not encrypted; use it only on a network you trust.
 
+Forgot the password? There is no reset by email: whoever can run a command on the server is the owner. In a terminal, run `docker compose exec server pnpm --silent --filter @ai-assist/server set-password`. It asks for a new password twice without showing it, changes nothing else, and signs every device out.
+
 ### Development without Docker for the apps
 
 ```bash
@@ -186,6 +188,8 @@ pnpm dev:mobile
 ```
 
 Open it in Expo Go or a simulator and sign in with the same password. For the server address use `http://localhost:4000` in a simulator on this machine, or `http://<this-machine-ip>:4000` on a phone on the same Wi-Fi. The web address (port 3000) works too.
+
+To put it on an Android phone as an app of its own (no Expo Go, no computer needed once installed): with Android Studio installed and the phone connected with USB debugging on, run `npx expo prebuild --platform android` in `apps/mobile`, then `./gradlew assembleRelease` in `apps/mobile/android` with `JAVA_HOME` pointing at Android Studio's Java, and `adb install -r app/build/outputs/apk/release/app-release.apk`. The build is signed with a debug key: fine for your own phone, not for the Play Store.
 
 The app opens on **Presence**: the orb, one question, one answer. Swipe up (or tap "Your day") for the **Stream**, the same timeline as the web; tap the orb to go back. Both were run in the iOS simulator against the mock model. Spread two fingers apart on Presence (or tap "Atlas") for the **Atlas**: pinch to zoom, drag to move, tap a person or project to open it, then "Talk about this" to take it back to Presence, or "Review my week". The Atlas was run in the iOS simulator with sample data and the mock model. Hold the orb to talk; the reply is spoken if a voice is chosen. Voice was run in the simulator against the mock speech provider. Not done on mobile yet: choosing the voice (do it on the web under Me), adding files, "Talk into this", and the Me page. Android has not been run.
 
