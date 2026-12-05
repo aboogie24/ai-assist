@@ -141,6 +141,20 @@
       "when": 1796212310580,
       "tag": "0019_wide_scarlet_spider",
       "breakpoints": true
+    },
+    {
+      "idx": 20,
+      "version": "7",
+      "when": 1796466605832,
+      "tag": "0020_nebulous_trauma",
+      "breakpoints": true
+    },
+    {
+      "idx": 21,
+      "version": "7",
+      "when": 1796468314121,
+      "tag": "0021_wealthy_magma",
+      "breakpoints": true
     }
   ]
 }

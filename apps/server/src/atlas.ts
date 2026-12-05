@@ -24,7 +24,7 @@ export function usableName(name: string): boolean {
 
 /** A guess at the kind of thing a memory's subject is, when no model has said. */
 export function guessKind(subject: string): EntityKind {
-  return /^(?:[A-Z][a-z'’-]+)(?: [A-Z][a-z'’-]+)?$/.test(subject.trim()) ? 'person' : 'topic';
+  return /^(?:\p{Lu}[\p{Ll}'’-]+)(?: \p{Lu}[\p{Ll}'’-]+)?$/u.test(subject.trim()) ? 'person' : 'topic';
 }
 
 const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -246,6 +246,93 @@ export function sameNameish(a: string, b: string): boolean {
   const wa = entityKey(a).split(' ');
   const wb = new Set(entityKey(b).split(' '));
   return wa.some((w) => w.length >= 3 && wb.has(w));
+}
+
+// ---------- one thing entered twice ----------
+
+export interface DuplicateCandidate {
+  id: string;
+  name: string;
+  kind: EntityKind;
+  aliases: string[];
+  /** Ids the owner said are a different thing. */
+  distinctFrom?: string[];
+}
+
+/** How many single-letter changes turn one word into the other, up to `max`; more than that is reported as max + 1. */
+function editDistance(a: string, b: string, max: number): number {
+  if (Math.abs(a.length - b.length) > max) return max + 1;
+  let prev = Array.from({ length: b.length + 1 }, (_, i) => i);
+  for (let i = 1; i <= a.length; i++) {
+    const row = [i];
+    for (let j = 1; j <= b.length; j++) row.push(Math.min(prev[j]! + 1, row[j - 1]! + 1, prev[j - 1]! + (a[i - 1] === b[j - 1] ? 0 : 1)));
+    prev = row;
+  }
+  return Math.min(prev[b.length]!, max + 1);
+}
+
+/** "Tomás" as "Tomas": an accent left off is the commonest way one name is written two ways. */
+const unaccented = (name: string) => name.normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+
+/** A name with a leading "the" and plural endings taken off, so "The Platform Reviews" reads as "platform review". */
+const looseKey = (name: string) =>
+  entityKey(unaccented(name))
+    .split(' ')
+    .filter((w, i) => !(i === 0 && w === 'the'))
+    .map((w) => (w.length > 3 && w.endsWith('s') && !w.endsWith('ss') ? w.slice(0, -1) : w))
+    .join(' ');
+
+/**
+ * Pairs on the map that look like one thing entered twice, each with the reason in plain words. Only things of
+ * the same kind are compared. A short name that could be short for two different longer ones ("Dana" beside
+ * "Dana Reyes" and "Dana Kim") is left alone: nothing here can tell which. A pair the owner said is different
+ * is never raised again. These are suggestions; nothing is merged without the owner.
+ */
+export function likelyDuplicates(all: DuplicateCandidate[], limit = 20): { a: string; b: string; reason: string }[] {
+  const out: { a: string; b: string; reason: string }[] = [];
+  const apart = (x: DuplicateCandidate, y: DuplicateCandidate) => (x.distinctFrom ?? []).includes(y.id) || (y.distinctFrom ?? []).includes(x.id);
+  const words = new Map(all.map((e) => [e.id, entityKey(unaccented(e.name)).split(' ')]));
+  // For each short name, the longer names of the same kind that contain all its words.
+  const longerFor = new Map<string, DuplicateCandidate[]>();
+  for (const short of all) {
+    const sw = words.get(short.id)!;
+    for (const long of all) {
+      const lw = words.get(long.id)!;
+      if (long.id === short.id || long.kind !== short.kind || lw.length <= sw.length) continue;
+      if (sw.some((w) => w.length >= 3) && sw.every((w) => lw.includes(w))) longerFor.set(short.id, [...(longerFor.get(short.id) ?? []), long]);
+    }
+  }
+  for (let i = 0; i < all.length; i++) {
+    for (let j = i + 1; j < all.length; j++) {
+      const x = all[i]!;
+      const y = all[j]!;
+      if (x.kind !== y.kind || apart(x, y)) continue;
+      const kx = entityKey(unaccented(x.name));
+      const ky = entityKey(unaccented(y.name));
+      let reason = '';
+      const shared = [x.name, ...x.aliases].map(entityKey).find((k) => [y.name, ...y.aliases].map(entityKey).includes(k));
+      if (shared) reason = 'Both are matched by the same name.';
+      else if (looseKey(x.name) === looseKey(y.name)) reason = 'The same name, written slightly differently.';
+      else if (longerFor.get(x.id)?.length === 1 && longerFor.get(x.id)![0]!.id === y.id) reason = `${x.name} may be short for ${y.name}.`;
+      else if (longerFor.get(y.id)?.length === 1 && longerFor.get(y.id)![0]!.id === x.id) reason = `${y.name} may be short for ${x.name}.`;
+      else if (words.get(x.id)!.length === words.get(y.id)!.length && Math.min(kx.length, ky.length) >= 5 && editDistance(kx, ky, kx.length >= 10 ? 2 : 1) <= (kx.length >= 10 ? 2 : 1)) reason = 'Spelled nearly the same.';
+      if (reason) out.push({ a: x.id, b: y.id, reason });
+    }
+  }
+  return out.slice(0, limit);
+}
+
+/** The names a merged entry goes by: everything either was called, except the name it keeps. */
+export function mergedAliases(keep: { name: string; aliases: string[] }, drop: { name: string; aliases: string[] }, max = 12): string[] {
+  const seen = new Set([entityKey(keep.name)]);
+  const out: string[] = [];
+  for (const name of [...keep.aliases, drop.name, ...drop.aliases]) {
+    const key = entityKey(name);
+    if (!usableName(name) || seen.has(key)) continue;
+    seen.add(key);
+    out.push(name.trim());
+  }
+  return out.slice(0, max);
 }
 
 export const EntityList = z.object({

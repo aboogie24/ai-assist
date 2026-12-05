@@ -615,6 +615,10 @@ export const AtlasNode = z.object({
   me: z.boolean().optional(),
   /** True when the owner said private memories and notes that name this may always be used. */
   alwaysAllow: z.boolean().optional(),
+  /** Other names it is matched by, so a search for a nickname finds it. */
+  aliases: z.array(z.string()).optional(),
+  /** Where the owner put it on the whole map, as a share of its width and height. Absent: the layout decides. */
+  pin: z.object({ x: z.number().min(0).max(1), y: z.number().min(0).max(1) }).optional(),
 });
 export type AtlasNode = z.infer<typeof AtlasNode>;
 
@@ -625,8 +629,51 @@ export const Atlas = z.object({
    * the owner to something no memory names, known only from their notes, cards, calendar or mail.
    */
   edges: z.array(z.object({ a: z.string(), b: z.string(), weight: z.number(), source: z.boolean().optional() })),
+  /** Pairs that look like one thing entered twice. Only a suggestion: the owner merges them or says they differ. */
+  duplicates: z.array(z.object({ a: z.string(), b: z.string(), reason: z.string() })).optional(),
 });
 export type Atlas = z.infer<typeof Atlas>;
+
+/** What two places on the map share: the memories and items that mention both. */
+export const Connection = z.object({
+  a: AtlasNode,
+  b: AtlasNode,
+  facts: z.array(z.object({ id: z.string(), text: z.string(), subject: z.string(), sensitivity: Sensitivity })),
+  items: z.array(ItemInfo),
+  /** How many there are in all; the lists hold the newest. */
+  factCount: z.number(),
+  itemCount: z.number(),
+});
+export type Connection = z.infer<typeof Connection>;
+
+/** One place on the map with everything joined to it, and the lines among those: the map with the rest taken away. */
+export function focusAtlas(data: Atlas, id: string): Atlas {
+  const keep = new Set([id]);
+  for (const e of data.edges) if (e.a === id || e.b === id) keep.add(e.a === id ? e.b : e.a);
+  return { nodes: data.nodes.filter((n) => keep.has(n.id)), edges: data.edges.filter((e) => keep.has(e.a) && keep.has(e.b)) };
+}
+
+const plain = (text: string) => text.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, ' ').trim();
+
+/**
+ * Places on the map that match what was typed, best first: a name that starts with it, then a word in the
+ * name that starts with it, then another name it goes by, then the letters anywhere in the name.
+ */
+export function searchAtlas(nodes: AtlasNode[], query: string, limit = 8): AtlasNode[] {
+  const q = plain(query);
+  if (!q) return [];
+  const scored: { node: AtlasNode; score: number }[] = [];
+  for (const node of nodes) {
+    const name = plain(node.name);
+    const aliases = (node.aliases ?? []).map(plain);
+    const score = name === q ? 0 : name.startsWith(q) ? 1 : name.split(' ').some((w) => w.startsWith(q)) ? 2 : aliases.some((a) => a.split(' ').some((w) => w.startsWith(q))) ? 3 : name.includes(q) ? 4 : aliases.some((a) => a.includes(q)) ? 5 : -1;
+    if (score >= 0) scored.push({ node, score });
+  }
+  return scored
+    .sort((x, y) => x.score - y.score || y.node.factCount * 3 + y.node.itemCount - (x.node.factCount * 3 + x.node.itemCount) || x.node.name.localeCompare(y.node.name))
+    .slice(0, limit)
+    .map((r) => r.node);
+}
 
 export const EntityDetail = z.object({
   node: AtlasNode,
@@ -642,72 +689,114 @@ export type EntityDetail = z.infer<typeof EntityDetail>;
 /**
  * Where each entity sits on the map. A small force layout: connected things pull together,
  * everything pushes apart, and it all leans toward the middle. Same input, same picture.
+ * `centre` puts one entity in the middle instead of the owner, for a map focused on it.
  */
-export function layoutAtlas(data: Atlas, w: number, h: number): Map<string, { x: number; y: number }> {
+export function layoutAtlas(data: Atlas, w: number, h: number, centre?: string): Map<string, { x: number; y: number }> {
   const pos = new Map<string, { x: number; y: number }>();
   const n = data.nodes.length;
-  const padX = Math.min(70, w * 0.12);
-  const padY = Math.min(40, h * 0.08);
   const spread = Math.min(w, h) / 640;
   data.nodes.forEach((node, i) => {
     const angle = (i / Math.max(1, n)) * Math.PI * 2;
     const r = (120 + (i % 5) * 45) * spread;
     pos.set(node.id, { x: w / 2 + Math.cos(angle) * r * (w >= h ? 1.4 : 1), y: h / 2 + Math.sin(angle) * r * (h > w ? 1.3 : 1) });
   });
+  // First the picture as it would be with nothing moved by hand, then what the owner placed is put where they
+  // left it and only its surroundings give way. Moving one circle does not reshuffle the rest of the map.
+  const plain: Atlas = { ...data, nodes: data.nodes.map(({ pin: _pin, ...node }) => node) };
+  const middle = atlasFixed(plain, w, h, centre, pos);
+  for (let step = 0; step < 260; step++) relaxAtlas(data, pos, w, h, middle, 30 * (1 - step / 260) + 1);
+  const fixed = atlasFixed(data, w, h, centre, pos);
+  if (fixed.size > middle.size) for (let step = 0; step < 60; step++) relaxAtlas(data, pos, w, h, fixed, 6 * (1 - step / 60) + 1);
+  return pos;
+}
+
+/**
+ * What the layout may not move, each put in its place: the owner in the middle (or what the map is focused
+ * on), and everything the owner put somewhere themselves. A focused map is a different picture, so the
+ * owner's places on the whole map are not used there.
+ */
+export function atlasFixed(data: Atlas, w: number, h: number, centre: string | undefined, pos: Map<string, { x: number; y: number }>): Set<string> {
+  const fixed = new Set<string>();
+  const focused = centre !== undefined && pos.has(centre);
+  const middle = focused ? centre : data.nodes.find((node) => node.me)?.id;
+  if (middle) {
+    pos.set(middle, { x: w / 2, y: h / 2 });
+    fixed.add(middle);
+  }
+  if (!focused) {
+    for (const node of data.nodes) {
+      if (!node.pin || node.id === middle) continue;
+      pos.set(node.id, { x: node.pin.x * w, y: node.pin.y * h });
+      fixed.add(node.id);
+    }
+  }
+  return fixed;
+}
+
+/**
+ * One step of the layout, moving `pos` in place: everything pushes apart, joined things pull together, and it
+ * all leans toward the middle. `heat` caps how far anything moves in the step. What is in `fixed` stays put
+ * and still pushes and pulls the rest, so a circle held under a finger drags its neighbours along.
+ */
+export function relaxAtlas(data: Atlas, pos: Map<string, { x: number; y: number }>, w: number, h: number, fixed: Set<string>, heat: number): void {
+  const nodes = data.nodes.filter((node) => pos.has(node.id));
+  const n = nodes.length;
+  const padX = Math.min(70, w * 0.12);
+  const padY = Math.min(40, h * 0.08);
   const k = Math.sqrt((w * h) / Math.max(1, n)) * 0.75;
-  const edges = data.edges.filter((e) => pos.has(e.a) && pos.has(e.b));
-  // The owner stays in the middle; everything else arranges itself around them.
-  const pinned = data.nodes.find((node) => node.me)?.id;
-  if (pinned) pos.set(pinned, { x: w / 2, y: h / 2 });
   // Lean harder along the short side so the map fills the long one.
   const pullX = w >= h ? 0.06 : 0.09;
   const pullY = w >= h ? 0.09 : 0.06;
-  for (let step = 0; step < 260; step++) {
-    const heat = 30 * (1 - step / 260) + 1;
-    const move = new Map<string, { x: number; y: number }>(data.nodes.map((node) => [node.id, { x: 0, y: 0 }]));
-    for (let i = 0; i < n; i++) {
-      for (let j = i + 1; j < n; j++) {
-        const a = pos.get(data.nodes[i]!.id)!;
-        const b = pos.get(data.nodes[j]!.id)!;
-        const dx = a.x - b.x || 0.01;
-        const dy = a.y - b.y || 0.01;
-        const f = (k * k) / (dx * dx + dy * dy);
-        move.get(data.nodes[i]!.id)!.x += dx * f;
-        move.get(data.nodes[i]!.id)!.y += dy * f;
-        move.get(data.nodes[j]!.id)!.x -= dx * f;
-        move.get(data.nodes[j]!.id)!.y -= dy * f;
-      }
-    }
-    for (const e of edges) {
-      const a = pos.get(e.a)!;
-      const b = pos.get(e.b)!;
-      const dx = a.x - b.x;
-      const dy = a.y - b.y;
-      const d = Math.sqrt(dx * dx + dy * dy) || 0.01;
-      const f = (d / k) * Math.min(2, 0.6 + e.weight * 0.2);
-      move.get(e.a)!.x -= dx * f;
-      move.get(e.a)!.y -= dy * f;
-      move.get(e.b)!.x += dx * f;
-      move.get(e.b)!.y += dy * f;
-    }
-    for (const node of data.nodes) {
-      if (node.id === pinned) continue;
-      const p = pos.get(node.id)!;
-      const m = move.get(node.id)!;
-      m.x += (w / 2 - p.x) * pullX;
-      m.y += (h / 2 - p.y) * pullY;
-      const len = Math.sqrt(m.x * m.x + m.y * m.y) || 1;
-      p.x = Math.min(w - padX, Math.max(padX, p.x + (m.x / len) * Math.min(len, heat)));
-      p.y = Math.min(h - padY, Math.max(padY, p.y + (m.y / len) * Math.min(len, heat)));
+  const move = new Map<string, { x: number; y: number }>(nodes.map((node) => [node.id, { x: 0, y: 0 }]));
+  for (let i = 0; i < n; i++) {
+    for (let j = i + 1; j < n; j++) {
+      const a = pos.get(nodes[i]!.id)!;
+      const b = pos.get(nodes[j]!.id)!;
+      const dx = a.x - b.x || 0.01;
+      const dy = a.y - b.y || 0.01;
+      const f = (k * k) / (dx * dx + dy * dy);
+      move.get(nodes[i]!.id)!.x += dx * f;
+      move.get(nodes[i]!.id)!.y += dy * f;
+      move.get(nodes[j]!.id)!.x -= dx * f;
+      move.get(nodes[j]!.id)!.y -= dy * f;
     }
   }
-  return pos;
+  for (const e of data.edges) {
+    const a = pos.get(e.a);
+    const b = pos.get(e.b);
+    if (!a || !b) continue;
+    const dx = a.x - b.x;
+    const dy = a.y - b.y;
+    const d = Math.sqrt(dx * dx + dy * dy) || 0.01;
+    const f = (d / k) * Math.min(2, 0.6 + e.weight * 0.2);
+    move.get(e.a)!.x -= dx * f;
+    move.get(e.a)!.y -= dy * f;
+    move.get(e.b)!.x += dx * f;
+    move.get(e.b)!.y += dy * f;
+  }
+  for (const node of nodes) {
+    if (fixed.has(node.id)) continue;
+    const p = pos.get(node.id)!;
+    const m = move.get(node.id)!;
+    m.x += (w / 2 - p.x) * pullX;
+    m.y += (h / 2 - p.y) * pullY;
+    const len = Math.sqrt(m.x * m.x + m.y * m.y) || 1;
+    p.x = Math.min(w - padX, Math.max(padX, p.x + (m.x / len) * Math.min(len, heat)));
+    p.y = Math.min(h - padY, Math.max(padY, p.y + (m.y / len) * Math.min(len, heat)));
+  }
 }
 
 /** How big an entity is drawn: more memories and items, bigger circle. */
 export const atlasNodeSize = (n: AtlasNode) => (n.me ? 26 : 9 + Math.min(22, Math.sqrt(n.factCount * 3 + n.itemCount) * 3.2));
 
-export const EntityPatch = z.object({ name: z.string().trim().min(2).max(60).optional(), kind: EntityKind.optional(), hidden: z.boolean().optional(), alwaysAllow: z.boolean().optional() });
+export const EntityPatch = z.object({
+  name: z.string().trim().min(2).max(60).optional(),
+  kind: EntityKind.optional(),
+  hidden: z.boolean().optional(),
+  alwaysAllow: z.boolean().optional(),
+  /** Where to keep it on the map; null hands it back to the layout. */
+  pin: z.object({ x: z.number().min(0).max(1), y: z.number().min(0).max(1) }).nullable().optional(),
+});
 export type EntityPatch = z.infer<typeof EntityPatch>;
 
 export class ApiError extends Error {
@@ -840,6 +929,12 @@ export function createClient(opts: ClientOptions) {
     /** Everything the owner allowed for good, including what has dropped off the map. */
     allowedTopics: () => call(z.array(AtlasNode), 'GET', '/atlas/allowed'),
     updateEntity: (id: string, patch: EntityPatch) => call(AtlasNode, 'PATCH', `/atlas/${id}`, patch),
+    /** Folds one place on the map into another: `into` keeps its name and gains the other's names. */
+    mergeEntity: (id: string, into: string) => call(AtlasNode, 'POST', `/atlas/${id}/merge`, { into }),
+    /** Says two places on the map are different things, so they are not offered as duplicates again. */
+    keepApart: (id: string, other: string) => call(z.object({ ok: z.boolean() }), 'POST', `/atlas/${id}/apart`, { other }),
+    /** The memories and items that mention both. */
+    connection: (a: string, b: string) => call(Connection, 'GET', `/atlas/${a}/with/${b}`),
     /** Suggestions for tidying memory: duplicates, old ones said in fewer words, and pairs that disagree. */
     tidy: () => call(TidyPage, 'GET', '/tidy'),
     runTidy: () => call(TidyPage, 'POST', '/tidy/run'),

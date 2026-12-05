@@ -246,7 +246,7 @@ ol.steps code { overflow-wrap: anywhere; }
 .atlas-head h1 { margin: 0 0 4px; }
 .atlas-head .hint { max-width: 520px; margin: 0; }
 .atlas-body { display: flex; gap: 16px; align-items: flex-start; margin-top: 12px; flex-wrap: wrap; }
-.atlas-map { flex: 3 1 520px; min-width: 0; max-height: calc(100dvh - 230px); border: 1px solid var(--line); border-radius: 16px; background: radial-gradient(circle at 50% 45%, var(--panel2), var(--bg) 75%); }
+.atlas-map { min-width: 0; max-height: calc(100dvh - 230px); border: 1px solid var(--line); border-radius: 16px; background: radial-gradient(circle at 50% 45%, var(--panel2), var(--bg) 75%); }
 .atlas-side { flex: 1 1 300px; max-width: 420px; border: 1px solid var(--line); border-radius: 16px; padding: 14px; max-height: 76vh; overflow: auto; }
 .atlas-side h2 { font-size: 14px; margin: 14px 0 6px; }
 .atlas-name { display: flex; gap: 6px; margin-bottom: 8px; }
@@ -263,6 +263,40 @@ ol.steps code { overflow-wrap: anywhere; }
 .atlas-map .node.me circle { fill: var(--text); stroke: var(--gold); stroke-width: 4; }
 .atlas-map .node.me text { font-size: 15px; font-weight: 600; }
 .atlas-side h2.atlas-me { font-family: var(--serif); font-size: 1.5rem; margin: 0; text-transform: none; letter-spacing: 0; color: var(--text); }
+.atlas-frame { position: relative; flex: 3 1 520px; min-width: 0; display: flex; }
+.atlas-frame .atlas-map { flex: 1 1 auto; cursor: grab; touch-action: none; user-select: none; }
+.atlas-frame .atlas-map:active { cursor: grabbing; }
+.atlas-zoom { position: absolute; left: 10px; bottom: 10px; display: flex; gap: 6px; flex-wrap: wrap; }
+.atlas-zoom .chip { background: var(--panel); }
+.atlas-map .node text { font-size: calc(13px / var(--k, 1)); stroke-width: calc(3px / var(--k, 1)); }
+.atlas-map .node.me text { font-size: calc(15px / var(--k, 1)); }
+.atlas-map .edge.why { stroke: var(--text); }
+.atlas-map .node { cursor: grab; }
+.atlas-map .node.me { cursor: pointer; }
+.atlas-map .node.pinned circle { stroke: var(--line); }
+.atlas-map .edge-hit { stroke: transparent; stroke-width: 14; cursor: help; }
+.atlas-search { position: relative; }
+.atlas-search input { width: 190px; border-radius: 999px; padding: 6px 12px; }
+.atlas-found { position: absolute; z-index: 5; top: calc(100% + 4px); left: 0; min-width: 240px; margin: 0; padding: 6px; list-style: none; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35); }
+.atlas-found button { display: flex; align-items: center; gap: 8px; width: 100%; padding: 7px 8px; background: none; border: 0; border-radius: 8px; color: var(--text); text-align: left; cursor: pointer; font: inherit; }
+.atlas-found button:hover, .atlas-found button:focus-visible { background: var(--panel2); }
+.atlas-found .dot { width: 10px; height: 10px; border-radius: 50%; flex: none; }
+.atlas-found .dot.kind-person { background: var(--gold); }
+.atlas-found .dot.kind-project { background: var(--lapis); }
+.atlas-found .dot.kind-topic { background: var(--muted); }
+.atlas-found .dot.kind-place { background: var(--ok); }
+.atlas-found .dot.kind-org { background: var(--clay); }
+.atlas-dupes { margin-top: 10px; }
+.atlas-dupes ul { list-style: none; margin: 8px 0 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: 12px; display: grid; gap: 10px; }
+.atlas-dupes li { display: flex; gap: 10px; justify-content: space-between; align-items: center; flex-wrap: wrap; }
+.atlas-dupes .link { background: none; border: 0; padding: 0; color: var(--text); font: inherit; text-decoration: underline; cursor: pointer; }
+.atlas-rel { display: inline-flex; gap: 2px; }
+.atlas-rel .chip:first-child { border-top-right-radius: 4px; border-bottom-right-radius: 4px; }
+.atlas-rel .chip:last-child { border-top-left-radius: 4px; border-bottom-left-radius: 4px; padding-left: 8px; padding-right: 8px; }
+.atlas-why { margin-top: 8px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 12px; }
+.atlas-merge { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; margin-top: 8px; }
+.atlas-merge .hint { flex: 1 1 100%; margin: 0; }
+.atlas-merge select { flex: 1 1 160px; width: auto; }
 .atlas-map .kind-person circle { fill: var(--gold); }
 .atlas-map .kind-project circle { fill: var(--lapis); }
 .atlas-map .kind-topic circle { fill: var(--muted); }
