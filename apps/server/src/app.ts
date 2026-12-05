@@ -26,6 +26,7 @@ import { atlasRoutes } from './routes-atlas.ts';
 import { proactiveRoutes } from './routes-proactive.ts';
 import { chatRoutes } from './routes-chat.ts';
 import { connectorRoutes } from './routes-connectors.ts';
+import { importRoutes } from './routes-import.ts';
 import { memoryRoutes } from './routes-memory.ts';
 import { tidyRoutes } from './routes-tidy.ts';
 import { embedRoutes } from './routes-embed.ts';
@@ -242,6 +243,7 @@ export async function buildApp({ db, sql, env }: { db: Db; sql: Sql; env: Env })
 
   chatRoutes(app, ctx);
   memoryRoutes(app, ctx);
+  importRoutes(app, ctx);
   tidyRoutes(app, ctx);
   embedRoutes(app, ctx);
   streamRoutes(app, ctx);

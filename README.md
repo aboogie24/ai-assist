@@ -111,7 +111,7 @@ To wipe everything, uploaded files included, and start unclaimed again: `docker 
 - **Memory.** After each reply a small model checks whether you said something worth keeping, and adds, corrects or forgets facts. A chip under the reply shows what changed, with Undo.
 - **Privacy gate.** Facts about other people, health, money and similar topics are tagged private. Private facts stay on the server; when some look relevant she says how many she held back and you can allow them for that one answer.
 - **Filter layer.** API keys, passwords, card numbers and SSNs are redacted from what you type before it is stored or sent anywhere.
-- **Me.** Search, filter, add, edit, re-tag and delete memories, with undo and a change history for each. See every model call and how many memories went with it. Export everything as JSON.
+- **Me.** Search, filter, add, edit, re-tag and delete memories, with undo and a change history for each. See every model call and how many memories went with it. Export everything as JSON. Under Backups & data, "Import an export" takes such a file back in, from this server or another: it shows what it would add before anything is written, and only adds memories and conversations that are not here yet. Memories deleted in the export stay deleted, and the spending ledger, files and connections are not imported.
 
 ### Not built yet
 

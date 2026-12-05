@@ -5,6 +5,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } fro
 import { api, errorText } from './api';
 import { Backups } from './backups';
 import { Connections } from './connections';
+import { ImportExport } from './importing';
 import { useEscape } from './escape';
 import { Inferences } from './inferences';
 import { ProactivePanel } from './proactive';
@@ -507,6 +508,7 @@ export function Me({ user, version, active, onChanged }: { user: User; version: 
           Export everything
         </a>
       </div>
+      <ImportExport onImported={onChanged} />
 
       <h2>System</h2>
       <div className="src">
