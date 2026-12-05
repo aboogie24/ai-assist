@@ -1,10 +1,11 @@
-import { EntityPatch, type Atlas, type AtlasNode, type EntityDetail } from '@ai-assist/core';
+import { EntityPatch, type Atlas, type AtlasNode, type Connection, type EntityDetail, type ItemInfo } from '@ai-assist/core';
 import { and, desc, eq, inArray, isNull, sql as dsql } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
-import { buildMatcher, coOccurrence, ENTITIES_SYSTEM, entitiesPrompt, entityKey, EntityList, guessKind, isAboutOwner, ME_ID, namesInMemories, ownerEdges, peopleFromSources, sameNameish, usableName, type EntityKind } from './atlas.ts';
+import { buildMatcher, coOccurrence, ENTITIES_SYSTEM, entitiesPrompt, entityKey, EntityList, guessKind, isAboutOwner, likelyDuplicates, ME_ID, mergedAliases, namesInMemories, ownerEdges, peopleFromSources, sameNameish, usableName, type EntityKind } from './atlas.ts';
 import type { Db } from './db/index.ts';
 import { connectors, entities, entityLinks, facts, items, users } from './db/schema.ts';
 import { HttpError, type Ctx } from './http.ts';
+import { z } from 'zod';
 import { inferencesFor, logCall, monthSpendUsd } from './store.ts';
 
 const isUuid = (s: string) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(s);
@@ -41,16 +42,45 @@ export async function addEntity(db: Db, userId: string, name: string, kind: Enti
   const clean = name.trim().replace(/\s+/g, ' ').slice(0, 60);
   if (!usableName(clean)) return false;
   // Already on the map under this name or as another entity's alias (a renamed or hidden one included).
-  const existing = await db.select({ key: entities.key, aliases: entities.aliases }).from(entities).where(eq(entities.userId, userId));
+  const existing = await db.select({ id: entities.id, key: entities.key, name: entities.name, kind: entities.kind, source: entities.source, aliases: entities.aliases, hidden: entities.hidden }).from(entities).where(eq(entities.userId, userId));
+  const key = entityKey(clean);
   const taken = new Set(existing.flatMap((e) => [e.key, ...e.aliases.map(entityKey)]));
-  if (taken.has(entityKey(clean))) return false;
+  if (taken.has(key)) {
+    // The kind of an entry made from a memory's subject was only a guess from its capital letters; a model that
+    // read the memories knows better. One the owner set, or a model already named, is left alone.
+    const guessed = existing.find((e) => e.key === key && e.source === 'memory' && e.kind !== kind);
+    if (guessed && source === 'model') await db.update(entities).set({ kind, source: 'model' }).where(eq(entities.id, guessed.id));
+    return false;
+  }
+  const wanted = aliases.map((a) => a.trim()).filter((a) => usableName(a) && entityKey(a) !== key);
+  // One of its other names is already an entry ("Dana Reyes, also Dana" when Dana is on the map): it is that
+  // entry under a fuller name, so the entry gains the name instead of the map gaining a second Dana.
+  const same = existing.find((e) => wanted.some((a) => entityKey(a) === e.key));
+  if (same) {
+    if (!same.hidden) await db.update(entities).set({ aliases: mergedAliases(same, { name: clean, aliases: [] }) }).where(eq(entities.id, same.id));
+    return false;
+  }
   const added = await db
     .insert(entities)
-    .values({ userId, key: entityKey(clean), name: clean, kind, source, aliases: aliases.map((a) => a.trim()).filter((a) => usableName(a) && entityKey(a) !== entityKey(clean)).slice(0, 5) })
+    .values({ userId, key, name: clean, kind, source, aliases: wanted.filter((a) => !taken.has(entityKey(a))).slice(0, 5) })
     .onConflictDoNothing()
     .returning({ id: entities.id });
   return added.length > 0;
 }
+
+const itemInfo = (i: typeof items.$inferSelect, source: string): ItemInfo => ({
+  id: i.id,
+  kind: i.kind,
+  source,
+  title: i.title,
+  place: i.place,
+  excerpt: i.text.replace(/\s+/g, ' ').slice(0, 200),
+  url: i.url,
+  sensitivity: i.sensitivity,
+  dueAt: i.dueAt?.toISOString() ?? null,
+  done: i.done,
+  updatedAt: i.sourceUpdatedAt.toISOString(),
+});
 
 export function atlasRoutes(app: FastifyInstance, ctx: Ctx) {
   const { db, env } = ctx;
@@ -60,7 +90,15 @@ export function atlasRoutes(app: FastifyInstance, ctx: Ctx) {
   /** Entities that need no model: who and what memories are about, and the Trello boards being read. */
   async function seed(userId: string) {
     const subjects = await db.selectDistinct({ subject: facts.subject }).from(facts).where(and(eq(facts.userId, userId), isNull(facts.deletedAt)));
-    for (const { subject } of subjects) if (!isAboutOwner(subject)) await add(userId, subject, guessKind(subject), 'memory');
+    // How a name is used inside the memories ("visiting Porto", "the Falcon project") says more about what it is
+    // than its capital letter does.
+    const texts = await db.select({ text: facts.text }).from(facts).where(and(eq(facts.userId, userId), isNull(facts.deletedAt))).orderBy(desc(facts.updatedAt)).limit(2000);
+    const used = new Map(namesInMemories(texts.map((t) => t.text)).map((n) => [entityKey(n.name), n.kind]));
+    for (const { subject } of subjects) {
+      if (isAboutOwner(subject)) continue;
+      const seen = used.get(entityKey(subject));
+      await add(userId, subject, seen && seen !== 'person' ? seen : guessKind(subject), 'memory');
+    }
     await seedNames(userId);
     const sources = await db.select({ config: connectors.config }).from(connectors).where(and(eq(connectors.userId, userId), eq(connectors.kind, 'trello')));
     for (const s of sources) for (const board of s.config.boards ?? []) await add(userId, board.name, 'project', 'source');
@@ -145,7 +183,7 @@ export function atlasRoutes(app: FastifyInstance, ctx: Ctx) {
       .where(and(eq(entities.userId, userId), eq(entities.hidden, false)))
       .groupBy(entities.id);
     return rows
-      .map((r) => ({ id: r.e.id, name: r.e.name, kind: r.e.kind, factCount: Number(r.factCount), itemCount: Number(r.itemCount), ...(r.e.alwaysAllow ? { alwaysAllow: true } : {}) }))
+      .map((r) => ({ id: r.e.id, name: r.e.name, kind: r.e.kind, factCount: Number(r.factCount), itemCount: Number(r.itemCount), ...(r.e.alwaysAllow ? { alwaysAllow: true } : {}), ...(r.e.aliases.length ? { aliases: r.e.aliases } : {}) }))
       // Something nothing mentions has no place on the map.
       .filter((n) => n.factCount + n.itemCount > 0)
       .sort((a, b) => b.factCount * 3 + b.itemCount - (a.factCount * 3 + a.itemCount))
@@ -158,12 +196,15 @@ export function atlasRoutes(app: FastifyInstance, ctx: Ctx) {
     const ids = new Set(shown.map((n) => n.id));
     const links = shown.length ? await db.select({ entityId: entityLinks.entityId, targetId: entityLinks.targetId, targetKind: entityLinks.targetKind }).from(entityLinks).where(inArray(entityLinks.entityId, [...ids])) : [];
     const edges = coOccurrence(links);
+    const stored = shown.length ? await db.select({ id: entities.id, distinctFrom: entities.distinctFrom }).from(entities).where(inArray(entities.id, [...ids])) : [];
+    const apart = new Map(stored.map((e) => [e.id, e.distinctFrom]));
+    const duplicates = likelyDuplicates(shown.map((n) => ({ id: n.id, name: n.name, kind: n.kind, aliases: n.aliases ?? [], distinctFrom: apart.get(n.id) })));
     // The owner sits in the middle, joined to everything on the map: by memory, or failing that by their sources.
     const mine = await ownerFacts(db, userId);
     const mineTo = ownerEdges(links);
-    if (mine.length === 0 && mineTo.length === 0) return { nodes: shown, edges: edges.slice(0, 400) };
+    if (mine.length === 0 && mineTo.length === 0) return { nodes: shown, edges: edges.slice(0, 400), duplicates };
     const me: AtlasNode = { id: ME_ID, name: 'Me', kind: 'person', factCount: mine.length, itemCount: 0, me: true };
-    return { nodes: [me, ...shown], edges: [...mineTo, ...edges].slice(0, 400) };
+    return { nodes: [me, ...shown], edges: [...mineTo, ...edges].slice(0, 400), duplicates };
   }
 
   app.get('/atlas', async (req): Promise<Atlas> => atlas((await ctx.requireUser(req)).id));
@@ -257,19 +298,7 @@ export function atlasRoutes(app: FastifyInstance, ctx: Ctx) {
       node: { id: row.id, name: row.name, kind: row.kind, factCount: factIds.length, itemCount: itemIds.length, ...(row.alwaysAllow ? { alwaysAllow: true } : {}) },
       aliases: row.aliases,
       facts: factRows.map((f) => ({ id: f.id, text: f.text, subject: f.subject, sensitivity: f.sensitivity })),
-      items: itemRows.map(({ i, source }) => ({
-        id: i.id,
-        kind: i.kind,
-        source,
-        title: i.title,
-        place: i.place,
-        excerpt: i.text.replace(/\s+/g, ' ').slice(0, 200),
-        url: i.url,
-        sensitivity: i.sensitivity,
-        dueAt: i.dueAt?.toISOString() ?? null,
-        done: i.done,
-        updatedAt: i.sourceUpdatedAt.toISOString(),
-      })),
+      items: itemRows.map(({ i, source }) => itemInfo(i, source)),
       related: related(await atlas(user.id), row.id),
       inferred: await workedOutAbout(user.id, user.name, [row.name, ...row.aliases]),
     };
@@ -305,5 +334,76 @@ export function atlasRoutes(app: FastifyInstance, ctx: Ctx) {
     const [fresh] = (await nodes(user.id)).filter((n) => n.id === row.id);
     const allowed = allow ?? row.alwaysAllow;
     return fresh ?? { id: row.id, name: set.name ?? row.name, kind: set.kind ?? row.kind, factCount: 0, itemCount: 0, ...(allowed ? { alwaysAllow: true } : {}) };
+  });
+
+  // Why two places on the map are joined: the memories and items that mention both. With "me", what names the other.
+  app.get<{ Params: { a: string; b: string } }>('/atlas/:a/with/:b', async (req): Promise<Connection> => {
+    const user = await ctx.requireUser(req);
+    const { a, b } = req.params;
+    if (a === b) throw new HttpError(400, 'invalid_input', 'Those are the same place on the map.');
+    const stored = await Promise.all([a, b].filter((id) => id !== ME_ID).map((id) => find(user.id, id)));
+    const linkSets = await Promise.all(stored.map(async (row) => new Set((await db.select().from(entityLinks).where(eq(entityLinks.entityId, row.id))).map((l) => `${l.targetKind}:${l.targetId}`))));
+    // Every memory is something the owner said, so with "me" the connection is whatever names the other one.
+    const both = linkSets.length === 2 ? [...linkSets[0]!].filter((k) => linkSets[1]!.has(k)) : [...(linkSets[0] ?? [])];
+    const factIds = both.filter((k) => k.startsWith('fact:')).map((k) => k.slice(5));
+    const itemIds = both.filter((k) => k.startsWith('item:')).map((k) => k.slice(5));
+    const factRows = factIds.length ? await db.select().from(facts).where(and(inArray(facts.id, factIds), isNull(facts.deletedAt))).orderBy(desc(facts.updatedAt)).limit(20) : [];
+    const itemRows = itemIds.length
+      ? await db.select({ i: items, source: connectors.name }).from(items).innerJoin(connectors, eq(connectors.id, items.connectorId)).where(inArray(items.id, itemIds)).orderBy(desc(items.sourceUpdatedAt)).limit(20)
+      : [];
+    const mine = a === ME_ID || b === ME_ID ? await ownerFacts(db, user.id) : [];
+    const node = (id: string): AtlasNode => {
+      if (id === ME_ID) return { id: ME_ID, name: 'Me', kind: 'person', factCount: mine.length, itemCount: 0, me: true };
+      const row = stored.find((r) => r.id === id)!;
+      return { id: row.id, name: row.name, kind: row.kind, factCount: 0, itemCount: 0 };
+    };
+    return {
+      a: node(a),
+      b: node(b),
+      facts: factRows.map((f) => ({ id: f.id, text: f.text, subject: f.subject, sensitivity: f.sensitivity })),
+      items: itemRows.map(({ i, source }) => itemInfo(i, source)),
+      factCount: factIds.length,
+      itemCount: itemIds.length,
+    };
+  });
+
+  // Two entries that are one thing: `into` keeps its name and kind and gains every name the other went by, so
+  // everything that mentioned either now belongs to it. No memory or item is changed.
+  app.post<{ Params: { id: string } }>('/atlas/:id/merge', async (req): Promise<AtlasNode> => {
+    const user = await ctx.requireUser(req);
+    const { into } = z.object({ into: z.string() }).parse(req.body);
+    if (req.params.id === ME_ID || into === ME_ID) throw new HttpError(400, 'invalid_input', 'Your own place on the map cannot be merged.');
+    if (req.params.id === into) throw new HttpError(400, 'invalid_input', 'Those are the same place on the map.');
+    const drop = await find(user.id, req.params.id);
+    const keep = await find(user.id, into);
+    await db.transaction(async (tx) => {
+      await tx.delete(entities).where(eq(entities.id, drop.id));
+      await tx
+        .update(entities)
+        .set({
+          aliases: mergedAliases(keep, drop),
+          hidden: false,
+          source: 'owner',
+          // A standing allowance covers more once the entry answers to more names, so it stays only if both had it.
+          alwaysAllow: keep.alwaysAllow && drop.alwaysAllow,
+          distinctFrom: [...new Set([...keep.distinctFrom, ...drop.distinctFrom])].filter((id) => id !== keep.id && id !== drop.id),
+        })
+        .where(eq(entities.id, keep.id));
+    });
+    await relink(user.id);
+    const [fresh] = (await nodes(user.id)).filter((n) => n.id === keep.id);
+    return fresh ?? { id: keep.id, name: keep.name, kind: keep.kind, factCount: 0, itemCount: 0 };
+  });
+
+  // Two entries that look alike but are different things: remembered, so the pair is not offered again.
+  app.post<{ Params: { id: string } }>('/atlas/:id/apart', async (req): Promise<{ ok: boolean }> => {
+    const user = await ctx.requireUser(req);
+    const { other } = z.object({ other: z.string() }).parse(req.body);
+    const one = await find(user.id, req.params.id);
+    const two = await find(user.id, other);
+    if (one.id === two.id) throw new HttpError(400, 'invalid_input', 'Those are the same place on the map.');
+    await db.update(entities).set({ distinctFrom: [...new Set([...one.distinctFrom, two.id])].slice(-50) }).where(eq(entities.id, one.id));
+    await db.update(entities).set({ distinctFrom: [...new Set([...two.distinctFrom, one.id])].slice(-50) }).where(eq(entities.id, two.id));
+    return { ok: true };
   });
 }

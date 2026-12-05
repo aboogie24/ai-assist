@@ -615,6 +615,8 @@ export const AtlasNode = z.object({
   me: z.boolean().optional(),
   /** True when the owner said private memories and notes that name this may always be used. */
   alwaysAllow: z.boolean().optional(),
+  /** Other names it is matched by, so a search for a nickname finds it. */
+  aliases: z.array(z.string()).optional(),
 });
 export type AtlasNode = z.infer<typeof AtlasNode>;
 
@@ -625,8 +627,51 @@ export const Atlas = z.object({
    * the owner to something no memory names, known only from their notes, cards, calendar or mail.
    */
   edges: z.array(z.object({ a: z.string(), b: z.string(), weight: z.number(), source: z.boolean().optional() })),
+  /** Pairs that look like one thing entered twice. Only a suggestion: the owner merges them or says they differ. */
+  duplicates: z.array(z.object({ a: z.string(), b: z.string(), reason: z.string() })).optional(),
 });
 export type Atlas = z.infer<typeof Atlas>;
+
+/** What two places on the map share: the memories and items that mention both. */
+export const Connection = z.object({
+  a: AtlasNode,
+  b: AtlasNode,
+  facts: z.array(z.object({ id: z.string(), text: z.string(), subject: z.string(), sensitivity: Sensitivity })),
+  items: z.array(ItemInfo),
+  /** How many there are in all; the lists hold the newest. */
+  factCount: z.number(),
+  itemCount: z.number(),
+});
+export type Connection = z.infer<typeof Connection>;
+
+/** One place on the map with everything joined to it, and the lines among those: the map with the rest taken away. */
+export function focusAtlas(data: Atlas, id: string): Atlas {
+  const keep = new Set([id]);
+  for (const e of data.edges) if (e.a === id || e.b === id) keep.add(e.a === id ? e.b : e.a);
+  return { nodes: data.nodes.filter((n) => keep.has(n.id)), edges: data.edges.filter((e) => keep.has(e.a) && keep.has(e.b)) };
+}
+
+const plain = (text: string) => text.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, ' ').trim();
+
+/**
+ * Places on the map that match what was typed, best first: a name that starts with it, then a word in the
+ * name that starts with it, then another name it goes by, then the letters anywhere in the name.
+ */
+export function searchAtlas(nodes: AtlasNode[], query: string, limit = 8): AtlasNode[] {
+  const q = plain(query);
+  if (!q) return [];
+  const scored: { node: AtlasNode; score: number }[] = [];
+  for (const node of nodes) {
+    const name = plain(node.name);
+    const aliases = (node.aliases ?? []).map(plain);
+    const score = name === q ? 0 : name.startsWith(q) ? 1 : name.split(' ').some((w) => w.startsWith(q)) ? 2 : aliases.some((a) => a.split(' ').some((w) => w.startsWith(q))) ? 3 : name.includes(q) ? 4 : aliases.some((a) => a.includes(q)) ? 5 : -1;
+    if (score >= 0) scored.push({ node, score });
+  }
+  return scored
+    .sort((x, y) => x.score - y.score || y.node.factCount * 3 + y.node.itemCount - (x.node.factCount * 3 + x.node.itemCount) || x.node.name.localeCompare(y.node.name))
+    .slice(0, limit)
+    .map((r) => r.node);
+}
 
 export const EntityDetail = z.object({
   node: AtlasNode,
@@ -642,8 +687,9 @@ export type EntityDetail = z.infer<typeof EntityDetail>;
 /**
  * Where each entity sits on the map. A small force layout: connected things pull together,
  * everything pushes apart, and it all leans toward the middle. Same input, same picture.
+ * `centre` puts one entity in the middle instead of the owner, for a map focused on it.
  */
-export function layoutAtlas(data: Atlas, w: number, h: number): Map<string, { x: number; y: number }> {
+export function layoutAtlas(data: Atlas, w: number, h: number, centre?: string): Map<string, { x: number; y: number }> {
   const pos = new Map<string, { x: number; y: number }>();
   const n = data.nodes.length;
   const padX = Math.min(70, w * 0.12);
@@ -656,8 +702,8 @@ export function layoutAtlas(data: Atlas, w: number, h: number): Map<string, { x:
   });
   const k = Math.sqrt((w * h) / Math.max(1, n)) * 0.75;
   const edges = data.edges.filter((e) => pos.has(e.a) && pos.has(e.b));
-  // The owner stays in the middle; everything else arranges itself around them.
-  const pinned = data.nodes.find((node) => node.me)?.id;
+  // The owner stays in the middle, or whatever the map is focused on; everything else arranges itself around it.
+  const pinned = (centre && pos.has(centre) ? centre : undefined) ?? data.nodes.find((node) => node.me)?.id;
   if (pinned) pos.set(pinned, { x: w / 2, y: h / 2 });
   // Lean harder along the short side so the map fills the long one.
   const pullX = w >= h ? 0.06 : 0.09;
@@ -840,6 +886,12 @@ export function createClient(opts: ClientOptions) {
     /** Everything the owner allowed for good, including what has dropped off the map. */
     allowedTopics: () => call(z.array(AtlasNode), 'GET', '/atlas/allowed'),
     updateEntity: (id: string, patch: EntityPatch) => call(AtlasNode, 'PATCH', `/atlas/${id}`, patch),
+    /** Folds one place on the map into another: `into` keeps its name and gains the other's names. */
+    mergeEntity: (id: string, into: string) => call(AtlasNode, 'POST', `/atlas/${id}/merge`, { into }),
+    /** Says two places on the map are different things, so they are not offered as duplicates again. */
+    keepApart: (id: string, other: string) => call(z.object({ ok: z.boolean() }), 'POST', `/atlas/${id}/apart`, { other }),
+    /** The memories and items that mention both. */
+    connection: (a: string, b: string) => call(Connection, 'GET', `/atlas/${a}/with/${b}`),
     /** Suggestions for tidying memory: duplicates, old ones said in fewer words, and pairs that disagree. */
     tidy: () => call(TidyPage, 'GET', '/tidy'),
     runTidy: () => call(TidyPage, 'POST', '/tidy/run'),

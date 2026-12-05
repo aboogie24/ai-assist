@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { buildMatcher, coOccurrence, entitiesPrompt, entityKey, guessKind, isAboutOwner, namesInMemories, ownerEdges, peopleFromSources, personName, sameNameish, standingAllowance, topicsNamed, usableName } from './atlas.ts';
+import { likelyDuplicates, mergedAliases, buildMatcher, coOccurrence, entitiesPrompt, entityKey, guessKind, isAboutOwner, namesInMemories, ownerEdges, peopleFromSources, personName, sameNameish, standingAllowance, topicsNamed, usableName } from './atlas.ts';
+import { focusAtlas, searchAtlas } from '@ai-assist/core';
 
 test('entityKey ignores case and punctuation; usableName rejects short and generic names', () => {
   assert.equal(entityKey('  Dana  Reyes! '), 'dana reyes');
@@ -13,6 +14,7 @@ test('entityKey ignores case and punctuation; usableName rejects short and gener
 });
 
 test('guessKind calls a capitalised one or two word subject a person', () => {
+  assert.equal(guessKind('Tomás'), 'person');
   assert.equal(guessKind('Dana'), 'person');
   assert.equal(guessKind('Dana Reyes'), 'person');
   assert.equal(guessKind('Platform review deck'), 'topic');
@@ -164,4 +166,41 @@ test('topicsNamed lists who the held-back texts name, most-named first, up to th
   assert.deepEqual(topicsNamed(topics, texts, 1), [{ id: '2', name: 'Marcus' }]);
   assert.deepEqual(topicsNamed(topics, []), []);
   assert.deepEqual(topicsNamed(topics, ['nothing here names anyone']), []);
+});
+
+test('likelyDuplicates raises a short name beside its one longer form, near spellings and plurals, by kind', () => {
+  const e = (id: string, name: string, kind: 'person' | 'project' | 'topic' = 'person', aliases: string[] = [], distinctFrom: string[] = []) => ({ id, name, kind, aliases, distinctFrom });
+  const pairs = likelyDuplicates([e('1', 'Dana'), e('2', 'Dana Reyes'), e('3', 'Marcus'), e('4', 'Markus'), e('5', 'Platform review', 'project'), e('6', 'The Platform Reviews', 'project'), e('7', 'Dana', 'topic')]);
+  assert.deepEqual(pairs.map((p) => [p.a, p.b]), [['1', '2'], ['3', '4'], ['5', '6']]);
+  assert.equal(pairs[0]!.reason, 'Dana may be short for Dana Reyes.');
+});
+
+test('likelyDuplicates leaves a short name alone when two longer ones could be meant, and a pair the owner set apart', () => {
+  const e = (id: string, name: string, distinctFrom: string[] = []) => ({ id, name, kind: 'person' as const, aliases: [], distinctFrom });
+  assert.deepEqual(likelyDuplicates([e('1', 'Dana'), e('2', 'Dana Reyes'), e('3', 'Dana Kim')]), []);
+  assert.deepEqual(likelyDuplicates([e('1', 'Dana', ['2']), e('2', 'Dana Reyes')]), []);
+  // Short names differ too easily by one letter to be called the same.
+  assert.deepEqual(likelyDuplicates([e('1', 'Dana'), e('2', 'Dona')]), []);
+  // An accent left off is the same name.
+  assert.equal(likelyDuplicates([e('1', 'Tomas'), e('2', 'Tomás')])[0]?.reason, 'The same name, written slightly differently.');
+});
+
+test('mergedAliases keeps every name either went by, once, without the name that stays', () => {
+  assert.deepEqual(mergedAliases({ name: 'Dana Reyes', aliases: ['D. Reyes'] }, { name: 'Dana', aliases: ['dana reyes', 'Dee'] }), ['D. Reyes', 'Dana', 'Dee']);
+});
+
+test('searchAtlas ranks a name that starts with the letters first, and finds a nickname', () => {
+  const n = (id: string, name: string, aliases: string[] = []) => ({ id, name, kind: 'person' as const, factCount: 1, itemCount: 0, aliases });
+  const nodes = [n('1', 'Jordan Dana'), n('2', 'Dana Reyes'), n('3', 'Maya', ['Mimi']), n('4', 'Sedan')];
+  assert.deepEqual(searchAtlas(nodes, 'dan').map((x) => x.id), ['2', '1', '4']);
+  assert.deepEqual(searchAtlas(nodes, 'mim').map((x) => x.id), ['3']);
+  assert.deepEqual(searchAtlas(nodes, '  '), []);
+});
+
+test('focusAtlas keeps one place, what is joined to it, and the lines among those', () => {
+  const n = (id: string) => ({ id, name: id, kind: 'person' as const, factCount: 1, itemCount: 0 });
+  const map = { nodes: ['a', 'b', 'c', 'd'].map(n), edges: [{ a: 'a', b: 'b', weight: 1 }, { a: 'b', b: 'c', weight: 1 }, { a: 'c', b: 'd', weight: 1 }, { a: 'a', b: 'c', weight: 2 }] };
+  const focused = focusAtlas(map, 'a');
+  assert.deepEqual(focused.nodes.map((x) => x.id), ['a', 'b', 'c']);
+  assert.equal(focused.edges.length, 3);
 });

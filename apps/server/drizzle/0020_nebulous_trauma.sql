@@ -1,0 +1,1 @@
+ALTER TABLE "entities" ADD COLUMN "distinct_from" jsonb DEFAULT '[]'::jsonb NOT NULL;

@@ -1,7 +1,7 @@
-import { ApiError, atlasNodeSize, layoutAtlas, ME_ID, type Atlas as AtlasData, type Client, type EntityDetail, type EntityKind, type EntityPatch } from '@ai-assist/core';
+import { ApiError, atlasNodeSize, focusAtlas, layoutAtlas, ME_ID, searchAtlas, type Atlas as AtlasData, type Client, type Connection, type EntityDetail, type EntityKind, type EntityPatch } from '@ai-assist/core';
 import type React from 'react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Animated, Linking, PanResponder, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Animated, Keyboard, Linking, PanResponder, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { c, Orb, serif, TOP } from './screens';
 
 // The map is laid out on a fixed canvas, taller than wide for a phone, then moved and scaled with the fingers.
@@ -38,6 +38,17 @@ export function Atlas({
   const [working, setWorking] = useState(false);
   const [confirmHide, setConfirmHide] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [query, setQuery] = useState('');
+  /** Only the picked place and what is joined to it, laid out afresh with room to read. */
+  const [focus, setFocus] = useState(false);
+  const [showDupes, setShowDupes] = useState(false);
+  /** Choosing what the picked place is the same as; the text narrows the list. */
+  const [merging, setMerging] = useState<string | null>(null);
+  /** The other end of the connection being explained. */
+  const [why, setWhy] = useState<string | null>(null);
+  const [conn, setConn] = useState<Connection | null>(null);
+  /** Zoomed in far enough that every name has room. */
+  const [close, setClose] = useState(false);
 
   const load = useCallback(async () => {
     try {
@@ -54,7 +65,12 @@ export function Atlas({
   useEffect(() => {
     setDetail(null);
     setConfirmHide(false);
-    if (!picked) return;
+    setMerging(null);
+    setWhy(null);
+    if (!picked) {
+      setFocus(false);
+      return;
+    }
     let live = true;
     api.entity(picked).then(
       (d) => live && setDetail(d),
@@ -65,13 +81,34 @@ export function Atlas({
     };
   }, [api, picked]);
 
-  const pos = useMemo(() => (data ? layoutAtlas(data, W, H) : new Map<string, { x: number; y: number }>()), [data]);
-  const visible = useMemo(() => new Set((data?.nodes ?? []).filter((n) => n.me || show.has(n.kind)).map((n) => n.id)), [data, show]);
+  useEffect(() => {
+    setConn(null);
+    if (!picked || !why) return;
+    let live = true;
+    api.connection(picked, why).then(
+      (found) => live && setConn(found),
+      (err) => live && setError(errorText(err)),
+    );
+    return () => {
+      live = false;
+    };
+  }, [api, picked, why]);
+
+  const map = useMemo(() => (data && focus && picked && data.nodes.some((n) => n.id === picked) ? focusAtlas(data, picked) : data), [data, focus, picked]);
+  const centre = focus && picked ? picked : undefined;
+  const pos = useMemo(() => (map ? layoutAtlas(map, W, H, centre) : new Map<string, { x: number; y: number }>()), [map, centre]);
+  const visible = useMemo(() => new Set((map?.nodes ?? []).filter((n) => n.me || n.id === picked || show.has(n.kind)).map((n) => n.id)), [map, show, picked]);
   const near = useMemo(() => {
     const out = new Set<string>();
     if (picked) for (const e of data?.edges ?? []) if (e.a === picked || e.b === picked) out.add(e.a === picked ? e.b : e.a);
     return out;
   }, [data, picked]);
+  const names = useMemo(() => new Map((data?.nodes ?? []).map((n) => [n.id, n])), [data]);
+  const others = useMemo(() => (data?.nodes ?? []).filter((n) => !n.me), [data]);
+  const found = useMemo(() => searchAtlas(others, query), [others, query]);
+  const dupes = useMemo(() => (data?.duplicates ?? []).filter((d) => names.has(d.a) && names.has(d.b)), [data, names]);
+  // A crowded map names only the bigger circles until you zoom in; what is picked and its neighbours are always named.
+  const crowded = visible.size > 30;
 
   // ---------- moving and zooming the map ----------
 
@@ -94,7 +131,31 @@ export function Atlas({
     tx.setValue(v.tx);
     ty.setValue(v.ty);
     scale.setValue(v.s);
+    setClose(v.s > b.fit * 1.7);
   }, [tx, ty, scale]);
+
+  // A focused map always starts whole, and so does the full map when focus ends.
+  useEffect(() => {
+    const b = box.current;
+    if (!b.w) return;
+    // The sheet covers the lower half while something is picked, so a focused map is drawn small enough to sit above it.
+    view.current = focus ? { tx: (b.w - W) / 2, ty: (b.h * 0.52 - H) / 2, s: b.fit * 0.8 } : { tx: (b.w - W) / 2, ty: (b.h - H) / 2, s: b.fit };
+    apply();
+  }, [focus, focus ? picked : null, apply]);
+
+  function open(id: string) {
+    const node = names.get(id);
+    if (node && !node.me) setShow((old) => (old.has(node.kind) ? old : new Set([...old, node.kind])));
+    setQuery('');
+    setShowDupes(false);
+    Keyboard.dismiss();
+    // Close enough to read the names around it.
+    if (!focus && box.current.w) {
+      view.current.s = Math.max(view.current.s, Math.min(MAX_ZOOM, box.current.fit * 1.8));
+      apply();
+    }
+    setPicked(id);
+  }
 
   const onFrame = useCallback(() => {
     frame.current?.measureInWindow((x: number, y: number, w: number, h: number) => {
@@ -149,7 +210,7 @@ export function Atlas({
             // Remember which point of the map is between the fingers, so it stays there as the map grows.
             Object.assign(h, { mode: 2, dist, s: v.s, cx: (mx - v.tx - W / 2) / v.s, cy: (my - v.ty - H / 2) / v.s });
           }
-          v.s = clamp((h.s * dist) / h.dist, b.fit * 0.8, MAX_ZOOM);
+          v.s = clamp((h.s * dist) / h.dist, b.fit * 0.5, MAX_ZOOM);
           v.tx = mx - W / 2 - h.cx * v.s;
           v.ty = my - H / 2 - h.cy * v.s;
         } else if (t.length === 1) {
@@ -195,6 +256,29 @@ export function Atlas({
     }
   }
 
+  async function merge(id: string, into: string) {
+    setError(null);
+    try {
+      await api.mergeEntity(id, into);
+      setMerging(null);
+      if (picked === id) setPicked(into);
+      else if (picked === into) setDetail(await api.entity(into));
+      await load();
+    } catch (err) {
+      setError(errorText(err));
+    }
+  }
+
+  async function apart(a: string, b: string) {
+    setError(null);
+    try {
+      await api.keepApart(a, b);
+      await load();
+    } catch (err) {
+      setError(errorText(err));
+    }
+  }
+
   const empty = data && data.nodes.length === 0;
 
   return (
@@ -212,7 +296,35 @@ export function Atlas({
         </Pressable>
       </View>
 
-      <ScrollView horizontal showsHorizontalScrollIndicator={false} style={s.kinds} contentContainerStyle={s.kindsBody}>
+      <View style={s.find}>
+        <TextInput
+          style={s.findInput}
+          value={query}
+          onChangeText={setQuery}
+          placeholder="Find on the map"
+          placeholderTextColor={c.muted}
+          autoCapitalize="none"
+          autoCorrect={false}
+          returnKeyType="search"
+          clearButtonMode="while-editing"
+          accessibilityLabel="Find a person, project or topic on the map"
+          onSubmitEditing={() => {
+            if (found[0]) open(found[0].id);
+          }}
+        />
+      </View>
+
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} style={s.kinds} contentContainerStyle={s.kindsBody} keyboardShouldPersistTaps="handled">
+        {dupes.length > 0 ? (
+          <Pressable style={[s.chip, showDupes && s.chipGold]} onPress={() => setShowDupes((v) => !v)} accessibilityRole="button" accessibilityState={{ expanded: showDupes }}>
+            <Text style={[s.chipText, showDupes && s.chipGoldText]}>{dupes.length === 1 ? '1 duplicate?' : `${dupes.length} duplicates?`}</Text>
+          </Pressable>
+        ) : null}
+        {focus ? (
+          <Pressable style={[s.chip, s.chipGold]} onPress={() => setFocus(false)} accessibilityRole="button">
+            <Text style={[s.chipText, s.chipGoldText]}>Show all</Text>
+          </Pressable>
+        ) : null}
         {KINDS.map((k) => {
           const on = show.has(k);
           return (
@@ -248,7 +360,7 @@ export function Atlas({
           <Text style={s.empty}>Nothing on the map yet. It fills in as you tell me about the people and projects in your life, and from connected sources. “Look for more” asks the model to find them in what is already here.</Text>
         ) : null}
         <Animated.View pointerEvents="box-none" style={[s.canvas, { opacity: placed ? 1 : 0, transform: [{ translateX: tx }, { translateY: ty }, { scale }] }]}>
-          {data?.edges
+          {map?.edges
             .filter((e) => visible.has(e.a) && visible.has(e.b))
             .map((e) => {
               const a = pos.get(e.a)!;
@@ -280,12 +392,13 @@ export function Atlas({
                 </View>
               );
             })}
-          {data?.nodes
+          {map?.nodes
             .filter((n) => visible.has(n.id))
             .map((n) => {
               const p = pos.get(n.id)!;
               const r = atlasNodeSize(n);
               const dim = picked !== null && picked !== n.id && !near.has(n.id);
+              const named = !crowded || close || n.me || picked === n.id || (picked !== null && near.has(n.id)) || r >= 17;
               return (
                 <View key={n.id} pointerEvents="box-none" style={[s.node, { left: p.x - 70, top: p.y - r, opacity: dim ? 0.25 : 1 }]}>
                   <Pressable
@@ -296,13 +409,59 @@ export function Atlas({
                     accessibilityState={{ selected: picked === n.id }}
                     style={[s.dot, { width: r * 2, height: r * 2, borderRadius: r, backgroundColor: TONE[n.kind] }, n.me && s.dotMe, picked === n.id && s.dotPicked]}
                   />
-                  <Text style={[s.nodeText, n.me && s.nodeTextMe]} numberOfLines={1} pointerEvents="none">
-                    {n.name}
-                  </Text>
+                  {named ? (
+                    <Text style={[s.nodeText, n.me && s.nodeTextMe]} numberOfLines={1} pointerEvents="none">
+                      {n.name}
+                    </Text>
+                  ) : null}
                 </View>
               );
             })}
         </Animated.View>
+
+        {query.trim() ? (
+          <ScrollView style={s.over} contentContainerStyle={s.overBody} keyboardShouldPersistTaps="handled">
+            {found.length === 0 ? <Text style={s.hint}>Nothing on the map by that name.</Text> : null}
+            {found.map((n) => (
+              <Pressable key={n.id} style={s.foundRow} onPress={() => open(n.id)} accessibilityRole="button">
+                <View style={[s.foundDot, { backgroundColor: TONE[n.kind] }]} />
+                <Text style={s.fact}>{n.name}</Text>
+                <Text style={s.factSrc}>· {n.kind}</Text>
+              </Pressable>
+            ))}
+          </ScrollView>
+        ) : showDupes && dupes.length > 0 ? (
+          <ScrollView style={s.over} contentContainerStyle={s.overBody}>
+            <Text style={s.hint}>Merging keeps one name; everything that mentions either then counts for it. No memory is changed, and nothing is merged unless you say so.</Text>
+            {dupes.map((d) => {
+              const a = names.get(d.a)!;
+              const b = names.get(d.b)!;
+              // Offer the fuller name first; between two as full, the one more is said about.
+              const words = (n: { name: string }) => n.name.trim().split(/\s+/).length;
+              const mentions = (n: { factCount: number; itemCount: number }) => n.factCount * 3 + n.itemCount;
+              const [first, second] = words(b) > words(a) || (words(b) === words(a) && mentions(b) > mentions(a)) ? [b, a] : [a, b];
+              return (
+                <View key={`${d.a}-${d.b}`} style={s.dupe}>
+                  <Text style={s.fact}>
+                    {a.name} and {b.name}
+                  </Text>
+                  <Text style={s.factSrc}>{d.reason}</Text>
+                  <View style={s.row}>
+                    <Pressable style={[s.chip, s.small, s.chipGold]} onPress={() => void merge(second.id, first.id)} accessibilityRole="button">
+                      <Text style={[s.smallText, s.chipGoldText]}>Same: keep “{first.name}”</Text>
+                    </Pressable>
+                    <Pressable style={[s.chip, s.small]} onPress={() => void merge(first.id, second.id)} accessibilityRole="button">
+                      <Text style={s.smallText}>Same: keep “{second.name}”</Text>
+                    </Pressable>
+                    <Pressable style={[s.chip, s.small]} onPress={() => void apart(a.id, b.id)} accessibilityRole="button">
+                      <Text style={s.smallText}>Different</Text>
+                    </Pressable>
+                  </View>
+                </View>
+              );
+            })}
+          </ScrollView>
+        ) : null}
       </View>
 
       {picked ? (
@@ -348,6 +507,14 @@ export function Atlas({
                 <Pressable style={[s.chip, s.chipGold]} onPress={() => onTalk({ id: detail.node.id, name: detail.node.name })} accessibilityRole="button">
                   <Text style={[s.chipText, s.chipGoldText]}>Talk about this</Text>
                 </Pressable>
+                <Pressable style={[s.chip, focus && s.chipGold]} onPress={() => setFocus((f) => !f)} accessibilityRole="button" accessibilityState={{ selected: focus }} accessibilityHint="Shows only this and what it is connected to">
+                  <Text style={[s.chipText, focus && s.chipGoldText]}>{focus ? 'Focused · show all' : 'Focus'}</Text>
+                </Pressable>
+                {detail.node.me ? null : (
+                  <Pressable style={[s.chip, merging !== null && s.chipGold]} onPress={() => setMerging((m) => (m === null ? '' : null))} accessibilityRole="button" accessibilityState={{ expanded: merging !== null }}>
+                    <Text style={[s.chipText, merging !== null && s.chipGoldText]}>Same as…</Text>
+                  </Pressable>
+                )}
                 {detail.node.me ? null : (
                   <Pressable style={[s.chip, detail.node.alwaysAllow && s.chipGold]} onPress={() => void change({ alwaysAllow: !detail.node.alwaysAllow })} accessibilityRole="button" accessibilityState={{ selected: Boolean(detail.node.alwaysAllow) }}>
                     <Text style={[s.chipText, detail.node.alwaysAllow && s.chipGoldText]}>{detail.node.alwaysAllow ? 'Private always allowed · stop' : 'Always allow private'}</Text>
@@ -364,16 +531,71 @@ export function Atlas({
                 )}
               </View>
 
+              {merging !== null && !detail.node.me ? (
+                <View style={s.box}>
+                  <Text style={s.hint}>If {detail.node.name} is the same as something else on the map, find it and tap it. That one keeps its name and also answers to “{detail.node.name}”. No memory is changed. A standing allowance for private things is kept only if both had it.</Text>
+                  <TextInput style={s.findInput} value={merging} onChangeText={setMerging} placeholder="Same as…" placeholderTextColor={c.muted} autoCapitalize="none" autoCorrect={false} accessibilityLabel={`${detail.node.name} is the same as`} />
+                  <View style={s.row}>
+                    {(merging.trim() ? searchAtlas(others, merging, 6) : others.filter((n) => n.kind === detail.node.kind).slice(0, 6))
+                      .filter((n) => n.id !== detail.node.id)
+                      .map((n) => (
+                        <Pressable key={n.id} style={[s.chip, s.small, { backgroundColor: TONE[n.kind], borderColor: TONE[n.kind] }]} onPress={() => void merge(detail.node.id, n.id)} accessibilityRole="button" accessibilityLabel={`Merge into ${n.name}`}>
+                          <Text style={[s.smallText, { color: INK[n.kind] }]}>{n.name}</Text>
+                        </Pressable>
+                      ))}
+                  </View>
+                </View>
+              ) : null}
+
               {detail.related.length > 0 ? (
                 <>
                   <Text style={s.h2}>Connected to</Text>
+                  <Text style={s.hint}>A name opens it. The number shows why they are joined.</Text>
                   <View style={s.row}>
                     {detail.related.map((r) => (
-                      <Pressable key={r.id} style={[s.chip, s.small, r.id === ME_ID ? s.chipMe : { backgroundColor: TONE[r.kind], borderColor: TONE[r.kind] }]} onPress={() => setPicked(r.id)} accessibilityRole="button">
-                        <Text style={[s.smallText, { color: r.id === ME_ID ? '#1b1206' : INK[r.kind] }]}>{r.name}</Text>
-                      </Pressable>
+                      <View key={r.id} style={s.rel}>
+                        <Pressable style={[s.chip, s.small, s.relName, r.id === ME_ID ? s.chipMe : { backgroundColor: TONE[r.kind], borderColor: TONE[r.kind] }]} onPress={() => setPicked(r.id)} accessibilityRole="button">
+                          <Text style={[s.smallText, { color: r.id === ME_ID ? '#1b1206' : INK[r.kind] }]}>{r.name}</Text>
+                        </Pressable>
+                        <Pressable style={[s.chip, s.small, s.relWhy, why === r.id && s.chipGold]} onPress={() => setWhy((w) => (w === r.id ? null : r.id))} accessibilityRole="button" accessibilityLabel={`Why ${r.name} is connected`} accessibilityState={{ expanded: why === r.id }}>
+                          <Text style={[s.smallText, why === r.id && s.chipGoldText]}>
+                            {r.weight} {why === r.id ? '▴' : '▾'}
+                          </Text>
+                        </Pressable>
+                      </View>
                     ))}
                   </View>
+                  {why ? (
+                    <View style={s.box} accessibilityLiveRegion="polite">
+                      {!conn ? (
+                        <Text style={s.hint}>…</Text>
+                      ) : (
+                        <>
+                          <Text style={s.hint}>
+                            {conn.a.me || conn.b.me
+                              ? `What joins you to ${conn.a.me ? conn.b.name : conn.a.name}: ${conn.factCount} ${conn.factCount === 1 ? 'memory names' : 'memories name'} them${conn.itemCount ? `, and ${conn.itemCount} of your notes, cards, events or emails` : ''}.`
+                              : `${conn.a.name} and ${conn.b.name} appear together in ${conn.factCount} ${conn.factCount === 1 ? 'memory' : 'memories'} and ${conn.itemCount} ${conn.itemCount === 1 ? 'item' : 'items'}.`}
+                          </Text>
+                          {conn.facts.map((f) => (
+                            <Text key={f.id} style={s.fact}>
+                              {f.subject !== 'You' ? <Text style={s.factSrc}>{f.subject} · </Text> : null}
+                              {f.text}
+                              {f.sensitivity === 'private' ? <Text style={s.private}>  private</Text> : null}
+                            </Text>
+                          ))}
+                          {conn.items.map((it) => (
+                            <Text key={it.id} style={s.fact}>
+                              <Text style={s.factSrc}>
+                                {it.source} · {it.place} ·{' '}
+                              </Text>
+                              {it.title}
+                              {it.sensitivity === 'private' ? <Text style={s.private}>  private</Text> : null}
+                            </Text>
+                          ))}
+                        </>
+                      )}
+                    </View>
+                  ) : null}
                 </>
               ) : null}
 
@@ -453,4 +675,15 @@ const s = StyleSheet.create({
   factSrc: { color: c.muted },
   private: { color: c.clay, fontSize: 11 },
   link: { color: c.lapis, textDecorationLine: 'underline' },
+  find: { paddingHorizontal: 14, paddingTop: 10 },
+  findInput: { backgroundColor: c.panel2, borderColor: c.line, borderWidth: 1, borderRadius: 999, paddingVertical: 8, paddingHorizontal: 14, color: c.text, fontSize: 14 },
+  over: { position: 'absolute', left: 10, right: 10, top: 0, maxHeight: '70%', backgroundColor: c.panel, borderColor: c.line, borderWidth: 1, borderRadius: 14 },
+  overBody: { padding: 12, gap: 10 },
+  foundRow: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 6 },
+  foundDot: { width: 10, height: 10, borderRadius: 5 },
+  dupe: { gap: 6, paddingTop: 8, borderTopColor: c.line, borderTopWidth: 1 },
+  box: { borderColor: c.line, borderWidth: 1, borderRadius: 12, padding: 10, gap: 7 },
+  rel: { flexDirection: 'row', gap: 2 },
+  relName: { borderTopRightRadius: 4, borderBottomRightRadius: 4 },
+  relWhy: { borderTopLeftRadius: 4, borderBottomLeftRadius: 4, paddingHorizontal: 8 },
 });

@@ -273,6 +273,8 @@ export const entities = pgTable(
     hidden: boolean('hidden').notNull().default(false),
     // The owner's standing word: private memories and notes that name this may be sent when relevant, without asking each time.
     alwaysAllow: boolean('always_allow').notNull().default(false),
+    // Ids of entities the owner said are a different thing, so the pair is not offered as a duplicate again.
+    distinctFrom: jsonb('distinct_from').$type<string[]>().notNull().default([]),
     createdAt: createdAt(),
   },
   (t) => [uniqueIndex('entities_key_idx').on(t.userId, t.key)],
