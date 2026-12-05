@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { likelyDuplicates, mergedAliases, buildMatcher, coOccurrence, entitiesPrompt, entityKey, guessKind, isAboutOwner, namesInMemories, ownerEdges, peopleFromSources, personName, sameNameish, standingAllowance, topicsNamed, usableName } from './atlas.ts';
-import { focusAtlas, layoutAtlas, relaxAtlas, searchAtlas } from '@ai-assist/core';
+import { atlasAgo, atlasQuiet, atlasWithin, focusAtlas, layoutAtlas, relaxAtlas, searchAtlas, sortAtlas } from '@ai-assist/core';
 
 test('entityKey ignores case and punctuation; usableName rejects short and generic names', () => {
   assert.equal(entityKey('  Dana  Reyes! '), 'dana reyes');
@@ -223,4 +223,26 @@ test('relaxAtlas pulls a neighbour toward an entry held somewhere else', () => {
   for (let i = 0; i < 30; i++) relaxAtlas(map, pos, 1000, 600, new Set(['a']), 6);
   assert.deepEqual(pos.get('a'), { x: 900, y: 300 });
   assert.ok(pos.get('b')!.x > 300);
+});
+
+test('recency: what is quiet, what came up this week, and how long ago in words', () => {
+  const now = new Date('2026-06-30T12:00:00Z');
+  const n = (id: string, lastAt?: string, factCount = 1) => ({ id, name: id, kind: 'person' as const, factCount, itemCount: 0, ...(lastAt ? { lastAt } : {}) });
+  const fresh = n('fresh', '2026-06-28T09:00:00Z');
+  const month = n('month', '2026-06-10T09:00:00Z');
+  const old = n('old', '2026-01-02T09:00:00Z');
+  const unknown = n('unknown');
+  const me = { ...n('me', '2020-01-01T00:00:00Z'), me: true };
+  assert.deepEqual([fresh, month, old, unknown, me].map((x) => atlasQuiet(x, now)), [false, false, true, false, false]);
+  assert.deepEqual([fresh, month, old, unknown, me].map((x) => atlasWithin(x, 'week', now)), [true, false, false, false, true]);
+  assert.deepEqual([fresh, month, old, unknown].map((x) => atlasWithin(x, 'month', now)), [true, true, false, false]);
+  assert.deepEqual([fresh, month, old, unknown].map((x) => atlasAgo(x, now)), ['2 days ago', '2 weeks ago', '5 months ago', '']);
+});
+
+test('sortAtlas lists by newest, by most said, or by name, and leaves the owner out', () => {
+  const n = (name: string, lastAt: string, factCount: number) => ({ id: name, name, kind: 'person' as const, factCount, itemCount: 0, lastAt });
+  const nodes = [n('Priya', '2026-06-01T00:00:00Z', 5), n('dana', '2026-06-20T00:00:00Z', 1), n('Marcus', '2026-03-01T00:00:00Z', 9), { ...n('Me', '2026-06-30T00:00:00Z', 20), me: true }];
+  assert.deepEqual(sortAtlas(nodes, 'recent').map((x) => x.name), ['dana', 'Priya', 'Marcus']);
+  assert.deepEqual(sortAtlas(nodes, 'most').map((x) => x.name), ['Marcus', 'Priya', 'dana']);
+  assert.deepEqual(sortAtlas(nodes, 'name').map((x) => x.name), ['dana', 'Marcus', 'Priya']);
 });

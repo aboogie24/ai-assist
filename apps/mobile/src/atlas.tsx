@@ -1,4 +1,4 @@
-import { ApiError, atlasNodeSize, focusAtlas, layoutAtlas, ME_ID, searchAtlas, type Atlas as AtlasData, type Client, type Connection, type EntityDetail, type EntityKind, type EntityPatch } from '@ai-assist/core';
+import { ApiError, atlasAgo, atlasNodeSize, atlasQuiet, atlasWithin, entityReviewAsk, focusAtlas, layoutAtlas, ME_ID, searchAtlas, sortAtlas, type Atlas as AtlasData, type AtlasOrder, type AtlasSince, type Client, type Connection, type EntityDetail, type EntityKind, type EntityPatch } from '@ai-assist/core';
 import type React from 'react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Animated, Keyboard, Linking, PanResponder, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
@@ -9,6 +9,9 @@ const W = 560;
 const H = 760;
 const MAX_ZOOM = 3.2;
 const KINDS: EntityKind[] = ['person', 'project', 'topic', 'place', 'org'];
+const SINCE: Record<AtlasSince, string> = { any: 'Any time', month: 'This month', week: 'This week' };
+const ORDER: [AtlasOrder, string][] = [['recent', 'Newest'], ['most', 'Most said'], ['name', 'Name']];
+const when = (iso: string) => new Date(iso).toLocaleString(undefined, { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
 const LABEL: Record<EntityKind, string> = { person: 'People', project: 'Projects', topic: 'Topics', place: 'Places', org: 'Orgs' };
 const TONE: Record<EntityKind, string> = { person: c.gold, project: c.lapis, topic: c.muted, place: c.ok, org: c.clay };
 const INK: Record<EntityKind, string> = { person: '#1b1206', project: '#0b1030', topic: '#17111f', place: '#0c2417', org: '#ffffff' };
@@ -21,7 +24,7 @@ export function Atlas({
   api,
   busy,
   onOpenPresence,
-  onTalk,
+  onTalk, onAsk,
   onReview,
 }: {
   api: Client;
@@ -29,6 +32,8 @@ export function Atlas({
   busy: boolean;
   onOpenPresence: () => void;
   onTalk: (entity: { id: string; name: string }) => void;
+  /** Says something about one entry on the owner's behalf, scoped to it. */
+  onAsk: (entity: { id: string; name: string }, text: string) => void;
   onReview: () => void;
 }) {
   const [data, setData] = useState<AtlasData | null>(null);
@@ -47,8 +52,26 @@ export function Atlas({
   /** The other end of the connection being explained. */
   const [why, setWhy] = useState<string | null>(null);
   const [conn, setConn] = useState<Connection | null>(null);
+  /** Show only what came up lately. */
+  const [since, setSince] = useState<AtlasSince>('any');
+  /** The same entries as a list instead of a map. */
+  const [listing, setListing] = useState(false);
+  const [order, setOrder] = useState<AtlasOrder>('recent');
+  const [note, setNote] = useState('');
+  const [saving, setSaving] = useState(false);
   /** Zoomed in far enough that every name has room. */
   const [close, setClose] = useState(false);
+
+  /** How much of the screen the keyboard covers, so the sheet can sit above it. */
+  const [keys, setKeys] = useState(0);
+  useEffect(() => {
+    const up = Keyboard.addListener('keyboardDidShow', (e) => setKeys(e.endCoordinates.height));
+    const down = Keyboard.addListener('keyboardDidHide', () => setKeys(0));
+    return () => {
+      up.remove();
+      down.remove();
+    };
+  }, []);
 
   const load = useCallback(async () => {
     try {
@@ -64,6 +87,7 @@ export function Atlas({
 
   useEffect(() => {
     setDetail(null);
+    setNote('');
     setConfirmHide(false);
     setMerging(null);
     setWhy(null);
@@ -97,7 +121,10 @@ export function Atlas({
   const map = useMemo(() => (data && focus && picked && data.nodes.some((n) => n.id === picked) ? focusAtlas(data, picked) : data), [data, focus, picked]);
   const centre = focus && picked ? picked : undefined;
   const pos = useMemo(() => (map ? layoutAtlas(map, W, H, centre) : new Map<string, { x: number; y: number }>()), [map, centre]);
-  const visible = useMemo(() => new Set((map?.nodes ?? []).filter((n) => n.me || n.id === picked || show.has(n.kind)).map((n) => n.id)), [map, show, picked]);
+  // "Now" is taken when the map arrives, so the picture does not change under the finger.
+  const now = useMemo(() => new Date(), [data]);
+  const visible = useMemo(() => new Set((map?.nodes ?? []).filter((n) => n.me || n.id === picked || (show.has(n.kind) && atlasWithin(n, since, now))).map((n) => n.id)), [map, show, picked, since, now]);
+  const listed = useMemo(() => sortAtlas((data?.nodes ?? []).filter((n) => show.has(n.kind) && atlasWithin(n, since, now)), order), [data, show, since, now, order]);
   const near = useMemo(() => {
     const out = new Set<string>();
     if (picked) for (const e of data?.edges ?? []) if (e.a === picked || e.b === picked) out.add(e.a === picked ? e.b : e.a);
@@ -302,6 +329,24 @@ export function Atlas({
     }
   }
 
+  /** Adds a memory about what is picked, then re-reads the map so it shows at once. */
+  async function remember() {
+    const text = note.trim();
+    if (!text || !picked || !detail || saving) return;
+    setSaving(true);
+    setError(null);
+    try {
+      await api.addFact({ text, subject: detail.node.me ? undefined : detail.node.name });
+      setNote('');
+      setDetail(await api.entity(picked, true));
+      await load();
+    } catch (err) {
+      setError(errorText(err));
+    } finally {
+      setSaving(false);
+    }
+  }
+
   async function apart(a: string, b: string) {
     setError(null);
     try {
@@ -358,6 +403,17 @@ export function Atlas({
             <Text style={[s.chipText, s.chipGoldText]}>Show all</Text>
           </Pressable>
         ) : null}
+        <Pressable style={[s.chip, listing && s.chipGold]} onPress={() => setListing((v) => !v)} accessibilityRole="button" accessibilityState={{ expanded: listing }} accessibilityHint="The same entries as a list you can sort">
+          <Text style={[s.chipText, listing && s.chipGoldText]}>List</Text>
+        </Pressable>
+        <Pressable
+          style={[s.chip, since !== 'any' && s.chipGold]}
+          onPress={() => setSince((v) => (v === 'any' ? 'month' : v === 'month' ? 'week' : 'any'))}
+          accessibilityRole="button"
+          accessibilityLabel={`Showing ${SINCE[since].toLowerCase()}. Tap to change.`}
+        >
+          <Text style={[s.chipText, since !== 'any' && s.chipGoldText]}>{SINCE[since]}</Text>
+        </Pressable>
         {KINDS.map((k) => {
           const on = show.has(k);
           return (
@@ -433,7 +489,7 @@ export function Atlas({
               const dim = picked !== null && picked !== n.id && !near.has(n.id);
               const named = !crowded || close || n.me || picked === n.id || (picked !== null && near.has(n.id)) || r >= 17;
               return (
-                <View key={n.id} pointerEvents="box-none" style={[s.node, { left: p.x - 70, top: p.y - r, opacity: dim ? 0.25 : 1 }]}>
+                <View key={n.id} pointerEvents="box-none" style={[s.node, { left: p.x - 70, top: p.y - r, opacity: dim ? 0.25 : atlasQuiet(n, now) && picked !== n.id ? 0.45 : 1 }]}>
                   <Pressable
                     hitSlop={Math.max(4, 22 - r)}
                     onPress={() => setPicked(n.id)}
@@ -464,6 +520,42 @@ export function Atlas({
               );
             })}
         </Animated.View>
+
+        {listing && !query.trim() && !showDupes ? (
+          <ScrollView style={[s.over, s.list]} contentContainerStyle={s.overBody} keyboardShouldPersistTaps="handled">
+            <View style={s.row}>
+              {ORDER.map(([k, label]) => (
+                <Pressable key={k} style={[s.chip, s.small, order === k && s.chipGold]} onPress={() => setOrder(k)} accessibilityRole="button" accessibilityState={{ selected: order === k }}>
+                  <Text style={[s.smallText, order === k && s.chipGoldText]}>{label}</Text>
+                </Pressable>
+              ))}
+            </View>
+            {listed.length === 0 ? <Text style={s.hint}>Nothing matches. Try “Any time”, or turn a kind back on.</Text> : null}
+            {listed.map((n) => {
+              const ago = atlasAgo(n, now);
+              return (
+                <Pressable
+                  key={n.id}
+                  style={[s.foundRow, atlasQuiet(n, now) && s.dim]}
+                  onPress={() => {
+                    setListing(false);
+                    open(n.id);
+                  }}
+                  accessibilityRole="button"
+                >
+                  <View style={[s.foundDot, { backgroundColor: TONE[n.kind] }]} />
+                  <Text style={[s.fact, s.listName]} numberOfLines={1}>
+                    {n.name}
+                  </Text>
+                  <Text style={s.factSrc} numberOfLines={1}>
+                    {n.factCount + n.itemCount} {n.factCount + n.itemCount === 1 ? 'mention' : 'mentions'}
+                    {ago ? ` · ${ago}` : ''}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </ScrollView>
+        ) : null}
 
         {query.trim() ? (
           <ScrollView style={s.over} contentContainerStyle={s.overBody} keyboardShouldPersistTaps="handled">
@@ -511,7 +603,7 @@ export function Atlas({
       </View>
 
       {picked ? (
-        <View style={s.sheet} accessibilityLiveRegion="polite">
+        <View style={[s.sheet, keys > 0 && { bottom: keys }]} accessibilityLiveRegion="polite">
           {!detail ? (
             <Text style={s.hint}>…</Text>
           ) : (
@@ -549,10 +641,20 @@ export function Atlas({
                 })}
               </View>
               {detail.aliases.length > 0 ? <Text style={s.hint}>Also matched as: {detail.aliases.join(', ')}</Text> : null}
+              {(() => {
+                const node = names.get(detail.node.id);
+                const ago = node ? atlasAgo(node, now) : '';
+                return ago ? <Text style={s.hint}>Last came up {ago}{node && atlasQuiet(node, now) ? ' · quiet for a while, so drawn faded' : ''}</Text> : null;
+              })()}
               <View style={s.row}>
                 <Pressable style={[s.chip, s.chipGold]} onPress={() => onTalk({ id: detail.node.id, name: detail.node.name })} accessibilityRole="button">
                   <Text style={[s.chipText, s.chipGoldText]}>Talk about this</Text>
                 </Pressable>
+                {detail.node.me ? null : (
+                  <Pressable style={[s.chip, busy && s.dim]} disabled={busy} onPress={() => onAsk({ id: detail.node.id, name: detail.node.name }, entityReviewAsk(detail.node.name))} accessibilityRole="button" accessibilityHint="Asks her where things stand with this">
+                    <Text style={s.chipText}>Review this</Text>
+                  </Pressable>
+                )}
                 <Pressable style={[s.chip, focus && s.chipGold]} onPress={() => setFocus((f) => !f)} accessibilityRole="button" accessibilityState={{ selected: focus }} accessibilityHint="Shows only this and what it is connected to">
                   <Text style={[s.chipText, focus && s.chipGoldText]}>{focus ? 'Focused · show all' : 'Focus'}</Text>
                 </Pressable>
@@ -598,6 +700,18 @@ export function Atlas({
                 </View>
               ) : null}
 
+              <TextInput
+                style={[s.findInput, saving && s.dim]}
+                value={note}
+                onChangeText={setNote}
+                editable={!saving}
+                maxLength={1000}
+                placeholder={detail.node.me ? 'Something to remember about you…' : `Something to remember about ${detail.node.name}…`}
+                placeholderTextColor={c.muted}
+                returnKeyType="done"
+                accessibilityLabel={detail.node.me ? 'Add a memory about you' : `Add a memory about ${detail.node.name}`}
+                onSubmitEditing={() => void remember()}
+              />
               {detail.related.length > 0 ? (
                 <>
                   <Text style={s.h2}>Connected to</Text>
@@ -649,6 +763,17 @@ export function Atlas({
                   ) : null}
                 </>
               ) : null}
+
+              {detail.upcoming.length > 0 ? <Text style={s.h2}>Coming up ({detail.upcoming.length})</Text> : null}
+              {detail.upcoming.map((it) => (
+                <Text key={it.id} style={s.fact}>
+                  <Text style={s.factSrc}>
+                    {it.dueAt ? when(it.dueAt) : ''} · {it.kind === 'event' ? it.source : `due · ${it.source}`} ·{' '}
+                  </Text>
+                  {it.title}
+                  {it.sensitivity === 'private' ? <Text style={s.private}>  private</Text> : null}
+                </Text>
+              ))}
 
               <Text style={s.h2}>{detail.node.me ? 'What you told me about you' : 'What you told me'} ({detail.node.factCount})</Text>
               {detail.facts.length === 0 ? <Text style={s.hint}>Nothing in memory names this yet.</Text> : null}
@@ -730,6 +855,8 @@ const s = StyleSheet.create({
   find: { paddingHorizontal: 14, paddingTop: 10 },
   findInput: { backgroundColor: c.panel2, borderColor: c.line, borderWidth: 1, borderRadius: 999, paddingVertical: 8, paddingHorizontal: 14, color: c.text, fontSize: 14 },
   over: { position: 'absolute', left: 10, right: 10, top: 0, maxHeight: '70%', backgroundColor: c.panel, borderColor: c.line, borderWidth: 1, borderRadius: 14 },
+  list: { bottom: 10, maxHeight: undefined },
+  listName: { flexShrink: 1 },
   overBody: { padding: 12, gap: 10 },
   foundRow: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 6 },
   foundDot: { width: 10, height: 10, borderRadius: 5 },

@@ -1,11 +1,23 @@
 'use client';
 
-import type { Skill, SkillsPage } from '@ai-assist/core';
-import { useEffect, useState } from 'react';
+import { readSkillsFile, skillFile, skillsFile, SKILLS_FILE_MAX, type Skill, type SkillEntry, type SkillsPage } from '@ai-assist/core';
+import { useEffect, useRef, useState } from 'react';
 import { api, errorText } from './api';
 
 type Draft = { id: string | null; name: string; description: string; body: string };
 const EMPTY: Draft = { id: null, name: '', description: '', body: '' };
+/** A file the owner picked, read but not yet imported. */
+type Incoming = { from: string; skills: SkillEntry[]; problems: string[]; replace: boolean };
+
+/** Hands the browser a file to save. Nothing leaves the page. */
+function download(name: string, text: string, type: string) {
+  const url = URL.createObjectURL(new Blob([text], { type }));
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = name;
+  a.click();
+  URL.revokeObjectURL(url);
+}
 
 /** Starting points, shown only as buttons that fill the form. Nothing is added until the owner saves. */
 const EXAMPLES: Omit<Draft, 'id'>[] = [
@@ -56,6 +68,9 @@ export function Skills({ active }: { active: boolean }) {
   const [draft, setDraft] = useState<Draft | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [working, setWorking] = useState(false);
+  const [incoming, setIncoming] = useState<Incoming | null>(null);
+  const [done, setDone] = useState<string | null>(null);
+  const picker = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     if (!active) return;
@@ -90,6 +105,38 @@ export function Skills({ active }: { active: boolean }) {
     const input = { name, description: draft.description, body: draft.body };
     run(draft.id ? api.updateSkill(draft.id, input) : api.addSkill({ ...input, enabled: true }), () => setDraft(null));
   };
+  const pick = async (file: File | undefined) => {
+    if (!file) return;
+    setError(null);
+    setDone(null);
+    if (file.size > SKILLS_FILE_MAX) return setError('That is too big to be a skills file.');
+    const read = readSkillsFile(await file.text());
+    if (read.skills.length === 0) return setError(read.problems.join(' '));
+    setDraft(null);
+    setIncoming({ from: file.name, ...read, replace: false });
+  };
+  const mine = new Set(page.skills.map((s) => s.name));
+  const clashes = incoming ? incoming.skills.filter((s) => mine.has(s.name)).length : 0;
+  const adding = incoming ? incoming.skills.length - clashes : 0;
+  const changing = incoming ? adding + (incoming.replace ? clashes : 0) : 0;
+  const noRoom = page.skills.length + adding > limits.count;
+  const bring = () => {
+    if (!incoming || changing === 0 || noRoom) return;
+    setWorking(true);
+    setError(null);
+    api
+      .importSkills(incoming.skills, incoming.replace)
+      .then(
+        ({ imported, ...p }) => {
+          setPage(p);
+          setIncoming(null);
+          const part = (n: number, word: string) => (n ? [`${n} ${word}`] : []);
+          setDone(`Imported: ${[...part(imported.added.length, 'added'), ...part(imported.replaced.length, 'replaced'), ...part(imported.skipped.length, 'left as they were')].join(', ')}.`);
+        },
+        (err) => setError(errorText(err)),
+      )
+      .finally(() => setWorking(false));
+  };
   const edit = (s: Skill) => setDraft({ id: s.id, name: s.name, description: s.description, body: s.body });
 
   return (
@@ -116,6 +163,9 @@ export function Skills({ active }: { active: boolean }) {
               <button className="chip" disabled={working} onClick={() => edit(s)}>
                 Edit
               </button>
+              <button className="chip" title="Save this skill as a SKILL.md file" onClick={() => download(`${s.name}.md`, skillFile(s), 'text/markdown')}>
+                Export
+              </button>
               <button
                 className="chip danger"
                 disabled={working}
@@ -130,7 +180,7 @@ export function Skills({ active }: { active: boolean }) {
         ))}
       </ul>
 
-      {!draft && (
+      {!draft && !incoming && (
         <div className="chips">
           <button className="chip gold" disabled={full} onClick={() => setDraft(EMPTY)}>
             New skill
@@ -141,6 +191,70 @@ export function Skills({ active }: { active: boolean }) {
             </button>
           ))}
           {full && <span className="hint">You have {limits.count} skills, the most I keep. Remove one to add another.</span>}
+          <button className="chip" disabled={working} onClick={() => picker.current?.click()}>
+            Import…
+          </button>
+          {page.skills.length > 0 && (
+            <button className="chip" title="Save all your skills as one file" onClick={() => download('nefertiti-skills.json', skillsFile(page.skills), 'application/json')}>
+              Export all
+            </button>
+          )}
+          <input
+            ref={picker}
+            type="file"
+            accept=".json,.md,.txt,application/json,text/markdown,text/plain"
+            hidden
+            onChange={(e) => {
+              void pick(e.target.files?.[0]);
+              e.target.value = '';
+            }}
+          />
+        </div>
+      )}
+      {done && !incoming && <p className="hint" role="status">{done}</p>}
+
+      {incoming && (
+        <div className="skill-form">
+          <div>
+            <span className="profile-title">Import from {incoming.from}</span>
+            <p className="hint">
+              Nothing is saved yet. A skill is instructions I will follow, so read what you import, above all if someone else wrote it. Once imported, Edit shows the full text.
+            </p>
+          </div>
+          <ul className="skills">
+            {incoming.skills.map((s) => {
+              const clash = mine.has(s.name);
+              return (
+                <li key={s.name} className={clash && !incoming.replace ? 'off' : ''}>
+                  <div>
+                    <span className="name">/{s.name}</span> <span className="tag">{clash ? (incoming.replace ? 'replaces yours' : 'you have this · skipped') : 'new'}</span> {!s.enabled && <span className="tag">off</span>}
+                    <div className="src">{s.description}</div>
+                    <details>
+                      <summary className="hint">Instructions</summary>
+                      <pre className="skill-body">{s.body}</pre>
+                    </details>
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+          {incoming.problems.map((p) => (
+            <p key={p} className="hint count over">{p}</p>
+          ))}
+          {clashes > 0 && (
+            <label className="hint">
+              <input type="checkbox" checked={incoming.replace} onChange={(e) => setIncoming({ ...incoming, replace: e.target.checked })} /> Replace the {clashes === 1 ? 'one' : clashes} I already have with the version in this file
+            </label>
+          )}
+          {noRoom && <p className="hint count over">This would add {adding} and you have room for {Math.max(0, limits.count - page.skills.length)} more. Remove some first.</p>}
+          <div className="chips">
+            <button className="chip gold" disabled={working || changing === 0 || noRoom} onClick={bring}>
+              {working ? 'Importing…' : changing === 0 ? 'Nothing to import' : `Import ${changing} skill${changing === 1 ? '' : 's'}`}
+            </button>
+            <button className="chip" disabled={working} onClick={() => setIncoming(null)}>
+              Cancel
+            </button>
+          </div>
         </div>
       )}
 

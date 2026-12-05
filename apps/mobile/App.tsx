@@ -6,6 +6,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, KeyboardAvoidingView, Platform, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import { Atlas } from './src/atlas';
 import { Presence, Stream } from './src/screens';
+import { Skills } from './src/skills';
 import { useNudges } from './src/nudges';
 import { useTalk } from './src/talk';
 import { useVoice } from './src/voice';
@@ -152,14 +153,16 @@ function Home({ api, getToken, user, onSignOut }: { api: Client; getToken: () =>
   const voice = useVoice(api, useCallback(() => getTokenRef.current(), []));
   const reload = talk.reload;
   const nudges = useNudges(api, useCallback(() => void reload(), [reload]));
-  const [lens, setLens] = useState<'presence' | 'stream' | 'atlas'>('presence');
+  const [lens, setLens] = useState<'presence' | 'stream' | 'atlas' | 'skills'>('presence');
   return (
     <>
       <StatusBar style="light" />
       {lens === 'presence' ? (
         <Presence talk={talk} voice={voice} nudges={nudges} userName={user.name} onOpenStream={() => setLens('stream')} onOpenAtlas={() => setLens('atlas')} />
       ) : lens === 'stream' ? (
-        <Stream talk={talk} onOpenPresence={() => setLens('presence')} onSignOut={onSignOut} />
+        <Stream talk={talk} onOpenPresence={() => setLens('presence')} onOpenSkills={() => setLens('skills')} onSignOut={onSignOut} />
+      ) : lens === 'skills' ? (
+        <Skills api={api} onBack={() => setLens('stream')} />
       ) : (
         <Atlas
           api={api}
@@ -168,6 +171,13 @@ function Home({ api, getToken, user, onSignOut }: { api: Client; getToken: () =>
           onTalk={(entity) => {
             talk.setScope(entity);
             setLens('presence');
+          }}
+          onAsk={(entity, text) => {
+            // Said about that one entry, and the conversation stays on it afterwards.
+            if (talk.say(text, { entity })) {
+              talk.setScope(entity);
+              setLens('stream');
+            }
           }}
           onReview={() => {
             if (talk.say('Review my week.', { review: true })) setLens('stream');

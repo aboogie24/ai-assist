@@ -1,5 +1,5 @@
 import { EntityPatch, type Atlas, type AtlasNode, type Connection, type EntityDetail, type ItemInfo } from '@ai-assist/core';
-import { and, desc, eq, inArray, isNull, sql as dsql } from 'drizzle-orm';
+import { and, desc, eq, gte, inArray, isNull, sql as dsql } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
 import { buildMatcher, coOccurrence, ENTITIES_SYSTEM, entitiesPrompt, entityKey, EntityList, guessKind, isAboutOwner, likelyDuplicates, ME_ID, mergedAliases, namesInMemories, ownerEdges, peopleFromSources, sameNameish, usableName, type EntityKind } from './atlas.ts';
 import type { Db } from './db/index.ts';
@@ -177,13 +177,17 @@ export function atlasRoutes(app: FastifyInstance, ctx: Ctx) {
         e: entities,
         factCount: dsql<number>`count(*) filter (where ${entityLinks.targetKind} = 'fact')`,
         itemCount: dsql<number>`count(*) filter (where ${entityLinks.targetKind} = 'item')`,
+        // When it last came up: a memory changed, a source changed, or a date that names it (one still to come counts as now).
+        lastAt: dsql<Date | string | null>`greatest(max(${facts.updatedAt}), max(case when ${items.id} is not null then least(now(), greatest(${items.sourceUpdatedAt}, coalesce(${items.dueAt}, ${items.sourceUpdatedAt}))) end))`,
       })
       .from(entities)
       .leftJoin(entityLinks, eq(entityLinks.entityId, entities.id))
+      .leftJoin(facts, and(eq(entityLinks.targetKind, 'fact'), eq(facts.id, entityLinks.targetId), isNull(facts.deletedAt)))
+      .leftJoin(items, and(eq(entityLinks.targetKind, 'item'), eq(items.id, entityLinks.targetId)))
       .where(and(eq(entities.userId, userId), eq(entities.hidden, false)))
       .groupBy(entities.id);
     return rows
-      .map((r) => ({ id: r.e.id, name: r.e.name, kind: r.e.kind, factCount: Number(r.factCount), itemCount: Number(r.itemCount), ...(r.e.alwaysAllow ? { alwaysAllow: true } : {}), ...(r.e.aliases.length ? { aliases: r.e.aliases } : {}), ...(r.e.pinX !== null && r.e.pinY !== null ? { pin: { x: r.e.pinX, y: r.e.pinY } } : {}) }))
+      .map((r) => ({ id: r.e.id, name: r.e.name, kind: r.e.kind, factCount: Number(r.factCount), itemCount: Number(r.itemCount), ...(r.e.alwaysAllow ? { alwaysAllow: true } : {}), ...(r.e.aliases.length ? { aliases: r.e.aliases } : {}), ...(r.e.pinX !== null && r.e.pinY !== null ? { pin: { x: r.e.pinX, y: r.e.pinY } } : {}), ...(r.lastAt ? { lastAt: new Date(r.lastAt).toISOString() } : {}) }))
       // Something nothing mentions has no place on the map.
       .filter((n) => n.factCount + n.itemCount > 0)
       .sort((a, b) => b.factCount * 3 + b.itemCount - (a.factCount * 3 + a.itemCount))
@@ -273,8 +277,10 @@ export function atlasRoutes(app: FastifyInstance, ctx: Ctx) {
     return rows.map((e) => ({ id: e.id, name: e.name, kind: e.kind, factCount: 0, itemCount: 0, alwaysAllow: true }));
   });
 
-  app.get<{ Params: { id: string } }>('/atlas/:id', async (req): Promise<EntityDetail> => {
+  app.get<{ Params: { id: string }; Querystring: { fresh?: string } }>('/atlas/:id', async (req): Promise<EntityDetail> => {
     const user = await ctx.requireUser(req);
+    // Asked for right after a memory was added from the map, so it shows without waiting for the next re-link.
+    if (req.query.fresh) await relink(user.id);
     if (req.params.id === ME_ID) {
       const mine = await ownerFacts(db, user.id);
       return {
@@ -284,6 +290,7 @@ export function atlasRoutes(app: FastifyInstance, ctx: Ctx) {
         items: [],
         related: related(await atlas(user.id), ME_ID),
         inferred: await workedOutAbout(user.id, user.name, [ME_ID]),
+        upcoming: [],
       };
     }
     const row = await find(user.id, req.params.id);
@@ -294,7 +301,11 @@ export function atlasRoutes(app: FastifyInstance, ctx: Ctx) {
     const itemRows = itemIds.length
       ? await db.select({ i: items, source: connectors.name }).from(items).innerJoin(connectors, eq(connectors.id, items.connectorId)).where(inArray(items.id, itemIds)).orderBy(desc(items.sourceUpdatedAt)).limit(40)
       : [];
+    const ahead = itemIds.length
+      ? await db.select({ i: items, source: connectors.name }).from(items).innerJoin(connectors, eq(connectors.id, items.connectorId)).where(and(inArray(items.id, itemIds), gte(items.dueAt, new Date()), eq(items.done, false))).orderBy(items.dueAt).limit(8)
+      : [];
     return {
+      upcoming: ahead.map(({ i, source }) => itemInfo(i, source)),
       node: { id: row.id, name: row.name, kind: row.kind, factCount: factIds.length, itemCount: itemIds.length, ...(row.alwaysAllow ? { alwaysAllow: true } : {}) },
       aliases: row.aliases,
       facts: factRows.map((f) => ({ id: f.id, text: f.text, subject: f.subject, sensitivity: f.sensitivity })),

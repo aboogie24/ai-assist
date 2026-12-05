@@ -394,7 +394,7 @@ export function Presence({ talk, voice, nudges, userName, onOpenStream, onOpenAt
 }
 
 /** Stream: the day as a timeline, with the composer talking into now. */
-export function Stream({ talk, onOpenPresence, onSignOut }: { talk: Talk; onOpenPresence: () => void; onSignOut: () => void }) {
+export function Stream({ talk, onOpenPresence, onOpenSkills, onSignOut }: { talk: Talk; onOpenPresence: () => void; onOpenSkills: () => void; onSignOut: () => void }) {
   const list = useRef<FlatList<Row>>(null);
   const lastMessageKey = [...talk.rows].reverse().find((r) => r.kind === 'message')?.key;
 
@@ -405,6 +405,9 @@ export function Stream({ talk, onOpenPresence, onSignOut }: { talk: Talk; onOpen
           <Orb size={30} thinking={talk.busy} />
         </Pressable>
         <Text style={s.barTitle}>Your day</Text>
+        <Pressable onPress={onOpenSkills} style={s.ghost} accessibilityRole="button" accessibilityHint="Your skills: switch them on and off, export and import">
+          <Text style={s.ghostText}>Skills</Text>
+        </Pressable>
         <Pressable onPress={onSignOut} style={s.ghost} accessibilityRole="button">
           <Text style={s.ghostText}>Sign out</Text>
         </Pressable>
