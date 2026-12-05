@@ -8,6 +8,7 @@ import { Atlas } from './src/atlas';
 import { Presence, Stream } from './src/screens';
 import { Skills } from './src/skills';
 import { useNudges } from './src/nudges';
+import { KEEP, onNotificationTap, startNotifications, stopNotifications, TOKEN_KEY, URL_KEY } from './src/notify';
 import { useTalk } from './src/talk';
 import { useVoice } from './src/voice';
 
@@ -17,8 +18,6 @@ import { useVoice } from './src/voice';
 // React Native's own fetch cannot read a reply as it streams; Expo's can.
 const streamingFetch = expoFetch as unknown as typeof fetch;
 
-const URL_KEY = 'nef_server_url';
-const TOKEN_KEY = 'nef_token';
 const c = { bg: '#0c0913', panel: '#17111f', panel2: '#201829', line: '#32273f', text: '#f1e9dd', muted: '#a093ad', gold: '#dba94a', clay: '#d2644a', ok: '#6fcf97' };
 
 export default function App() {
@@ -44,6 +43,8 @@ export default function App() {
         token.current = savedToken;
         try {
           setUser(await createClient({ baseUrl: savedUrl, getToken: () => savedToken, fetch: streamingFetch }).me());
+          // Saved again so the background check can read them while the phone is locked (older builds kept them unlocked-only).
+          await Promise.all([SecureStore.setItemAsync(URL_KEY, savedUrl, KEEP), SecureStore.setItemAsync(TOKEN_KEY, savedToken, KEEP)]).catch(() => {});
         } catch {
           token.current = null;
         }
@@ -89,8 +90,8 @@ export default function App() {
       }
       const session = await client.login({ password });
       token.current = session.token;
-      await SecureStore.setItemAsync(URL_KEY, base);
-      await SecureStore.setItemAsync(TOKEN_KEY, session.token);
+      await SecureStore.setItemAsync(URL_KEY, base, KEEP);
+      await SecureStore.setItemAsync(TOKEN_KEY, session.token, KEEP);
       setServerUrl(base);
       setPassword('');
       setUser(session.user);
@@ -104,6 +105,7 @@ export default function App() {
   async function signOut() {
     await api.logout().catch(() => {});
     token.current = null;
+    await stopNotifications();
     await SecureStore.deleteItemAsync(TOKEN_KEY);
     setUser(null);
   }
@@ -154,6 +156,16 @@ function Home({ api, getToken, user, onSignOut }: { api: Client; getToken: () =>
   const reload = talk.reload;
   const nudges = useNudges(api, useCallback(() => void reload(), [reload]));
   const [lens, setLens] = useState<'presence' | 'stream' | 'atlas' | 'skills'>('presence');
+  // Phone notifications for briefs and reminders: ask once, and open the day when one for a brief is tapped.
+  useEffect(() => {
+    void startNotifications();
+    return onNotificationTap((messageId) => {
+      if (messageId) {
+        void reload();
+        setLens('stream');
+      }
+    });
+  }, [reload]);
   return (
     <>
       <StatusBar style="light" />
