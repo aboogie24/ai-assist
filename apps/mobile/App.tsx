@@ -56,22 +56,31 @@ export default function App() {
     setBusy(true);
     try {
       const typed = serverUrl.trim().replace(/\/+$/, '');
-      let base = /^https?:\/\//i.test(typed) ? typed : `http://${typed}`;
+      // With no http:// or https:// typed: a server at home (an IP address, localhost, a bare or .local name) is
+      // plain http; anything else is on the internet, where it is https and a phone refuses plain http.
+      const host = typed.replace(/^https?:\/\//i, '').split(/[/:]/)[0] ?? '';
+      const atHome = /^(\d{1,3}\.){3}\d{1,3}$/.test(host) || !host.includes('.') || /\.local$/i.test(host);
+      const roots = /^https?:\/\//i.test(typed) ? [typed] : atHome ? [`http://${typed}`] : [`https://${typed}`, `http://${typed}`];
       const connect = (baseUrl: string) => createClient({ baseUrl, getToken: () => token.current, fetch: streamingFetch });
-      let client = connect(base);
+      let base = '';
+      let client = connect(roots[0]!);
       let status;
-      try {
-        status = await client.authStatus();
-      } catch (err) {
-        // The web app's address (port 3000) works too: it forwards /api to the server.
-        if (!(err instanceof ApiError) || err.status !== 404) throw err;
-        base = `${base}/api`;
-        client = connect(base);
+      let failure: unknown;
+      // The web app's address works too: it forwards /api to the server.
+      for (const candidate of roots.flatMap((root) => [root, `${root}/api`])) {
         try {
+          client = connect(candidate);
           status = await client.authStatus();
-        } catch {
-          throw new ApiError(404, 'not_found', 'No Nefertiti server answered at that address. Try the API address, which ends in :4000.');
+          base = candidate;
+          break;
+        } catch (err) {
+          // Keep the most telling failure: a server that answered beats an address nothing answered at.
+          if (!(failure instanceof ApiError) || failure.status === 0 || failure.status === 404) failure = err;
         }
+      }
+      if (!status) {
+        if (failure instanceof ApiError && failure.status === 404) throw new ApiError(404, 'not_found', 'No Nefertiti server answered at that address. Check it, or try the API address, which ends in :4000.');
+        throw failure;
       }
       if (status.setupRequired) {
         setError('This server has no owner yet. Open the web app and set it up first.');
