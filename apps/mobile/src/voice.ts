@@ -127,15 +127,29 @@ export function useVoice(api: Client, getToken: () => string | null) {
         return;
       }
       await setAudioModeAsync({ allowsRecording: true, playsInSilentMode: true });
-      await recorder.prepareToRecordAsync();
-      if (!held.current) return;
+      try {
+        await recorder.prepareToRecordAsync();
+      } catch {
+        // Still prepared from a press that ended early. Android refuses to prepare twice, so let it go and try once more.
+        await recorder.stop().catch(() => {});
+        await recorder.prepareToRecordAsync();
+      }
+      if (!held.current) {
+        // The finger lifted while it was getting ready: a quick tap, or a tap on the "allow the microphone" prompt.
+        // Let the recorder go, or it stays prepared and every later press fails.
+        await recorder.stop().catch(() => {});
+        await setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true }).catch(() => {});
+        return;
+      }
       recorder.record();
       started.current = Date.now();
       setRecording(true);
-    } catch {
+    } catch (err) {
       held.current = false;
       setRecording(false);
-      setError('Could not start the microphone.');
+      // The phone's own reason is kept: without it this cannot be diagnosed from the screen.
+      const why = err instanceof Error && err.message ? ` (${err.message.slice(0, 120)})` : '';
+      setError(`Could not start the microphone.${why}`);
     }
   }, [recorder, stopPlaying, transcribing]);
 
