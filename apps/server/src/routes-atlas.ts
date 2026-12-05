@@ -183,7 +183,7 @@ export function atlasRoutes(app: FastifyInstance, ctx: Ctx) {
       .where(and(eq(entities.userId, userId), eq(entities.hidden, false)))
       .groupBy(entities.id);
     return rows
-      .map((r) => ({ id: r.e.id, name: r.e.name, kind: r.e.kind, factCount: Number(r.factCount), itemCount: Number(r.itemCount), ...(r.e.alwaysAllow ? { alwaysAllow: true } : {}), ...(r.e.aliases.length ? { aliases: r.e.aliases } : {}) }))
+      .map((r) => ({ id: r.e.id, name: r.e.name, kind: r.e.kind, factCount: Number(r.factCount), itemCount: Number(r.itemCount), ...(r.e.alwaysAllow ? { alwaysAllow: true } : {}), ...(r.e.aliases.length ? { aliases: r.e.aliases } : {}), ...(r.e.pinX !== null && r.e.pinY !== null ? { pin: { x: r.e.pinX, y: r.e.pinY } } : {}) }))
       // Something nothing mentions has no place on the map.
       .filter((n) => n.factCount + n.itemCount > 0)
       .sort((a, b) => b.factCount * 3 + b.itemCount - (a.factCount * 3 + a.itemCount))
@@ -317,6 +317,8 @@ export function atlasRoutes(app: FastifyInstance, ctx: Ctx) {
     // and taking something off the map withdraws it, so it cannot come back unseen later.
     const allow = patch.hidden ? false : patch.alwaysAllow;
     if (allow !== undefined && allow !== row.alwaysAllow) await db.update(entities).set({ alwaysAllow: allow }).where(eq(entities.id, row.id));
+    // Where it sits is how the owner likes to see the map, not a fact about the entry: saved on its own, nothing re-linked.
+    if (patch.pin !== undefined) await db.update(entities).set({ pinX: patch.pin?.x ?? null, pinY: patch.pin?.y ?? null }).where(eq(entities.id, row.id));
     if (patch.name && patch.name !== row.name) {
       if (!usableName(patch.name)) throw new HttpError(400, 'invalid_input', 'That name is too short or too generic to match safely.');
       const key = entityKey(patch.name);

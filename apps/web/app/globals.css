@@ -271,6 +271,9 @@ ol.steps code { overflow-wrap: anywhere; }
 .atlas-map .node text { font-size: calc(13px / var(--k, 1)); stroke-width: calc(3px / var(--k, 1)); }
 .atlas-map .node.me text { font-size: calc(15px / var(--k, 1)); }
 .atlas-map .edge.why { stroke: var(--text); }
+.atlas-map .node { cursor: grab; }
+.atlas-map .node.me { cursor: pointer; }
+.atlas-map .node.pinned circle { stroke: var(--line); }
 .atlas-map .edge-hit { stroke: transparent; stroke-width: 14; cursor: help; }
 .atlas-search { position: relative; }
 .atlas-search input { width: 190px; border-radius: 999px; padding: 6px 12px; }

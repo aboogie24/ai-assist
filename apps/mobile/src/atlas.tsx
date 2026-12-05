@@ -187,7 +187,25 @@ export function Atlas({
     ]).start();
   }, [picked, pos, tx, ty]);
 
-  const hand = useRef({ mode: 0, x: 0, y: 0, tx: 0, ty: 0, dist: 1, s: 1, cx: 0, cy: 0 });
+  const hand = useRef({ mode: 0, x: 0, y: 0, tx: 0, ty: 0, dist: 1, s: 1, cx: 0, cy: 0, lift: null as string | null });
+  /** A circle held down long enough to be picked up: the next drag moves it, not the map. */
+  const lift = useRef<{ id: string; out: number } | null>(null);
+  const [lifted, setLifted] = useState<string | null>(null);
+  /** Where the circle being moved is right now. */
+  const [moved, setMoved] = useState<{ id: string; x: number; y: number } | null>(null);
+  const movedRef = useRef(moved);
+  movedRef.current = moved;
+  const drop = useRef<(id: string, x: number, y: number) => void>(() => {});
+  drop.current = (id, x, y) => {
+    // Kept where it was dropped, here and on the server, so it is there on every device.
+    const pin = { x: clamp(x / W, 0.04, 0.96), y: clamp(y / H, 0.06, 0.94) };
+    setData((d) => (d ? { ...d, nodes: d.nodes.map((n) => (n.id === id ? { ...n, pin } : n)) } : d));
+    setMoved(null);
+    api.updateEntity(id, { pin }).catch((err) => {
+      setError(errorText(err));
+      void load();
+    });
+  };
   const pan = useMemo(() => {
     const wants = (touches: number, dx: number, dy: number) => touches >= 2 || Math.abs(dx) + Math.abs(dy) > 8;
     return PanResponder.create({
@@ -195,6 +213,10 @@ export function Atlas({
       // Taken from a circle under the finger too, once the finger moves: that is a drag, not a tap.
       onMoveShouldSetPanResponderCapture: (e, g) => wants(e.nativeEvent.touches.length, g.dx, g.dy),
       onPanResponderGrant: () => {
+        const l = lift.current;
+        // Still held, or let go of only because this drag took the touch over.
+        hand.current.lift = l && (!l.out || Date.now() - l.out < 200) ? l.id : null;
+        lift.current = null;
         hand.current.mode = 0;
       },
       onPanResponderMove: (e) => {
@@ -213,6 +235,10 @@ export function Atlas({
           v.s = clamp((h.s * dist) / h.dist, b.fit * 0.5, MAX_ZOOM);
           v.tx = mx - W / 2 - h.cx * v.s;
           v.ty = my - H / 2 - h.cy * v.s;
+        } else if (t.length === 1 && h.lift) {
+          h.mode = 3;
+          setMoved({ id: h.lift, x: (t[0]!.pageX - b.x - v.tx - W / 2) / v.s + W / 2, y: (t[0]!.pageY - b.y - v.ty - H / 2) / v.s + H / 2 });
+          return;
         } else if (t.length === 1) {
           if (h.mode !== 1) Object.assign(h, { mode: 1, x: t[0]!.pageX, y: t[0]!.pageY, tx: v.tx, ty: v.ty });
           v.tx = h.tx + t[0]!.pageX - h.x;
@@ -221,13 +247,20 @@ export function Atlas({
         apply();
       },
       onPanResponderRelease: () => {
-        hand.current.mode = 0;
+        const m = movedRef.current;
+        if (hand.current.lift && m) drop.current(m.id, m.x, m.y);
+        Object.assign(hand.current, { mode: 0, lift: null });
+        setLifted(null);
       },
       onPanResponderTerminate: () => {
-        hand.current.mode = 0;
+        Object.assign(hand.current, { mode: 0, lift: null });
+        setMoved(null);
+        setLifted(null);
       },
     });
   }, [apply]);
+
+  const at = (id: string) => (moved?.id === id ? moved : pos.get(id)!);
 
   // ---------- changes ----------
 
@@ -363,8 +396,8 @@ export function Atlas({
           {map?.edges
             .filter((e) => visible.has(e.a) && visible.has(e.b))
             .map((e) => {
-              const a = pos.get(e.a)!;
-              const b = pos.get(e.b)!;
+              const a = at(e.a);
+              const b = at(e.b);
               const len = Math.hypot(b.x - a.x, b.y - a.y);
               const thick = Math.min(5, 0.8 + e.weight * 0.6);
               const lit = picked !== null && (e.a === picked || e.b === picked);
@@ -395,7 +428,7 @@ export function Atlas({
           {map?.nodes
             .filter((n) => visible.has(n.id))
             .map((n) => {
-              const p = pos.get(n.id)!;
+              const p = at(n.id);
               const r = atlasNodeSize(n);
               const dim = picked !== null && picked !== n.id && !near.has(n.id);
               const named = !crowded || close || n.me || picked === n.id || (picked !== null && near.has(n.id)) || r >= 17;
@@ -404,10 +437,23 @@ export function Atlas({
                   <Pressable
                     hitSlop={Math.max(4, 22 - r)}
                     onPress={() => setPicked(n.id)}
+                    onLongPress={
+                      n.me || focus
+                        ? undefined
+                        : () => {
+                            lift.current = { id: n.id, out: 0 };
+                            setLifted(n.id);
+                          }
+                    }
+                    delayLongPress={280}
+                    onPressOut={() => {
+                      if (lift.current) lift.current.out = Date.now();
+                      if (hand.current.mode !== 3) setLifted(null);
+                    }}
                     accessibilityRole="button"
                     accessibilityLabel={n.me ? `You, ${n.factCount} memories about you` : `${n.name}, ${n.kind}, ${n.factCount} memories, ${n.itemCount} items`}
                     accessibilityState={{ selected: picked === n.id }}
-                    style={[s.dot, { width: r * 2, height: r * 2, borderRadius: r, backgroundColor: TONE[n.kind] }, n.me && s.dotMe, picked === n.id && s.dotPicked]}
+                    style={[s.dot, { width: r * 2, height: r * 2, borderRadius: r, backgroundColor: TONE[n.kind] }, n.me && s.dotMe, picked === n.id && s.dotPicked, lifted === n.id && s.dotLifted]}
                   />
                   {named ? (
                     <Text style={[s.nodeText, n.me && s.nodeTextMe]} numberOfLines={1} pointerEvents="none">
@@ -510,6 +556,11 @@ export function Atlas({
                 <Pressable style={[s.chip, focus && s.chipGold]} onPress={() => setFocus((f) => !f)} accessibilityRole="button" accessibilityState={{ selected: focus }} accessibilityHint="Shows only this and what it is connected to">
                   <Text style={[s.chipText, focus && s.chipGoldText]}>{focus ? 'Focused · show all' : 'Focus'}</Text>
                 </Pressable>
+                {names.get(detail.node.id)?.pin ? (
+                  <Pressable style={s.chip} onPress={() => void change({ pin: null })} accessibilityRole="button" accessibilityHint="Lets the map place this again">
+                    <Text style={s.chipText}>Moved by you · put back</Text>
+                  </Pressable>
+                ) : null}
                 {detail.node.me ? null : (
                   <Pressable style={[s.chip, merging !== null && s.chipGold]} onPress={() => setMerging((m) => (m === null ? '' : null))} accessibilityRole="button" accessibilityState={{ expanded: merging !== null }}>
                     <Text style={[s.chipText, merging !== null && s.chipGoldText]}>Same as…</Text>
@@ -662,6 +713,7 @@ const s = StyleSheet.create({
   nodeTextMe: { fontSize: 15, fontWeight: '600' },
   chipMe: { backgroundColor: c.text, borderColor: c.gold },
   dotPicked: { borderColor: c.text, borderWidth: 3 },
+  dotLifted: { borderColor: c.gold, borderWidth: 3, transform: [{ scale: 1.25 }] },
   nodeText: { color: c.text, fontSize: 13, marginTop: 2, textShadowColor: c.bg, textShadowRadius: 3 },
   sheet: { position: 'absolute', left: 0, right: 0, bottom: 0, maxHeight: '48%', backgroundColor: c.panel, borderTopColor: c.line, borderTopWidth: 1, borderTopLeftRadius: 18, borderTopRightRadius: 18 },
   sheetBody: { padding: 16, paddingBottom: 34, gap: 9 },

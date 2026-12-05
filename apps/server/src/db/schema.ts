@@ -275,6 +275,9 @@ export const entities = pgTable(
     alwaysAllow: boolean('always_allow').notNull().default(false),
     // Ids of entities the owner said are a different thing, so the pair is not offered as a duplicate again.
     distinctFrom: jsonb('distinct_from').$type<string[]>().notNull().default([]),
+    // Where the owner put it on the map, as a share of the map's width and height. Null: the layout decides.
+    pinX: doublePrecision('pin_x'),
+    pinY: doublePrecision('pin_y'),
     createdAt: createdAt(),
   },
   (t) => [uniqueIndex('entities_key_idx').on(t.userId, t.key)],

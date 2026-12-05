@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { likelyDuplicates, mergedAliases, buildMatcher, coOccurrence, entitiesPrompt, entityKey, guessKind, isAboutOwner, namesInMemories, ownerEdges, peopleFromSources, personName, sameNameish, standingAllowance, topicsNamed, usableName } from './atlas.ts';
-import { focusAtlas, searchAtlas } from '@ai-assist/core';
+import { focusAtlas, layoutAtlas, relaxAtlas, searchAtlas } from '@ai-assist/core';
 
 test('entityKey ignores case and punctuation; usableName rejects short and generic names', () => {
   assert.equal(entityKey('  Dana  Reyes! '), 'dana reyes');
@@ -203,4 +203,24 @@ test('focusAtlas keeps one place, what is joined to it, and the lines among thos
   const focused = focusAtlas(map, 'a');
   assert.deepEqual(focused.nodes.map((x) => x.id), ['a', 'b', 'c']);
   assert.equal(focused.edges.length, 3);
+});
+
+test('layoutAtlas keeps an entry where the owner put it, except on a focused map', () => {
+  const n = (id: string, extra: object = {}) => ({ id, name: id, kind: 'person' as const, factCount: 1, itemCount: 0, ...extra });
+  const map = { nodes: [n('me', { me: true }), n('a', { pin: { x: 0.25, y: 0.75 } }), n('b')], edges: [{ a: 'me', b: 'a', weight: 1 }, { a: 'a', b: 'b', weight: 1 }] };
+  const whole = layoutAtlas(map, 1000, 600);
+  assert.deepEqual(whole.get('a'), { x: 250, y: 450 });
+  assert.deepEqual(whole.get('me'), { x: 500, y: 300 });
+  const focused = layoutAtlas(map, 1000, 600, 'b');
+  assert.deepEqual(focused.get('b'), { x: 500, y: 300 });
+  assert.notDeepEqual(focused.get('a'), { x: 250, y: 450 });
+});
+
+test('relaxAtlas pulls a neighbour toward an entry held somewhere else', () => {
+  const n = (id: string) => ({ id, name: id, kind: 'person' as const, factCount: 1, itemCount: 0 });
+  const map = { nodes: [n('a'), n('b')], edges: [{ a: 'a', b: 'b', weight: 3 }] };
+  const pos = new Map([['a', { x: 900, y: 300 }], ['b', { x: 200, y: 300 }]]);
+  for (let i = 0; i < 30; i++) relaxAtlas(map, pos, 1000, 600, new Set(['a']), 6);
+  assert.deepEqual(pos.get('a'), { x: 900, y: 300 });
+  assert.ok(pos.get('b')!.x > 300);
 });

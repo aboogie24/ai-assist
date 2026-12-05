@@ -1,6 +1,6 @@
 'use client';
 
-import { atlasNodeSize, focusAtlas, layoutAtlas, ME_ID, searchAtlas, type Atlas as AtlasData, type Connection, type EntityDetail, type EntityKind } from '@ai-assist/core';
+import { atlasFixed, atlasNodeSize, focusAtlas, layoutAtlas, ME_ID, relaxAtlas, searchAtlas, type Atlas as AtlasData, type Connection, type EntityDetail, type EntityKind } from '@ai-assist/core';
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type PointerEvent as ReactPointerEvent } from 'react';
 import { api, errorText } from './api';
 import { InferenceLine } from './inferences';
@@ -38,6 +38,11 @@ export function Atlas({ active, onTalk, onReview }: { active: boolean; onTalk: (
   const drag = useRef<{ id: number; px: number; py: number; x: number; y: number; moved: boolean } | null>(null);
   /** A drag that ended on the background is not a click to close the panel. */
   const dragged = useRef(false);
+  /** Where everything is drawn right now: it glides toward the layout, and follows a circle being dragged. */
+  const live = useRef(new Map<string, { x: number; y: number }>());
+  /** The circle under the pointer, and what must not move while it is dragged. */
+  const held = useRef<{ id: string; pointer: number; px: number; py: number; moved: boolean; fixed: Set<string> } | null>(null);
+  const [, redraw] = useState(0);
 
   const load = useCallback(async () => {
     try {
@@ -91,6 +96,44 @@ export function Atlas({ active, onTalk, onReview }: { active: boolean; onTalk: (
   const dupes = useMemo(() => (data?.duplicates ?? []).filter((d) => names.has(d.a) && names.has(d.b)), [data, names]);
   // A crowded map names only the bigger circles until you zoom in; what is picked and its neighbours are always named.
   const crowded = visible.size > 40;
+
+  // The map is alive: each frame everything eases toward where the layout wants it, and while a circle is being
+  // dragged the layout keeps running around it, so what it is joined to is pulled along.
+  useEffect(() => {
+    if (!active || !map) return;
+    let frame = 0;
+    const tick = () => {
+      const now = live.current;
+      let changed = false;
+      for (const id of now.keys()) if (!pos.has(id)) now.delete(id);
+      for (const [id, to] of pos) {
+        if (!now.has(id)) {
+          now.set(id, { ...to });
+          changed = true;
+        }
+      }
+      const h = held.current;
+      if (h?.moved) {
+        relaxAtlas(map, now, W, H, h.fixed, 5);
+        changed = true;
+      } else {
+        for (const [id, to] of pos) {
+          const p = now.get(id)!;
+          const dx = to.x - p.x;
+          const dy = to.y - p.y;
+          if (Math.abs(dx) + Math.abs(dy) < 0.4) continue;
+          p.x += dx * 0.18;
+          p.y += dy * 0.18;
+          changed = true;
+        }
+      }
+      if (changed) redraw((n) => n + 1);
+      frame = requestAnimationFrame(tick);
+    };
+    frame = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(frame);
+  }, [active, map, pos]);
+  const at = (id: string) => live.current.get(id) ?? pos.get(id)!;
 
   // A focused map always starts whole; leaving focus goes back to the whole map too.
   useEffect(() => setView(WHOLE), [focus, focus ? picked : null]);
@@ -146,7 +189,42 @@ export function Atlas({ active, onTalk, onReview }: { active: boolean; onTalk: (
     drag.current = { id: e.pointerId, px: p.x, py: p.y, x: view.x, y: view.y, moved: false };
     dragged.current = false;
   }
+  /** Picks up a circle. On a focused map nothing is moved: that picture is laid out for one entry, not kept. */
+  function onNodeDown(e: ReactPointerEvent<SVGGElement>, id: string, me: boolean) {
+    if (e.button !== 0) return;
+    // Starting on a circle never moves the whole map.
+    e.stopPropagation();
+    dragged.current = false;
+    if (focus || me || !map) return;
+    const p = toMap(e.clientX, e.clientY);
+    const fixed = atlasFixed(map, W, H, undefined, new Map(live.current));
+    fixed.add(id);
+    held.current = { id, pointer: e.pointerId, px: p.x, py: p.y, moved: false, fixed };
+  }
+
+  /** Keeps a circle where it was dropped, here and on the server, so it is there on every device. */
+  async function pinAt(id: string, x: number, y: number) {
+    const pin = { x: clamp(x / W, 0.04, 0.96), y: clamp(y / H, 0.06, 0.94) };
+    setData((d) => (d ? { ...d, nodes: d.nodes.map((n) => (n.id === id ? { ...n, pin } : n)) } : d));
+    try {
+      await api.updateEntity(id, { pin });
+    } catch (err) {
+      setError(errorText(err));
+      await load();
+    }
+  }
+
   function onPointerMove(e: ReactPointerEvent<SVGSVGElement>) {
+    const h = held.current;
+    if (h && h.pointer === e.pointerId) {
+      const p = toMap(e.clientX, e.clientY);
+      if (!h.moved && Math.abs(p.x - h.px) + Math.abs(p.y - h.py) < 6) return;
+      if (!h.moved) e.currentTarget.setPointerCapture(e.pointerId);
+      h.moved = true;
+      dragged.current = true;
+      live.current.set(h.id, { x: (p.x - view.x) / view.k, y: (p.y - view.y) / view.k });
+      return;
+    }
     const d = drag.current;
     if (!d || d.id !== e.pointerId) return;
     const p = toMap(e.clientX, e.clientY);
@@ -157,7 +235,11 @@ export function Atlas({ active, onTalk, onReview }: { active: boolean; onTalk: (
     setView((v) => ({ ...v, x: d.x + p.x - d.px, y: d.y + p.y - d.py }));
   }
   function onPointerUp() {
+    const h = held.current;
+    held.current = null;
     drag.current = null;
+    const p = h?.moved ? live.current.get(h.id) : undefined;
+    if (h && p) void pinAt(h.id, p.x, p.y);
   }
 
   async function merge(id: string, into: string) {
@@ -222,7 +304,7 @@ export function Atlas({ active, onTalk, onReview }: { active: boolean; onTalk: (
         <div>
           <h1>Atlas</h1>
           <p className="hint">
-            The people, projects and topics in what you have told me and what I can read. The map is drawn on your server; private notes and mail are linked here without being sent anywhere.
+            The people, projects and topics in what you have told me and what I can read. The map is drawn on your server; private notes and mail are linked here without being sent anywhere. Drag a circle to move it; it stays where you put it.
           </p>
         </div>
         <div className="chips">
@@ -338,8 +420,8 @@ export function Atlas({ active, onTalk, onReview }: { active: boolean; onTalk: (
           {map?.edges
             .filter((e) => visible.has(e.a) && visible.has(e.b))
             .map((e) => {
-              const a = pos.get(e.a)!;
-              const b = pos.get(e.b)!;
+              const a = at(e.a);
+              const b = at(e.b);
               const lit = picked && (e.a === picked || e.b === picked);
               const other = e.a === picked ? e.b : e.a;
               return (
@@ -368,14 +450,15 @@ export function Atlas({ active, onTalk, onReview }: { active: boolean; onTalk: (
           {map?.nodes
             .filter((n) => visible.has(n.id))
             .map((n) => {
-              const p = pos.get(n.id)!;
+              const p = at(n.id);
               const r = size(n);
               const dim = picked && picked !== n.id && !near.has(n.id);
               const named = !crowded || n.me || picked === n.id || (picked !== null && near.has(n.id)) || r * view.k >= 17;
               return (
                 <g
                   key={n.id}
-                  className={`node ${n.me ? 'me' : `kind-${n.kind}`}${picked === n.id ? ' picked' : ''}${dim ? ' dim' : ''}`}
+                  className={`node ${n.me ? 'me' : `kind-${n.kind}`}${picked === n.id ? ' picked' : ''}${dim ? ' dim' : ''}${n.pin && !focus ? ' pinned' : ''}`}
+                  onPointerDown={(e) => onNodeDown(e, n.id, Boolean(n.me))}
                   transform={`translate(${p.x} ${p.y})`}
                   tabIndex={0}
                   role="button"
@@ -445,6 +528,11 @@ export function Atlas({ active, onTalk, onReview }: { active: boolean; onTalk: (
                   <button className={`chip ${focus ? 'on' : ''}`} aria-pressed={focus} onClick={() => setFocus((f) => !f)} title="Show only this and what it is connected to">
                     {focus ? 'Focused · show all' : 'Focus'}
                   </button>
+                  {names.get(detail.node.id)?.pin ? (
+                    <button className="chip" onClick={() => void change({ pin: null })} title="Let the map place this again">
+                      Moved by you · put back
+                    </button>
+                  ) : null}
                   {detail.node.me ? null : (
                     <button className={`chip ${merging ? 'on' : ''}`} aria-expanded={merging} onClick={() => setMerging((m) => !m)}>
                       Same as…
