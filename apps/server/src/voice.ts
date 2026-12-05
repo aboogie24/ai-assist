@@ -8,9 +8,85 @@ export interface SpeechProvider {
   /** Turns recorded speech into text. `seconds` is the audio length the provider billed for. */
   transcribe(audio: Buffer, name: string, mime: string): Promise<{ text: string; seconds: number }>;
   /** Turns text into audio in the given voice. `speed` is 1 for the voice's own pace. */
-  speak(text: string, voiceId: string, speed?: number): Promise<{ audio: Buffer; mime: string }>;
+  speak(text: string, voiceId: string, speed?: number): Promise<GrowingAudio>;
   /** The licensed stock voices on the account. */
   voices(): Promise<Voice[]>;
+}
+
+/**
+ * Audio that may still be arriving from the speech provider. It is handed on as soon as the provider has agreed to
+ * make it, so a player can start on the first sound instead of waiting for the last. What has arrived is kept, so it
+ * can be read from the start more than once, by a player that asks again or asks for a byte range later.
+ */
+export class GrowingAudio {
+  private chunks: Buffer[] = [];
+  private waiting: (() => void)[] = [];
+  private joined: Buffer | null = null;
+  size = 0;
+  done = false;
+  failed: unknown = null;
+
+  constructor(
+    public mime: string,
+    source?: AsyncIterable<Uint8Array>,
+  ) {
+    if (source) void this.fill(source);
+    else this.done = true;
+  }
+
+  static whole(audio: Buffer, mime: string): GrowingAudio {
+    const a = new GrowingAudio(mime);
+    a.chunks = [audio];
+    a.size = audio.length;
+    return a;
+  }
+
+  private async fill(source: AsyncIterable<Uint8Array>) {
+    try {
+      for await (const chunk of source) {
+        if (!chunk.length) continue;
+        this.chunks.push(Buffer.from(chunk));
+        this.size += chunk.length;
+        this.wake();
+      }
+    } catch (err) {
+      this.failed = err instanceof SpeechError ? err : new SpeechError(0, 'The audio stopped arriving.');
+    }
+    this.done = true;
+    this.wake();
+  }
+
+  private wake() {
+    for (const go of this.waiting.splice(0)) go();
+  }
+
+  private more(): Promise<void> {
+    return new Promise((go) => this.waiting.push(go));
+  }
+
+  /** Everything, once it has all arrived. Rejects if the provider failed part-way. */
+  async whole(): Promise<Buffer> {
+    while (!this.done) await this.more();
+    if (this.failed) throw this.failed;
+    return (this.joined ??= Buffer.concat(this.chunks));
+  }
+
+  /** At least `bytes` from the start, or everything if there is less. Rejects only if nothing can be given. */
+  async head(bytes: number): Promise<Buffer> {
+    while (!this.done && this.size < bytes) await this.more();
+    if (this.failed && this.size === 0) throw this.failed;
+    return Buffer.concat(this.chunks).subarray(0, bytes);
+  }
+
+  /** From the first byte, as it arrives. Ends when the audio does, and throws if the provider failed part-way. */
+  async *read(): AsyncGenerator<Buffer> {
+    for (let i = 0; ; ) {
+      while (i < this.chunks.length) yield this.chunks[i++]!;
+      if (this.done) break;
+      await this.more();
+    }
+    if (this.failed) throw this.failed;
+  }
 }
 
 /** Thrown when the speech provider refuses or fails. `status` is its HTTP status (0 when unreachable). */
@@ -205,7 +281,8 @@ export function createElevenLabs(opts: { apiKey: string; sttModel: string; ttsMo
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ text, model_id: opts.ttsModel, ...(speed === 1 ? {} : { voice_settings: { speed } }) }),
       });
-      return { audio: Buffer.from(await res.arrayBuffer()), mime: 'audio/mpeg' };
+      // The answer is handed on as it arrives: ElevenLabs sends the start of the audio well before the end.
+      return new GrowingAudio('audio/mpeg', res.body ? (res.body as unknown as AsyncIterable<Uint8Array>) : undefined);
     },
 
     async voices() {
@@ -274,7 +351,7 @@ export function createMockSpeech(): SpeechProvider {
     },
     // A longer stretch gives a longer tone, and a faster voice a shorter one.
     async speak(text, _voiceId, speed = 1) {
-      return { audio: tone(Math.min(3, 0.3 + text.length * 0.012) / speed), mime: 'audio/wav' };
+      return GrowingAudio.whole(tone(Math.min(3, 0.3 + text.length * 0.012) / speed), 'audio/wav');
     },
     async voices() {
       return [

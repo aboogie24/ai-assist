@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { byteRange, createElevenLabs, speakable, speakCostUsd, SpeechError, transcribeCostUsd, speechCutter } from './voice.ts';
+import { byteRange, createElevenLabs, GrowingAudio, speakable, speakCostUsd, SpeechError, transcribeCostUsd, speechCutter } from './voice.ts';
 
 test('speakable strips markdown, code and links', () => {
   const out = speakable('## Plan\n\n- **Call** [Dana](https://x.test/a) at `noon`\n- See https://example.com/long\n\n```js\nlet a = 1;\n```');
@@ -66,7 +66,7 @@ test('elevenlabs client sends the documented requests and lists only stock and l
   assert.equal((seen[0]!.init.body as FormData).get('model_id'), 'scribe_v3');
 
   const said = await el.speak('Hi', 'voice1');
-  assert.equal(said.audio.length, 3);
+  assert.equal((await said.whole()).length, 3);
   assert.equal(seen[1]!.url, 'https://api.elevenlabs.io/v1/text-to-speech/voice1/stream?output_format=mp3_44100_128');
   assert.deepEqual(JSON.parse(seen[1]!.init.body as string), { text: 'Hi', model_id: 'eleven_flash_v2_5' });
 
@@ -127,4 +127,63 @@ test('ElevenLabs is sent a speed only when it is not the normal one', async () =
   await speech.speak('Hello.', 'v1', 1.15);
   assert.equal(bodies[0].voice_settings, undefined);
   assert.deepEqual(bodies[1].voice_settings, { speed: 1.15 });
+});
+
+/** A source that gives a chunk each time `next` is called, so a test decides when audio "arrives". */
+function slowSource() {
+  const gates: (() => void)[] = [];
+  const chunks = ['one', 'two', 'three'];
+  async function* source() {
+    for (const c of chunks) {
+      await new Promise<void>((go) => gates.push(go));
+      yield new TextEncoder().encode(c);
+    }
+  }
+  return { source: source(), next: async () => (gates.shift()?.(), await new Promise((r) => setImmediate(r))) };
+}
+
+test('growing audio is readable from the first chunk, before the last has arrived', async () => {
+  const { source, next } = slowSource();
+  const audio = new GrowingAudio('audio/mpeg', source);
+  const got: string[] = [];
+  const reading = (async () => {
+    for await (const chunk of audio.read()) got.push(chunk.toString());
+  })();
+  await next();
+  assert.deepEqual(got, ['one']);
+  assert.equal(audio.done, false);
+  assert.equal((await audio.head(1)).toString(), 'o');
+  await next();
+  await next();
+  await next();
+  await reading;
+  assert.deepEqual(got, ['one', 'two', 'three']);
+  assert.equal(audio.done, true);
+  assert.equal((await audio.whole()).toString(), 'onetwothree');
+  // A second reader, after the end, still gets it all from the start.
+  const again: string[] = [];
+  for await (const chunk of audio.read()) again.push(chunk.toString());
+  assert.equal(again.join(''), 'onetwothree');
+});
+
+test('growing audio that breaks off tells its readers, and keeps nothing as whole', async () => {
+  async function* broken() {
+    yield new TextEncoder().encode('start');
+    throw new Error('socket closed');
+  }
+  const audio = new GrowingAudio('audio/mpeg', broken());
+  const got: string[] = [];
+  await assert.rejects(async () => {
+    for await (const chunk of audio.read()) got.push(chunk.toString());
+  }, SpeechError);
+  assert.deepEqual(got, ['start']);
+  await assert.rejects(audio.whole(), SpeechError);
+  // The first byte did arrive, so a check for "is there audio" still passes.
+  assert.equal((await audio.head(1)).toString(), 's');
+});
+
+test('audio made in one piece is complete at once', async () => {
+  const audio = GrowingAudio.whole(Buffer.from('abc'), 'audio/wav');
+  assert.equal(audio.done, true);
+  assert.equal((await audio.whole()).toString(), 'abc');
 });

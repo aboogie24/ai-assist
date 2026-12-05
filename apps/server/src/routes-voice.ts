@@ -2,11 +2,12 @@ import { VoiceChoice, VoiceSpeed, type Transcript, type Voice, type VoiceStatus 
 import { randomUUID } from 'node:crypto';
 import { and, eq } from 'drizzle-orm';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
+import { Readable } from 'node:stream';
 import { conversations, messages, modelCalls, users } from './db/schema.ts';
 import { HttpError, type Ctx, type UserRow } from './http.ts';
 import { redact } from './memory.ts';
 import { monthSpendUsd } from './store.ts';
-import { byteRange, speakable, speakCostUsd, speechCutter, SpeechError, transcribeCostUsd } from './voice.ts';
+import { byteRange, GrowingAudio, speakable, speakCostUsd, speechCutter, SpeechError, transcribeCostUsd } from './voice.ts';
 
 const isUuid = (s: string) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(s);
 const MAX_AUDIO_BYTES = 20 * 1024 * 1024;
@@ -14,16 +15,15 @@ const CACHE_ITEMS = 12;
 const CACHE_MS = 10 * 60_000;
 const VOICES_MS = 5 * 60_000;
 const PART_ITEMS = 80;
-type Audio = { audio: Buffer; mime: string };
 
 export function voiceRoutes(app: FastifyInstance, ctx: Ctx) {
   const { db, env, speech } = ctx;
 
   // Spoken replies are kept in memory for a few minutes only, so that a player asking for the same
   // audio in pieces (byte ranges) does not pay for it again. Nothing is written to disk.
-  const spoken = new Map<string, { audio: Buffer; mime: string; at: number }>();
+  const spoken = new Map<string, { audio: GrowingAudio; at: number }>();
   // Stretches of a reply being read aloud while it is written. Each is asked for once, by the owner it was made for.
-  const parts = new Map<string, { userId: string; audio: Promise<Audio>; at: number }>();
+  const parts = new Map<string, { userId: string; audio: Promise<GrowingAudio>; at: number }>();
   let voiceList: { at: number; voices: Voice[] } | null = null;
 
   function need() {
@@ -50,19 +50,46 @@ export function voiceRoutes(app: FastifyInstance, ctx: Ctx) {
   const voiceOf = (user: UserRow) => user.voiceId ?? env.voiceId;
   const status = (user: UserRow): VoiceStatus => ({ provider: speech?.name ?? null, voiceId: speech ? voiceOf(user) : null, speed: user.voiceSpeed });
 
-  /** Sends audio whole, or the byte range a player asked for. */
-  function sendAudio(req: FastifyRequest, reply: FastifyReply, hit: Audio) {
-    const size = hit.audio.length;
-    const range = byteRange(req.headers.range, size);
+  /**
+   * Sends audio. Once it has all arrived: whole, or the byte range a player asked for. While it is still arriving:
+   * from the start, as it comes, with no length given, so the player starts on the first sound.
+   */
+  async function sendAudio(req: FastifyRequest, reply: FastifyReply, hit: GrowingAudio) {
     reply.header('content-type', hit.mime);
-    reply.header('accept-ranges', 'bytes');
     reply.header('cache-control', 'private, no-store');
+    if (!hit.done) {
+      // The apps ask for the first byte to learn whether the audio can be had at all, before handing the address
+      // to a player. That is answered as soon as there is a first byte.
+      if (req.headers.range?.trim() === 'bytes=0-0') {
+        let first: Buffer;
+        try {
+          first = await hit.head(1);
+        } catch (err) {
+          fail(err);
+        }
+        reply.status(206);
+        reply.header('content-range', 'bytes 0-0/*');
+        return reply.send(first);
+      }
+      // Any other range is not honoured yet: the length is not known. A player given everything from the start
+      // plays it as it comes.
+      reply.header('accept-ranges', 'none');
+      return reply.send(Readable.from(hit.read()));
+    }
+    let audio: Buffer;
+    try {
+      audio = await hit.whole();
+    } catch (err) {
+      fail(err);
+    }
+    const range = byteRange(req.headers.range, audio.length);
+    reply.header('accept-ranges', 'bytes');
     if (range) {
       reply.status(206);
-      reply.header('content-range', `bytes ${range.start}-${range.end}/${size}`);
-      return reply.send(hit.audio.subarray(range.start, range.end + 1));
+      reply.header('content-range', `bytes ${range.start}-${range.end}/${audio.length}`);
+      return reply.send(audio.subarray(range.start, range.end + 1));
     }
-    return reply.send(hit.audio);
+    return reply.send(audio);
   }
 
   // Reading a reply aloud while it is written: each stretch is sent to the speech provider as soon as it
@@ -83,8 +110,9 @@ export function voiceRoutes(app: FastifyInstance, ctx: Ctx) {
             await ledger(user, 'speak', provider.ttsModel, speakCostUsd(provider.ttsModel, text.length));
             return made;
           });
-          // A failed stretch must not stop the ones after it, and is reported when the page asks for it.
-          line = audio.catch(() => undefined);
+          // One stretch is made at a time: the next is asked for when this one has all arrived. A failed stretch
+          // must not stop the ones after it, and is reported when the page asks for it.
+          line = audio.then((a) => a.whole()).catch(() => undefined);
           const id = randomUUID();
           parts.set(id, { userId: user.id, audio, at: Date.now() });
           for (const [old, part] of parts) {
@@ -102,7 +130,7 @@ export function voiceRoutes(app: FastifyInstance, ctx: Ctx) {
     const user = await ctx.requireUser(req);
     const part = isUuid(req.params.id) ? parts.get(req.params.id) : undefined;
     if (!part || part.userId !== user.id || Date.now() - part.at > CACHE_MS) throw new HttpError(404, 'not_found', 'That audio is gone.');
-    let made: Audio;
+    let made: GrowingAudio;
     try {
       made = await part.audio;
     } catch (err) {
@@ -195,21 +223,23 @@ export function voiceRoutes(app: FastifyInstance, ctx: Ctx) {
       const text = speakable(row.m.content);
       if (!text) throw new HttpError(400, 'invalid_input', 'There is nothing to say in that reply.');
       if (await overBudget(user)) throw new HttpError(402, 'over_budget', 'This month’s budget is spent, so voice is off.');
-      let made: Audio;
+      let made: GrowingAudio;
       try {
         made = await provider.speak(text, voiceId, user.voiceSpeed);
       } catch (err) {
         fail(err);
       }
       await ledger(user, 'speak', provider.ttsModel, speakCostUsd(provider.ttsModel, text.length));
-      hit = { ...made, at: Date.now() };
+      hit = { audio: made, at: Date.now() };
       spoken.set(key, hit);
+      // Audio that broke off part-way is not kept: the next request asks for it again.
+      made.whole().catch(() => spoken.get(key) === hit && spoken.delete(key));
       for (const old of spoken.keys()) {
         if (spoken.size <= CACHE_ITEMS) break;
         spoken.delete(old);
       }
     }
 
-    return sendAudio(req, reply, hit);
+    return sendAudio(req, reply, hit.audio);
   });
 }
