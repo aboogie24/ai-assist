@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Animated, Easing, FlatList, KeyboardAvoidingView, Linking, PanResponder, Platform, Pressable, ScrollView, StatusBar as RNStatusBar, StyleSheet, Text, TextInput, View } from 'react-native';
 import { Formatted } from './formatted';
 import type { NudgeControls } from './nudges';
@@ -33,13 +33,14 @@ export function Orb({ size, thinking, listening = false }: { size: number; think
     return () => loop.stop();
   }, [scale, thinking]);
   return (
-    <Animated.View style={[s.orb, listening && s.orbListening, { width: size, height: size, borderRadius: size / 2, transform: [{ scale }] }]}>
+    <Animated.View style={[s.orb, listening && s.orbListening, { width: size, height: size, borderRadius: size / 2, shadowRadius: Math.min(28, size * 0.3), transform: [{ scale }] }]}>
       <View style={[s.orbCore, { width: size * 0.42, height: size * 0.42, borderRadius: size * 0.21, top: size * 0.14, left: size * 0.16 }]} />
     </Animated.View>
   );
 }
 
-export function Composer({ placeholder, busy, onSend }: { placeholder: string; busy: boolean; onSend: (text: string) => boolean }) {
+/** `talkButton`, when given, stands where Send does until something is typed: the thumb's place is for talking first. */
+export function Composer({ placeholder, busy, onSend, talkButton }: { placeholder: string; busy: boolean; onSend: (text: string) => boolean; talkButton?: ReactNode }) {
   const [draft, setDraft] = useState('');
   const send = () => {
     if (onSend(draft)) setDraft('');
@@ -55,9 +56,13 @@ export function Composer({ placeholder, busy, onSend }: { placeholder: string; b
         multiline
         accessibilityLabel="Message"
       />
-      <Pressable style={[s.send, (busy || !draft.trim()) && s.dim]} onPress={send} disabled={busy || !draft.trim()} accessibilityRole="button" accessibilityLabel="Send">
-        <Text style={s.sendText}>{busy ? '…' : 'Send'}</Text>
-      </Pressable>
+      {talkButton && !draft.trim() ? (
+        talkButton
+      ) : (
+        <Pressable style={[s.send, (busy || !draft.trim()) && s.dim]} onPress={send} disabled={busy || !draft.trim()} accessibilityRole="button" accessibilityLabel="Send">
+          <Text style={s.sendText}>{busy ? '…' : 'Send'}</Text>
+        </Pressable>
+      )}
     </View>
   );
 }
@@ -295,23 +300,7 @@ export function Presence({ talk, voice, nudges, userName, onOpenStream, onOpenAt
     <KeyboardAvoidingView style={s.screen} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
       <View style={s.presenceTop} {...swipe.panHandlers}>
         <Text style={s.mark}>NEFERTITI</Text>
-        <Pressable
-          disabled={!voice.available || voice.transcribing || (talk.busy && !voice.recording)}
-          onPressIn={() => void voice.start()}
-          onPressOut={() => void voice.stop(heard)}
-          accessibilityRole="button"
-          accessibilityLabel="Hold to talk"
-        >
-          <Orb size={reply ? 96 : 150} thinking={talk.busy || voice.transcribing} listening={voice.recording} />
-        </Pressable>
-        {voice.recording ? (
-          <Text style={s.h1}>I’m listening…</Text>
-        ) : !asked ? (
-          <Text style={s.h1}>Go ahead, {userName}.</Text>
-        ) : (
-          <Text style={s.asked}>{asked}</Text>
-        )}
-        {voice.available && !voice.recording ? <Text style={s.meta}>{voice.transcribing ? 'Hearing you…' : 'Hold the orb to talk'}</Text> : null}
+        {reply ? <Text style={s.asked}>{voice.recording ? 'I’m listening…' : voice.transcribing ? 'Hearing you…' : asked}</Text> : null}
       </View>
       {reply ? (
         <ScrollView style={s.replyScroll} contentContainerStyle={s.replyBody}>
@@ -338,7 +327,10 @@ export function Presence({ talk, voice, nudges, userName, onOpenStream, onOpenAt
           />
         </ScrollView>
       ) : (
-        <View style={s.grow} {...swipe.panHandlers} />
+        <View style={[s.grow, s.greeting]} {...swipe.panHandlers}>
+          <Text style={s.h1}>{voice.recording ? 'I’m listening…' : voice.transcribing ? 'Hearing you…' : `Go ahead, ${userName}.`}</Text>
+          {voice.available && !voice.recording && !voice.transcribing ? <Text style={s.meta}>Hold the orb to talk, or type</Text> : null}
+        </View>
       )}
       {talk.error ? <Text style={[s.error, s.center]}>{talk.error}</Text> : null}
       {voice.error ? <Text style={[s.error, s.center]}>{voice.error}</Text> : null}
@@ -374,6 +366,21 @@ export function Presence({ talk, voice, nudges, userName, onOpenStream, onOpenAt
       <Composer
         placeholder={talk.scope ? `Ask about ${talk.scope.name}…` : asked ? 'Ask something else…' : 'Ask, or tell me something to keep…'}
         busy={talk.busy}
+        talkButton={
+          voice.available ? (
+            <Pressable
+              style={s.talk}
+              disabled={voice.transcribing || (talk.busy && !voice.recording)}
+              onPressIn={() => void voice.start()}
+              onPressOut={() => void voice.stop(heard)}
+              hitSlop={10}
+              accessibilityRole="button"
+              accessibilityLabel="Hold to talk"
+            >
+              <Orb size={voice.recording ? 60 : 48} thinking={talk.busy || voice.transcribing} listening={voice.recording} />
+            </Pressable>
+          ) : undefined
+        }
         onSend={(text) => {
           const key = talk.say(text);
           if (!key) return false;
@@ -484,7 +491,10 @@ const s = StyleSheet.create({
   orbListening: { backgroundColor: c.clay, shadowColor: c.clay, shadowOpacity: 0.9 },
   hear: { alignSelf: 'flex-start', borderWidth: 1, borderColor: c.line, borderRadius: 999, paddingVertical: 6, paddingHorizontal: 14, marginTop: 10 },
   hearText: { color: c.text, fontSize: 13 },
-  presenceTop: { alignItems: 'center', gap: 18, paddingVertical: 18 },
+  presenceTop: { alignItems: 'center', gap: 12, paddingTop: 14, paddingBottom: 12 },
+  greeting: { alignItems: 'center', justifyContent: 'center', gap: 14, paddingHorizontal: 24 },
+  // Room for the orb's glow, and the same height as the Send button it stands in for.
+  talk: { width: 60, height: 48, alignItems: 'center', justifyContent: 'center' },
   replyScroll: { flex: 1 },
   replyBody: { paddingHorizontal: 22, paddingBottom: 12, gap: 8 },
   reply: { color: c.text, fontFamily: serif, fontSize: 21, lineHeight: 30 },
