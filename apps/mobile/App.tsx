@@ -169,6 +169,13 @@ function Home({ api, getToken, user, onSignOut }: { api: Client; getToken: () =>
             talk.setScope(entity);
             setLens('presence');
           }}
+          onAsk={(entity, text) => {
+            // Said about that one entry, and the conversation stays on it afterwards.
+            if (talk.say(text, { entity })) {
+              talk.setScope(entity);
+              setLens('stream');
+            }
+          }}
           onReview={() => {
             if (talk.say('Review my week.', { review: true })) setLens('stream');
           }}

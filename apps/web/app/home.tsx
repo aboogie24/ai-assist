@@ -38,6 +38,8 @@ export function Home({ user, onSignOut }: { user: User; onSignOut: () => void })
   const [compose, setCompose] = useState<{ text: string; n: number } | null>(null);
   // Bumped to have the Stream ask for a review of the week.
   const [reviewAsk, setReviewAsk] = useState(0);
+  /** Something the Atlas wants said about one entry, with the conversation scoped to it. */
+  const [ask, setAsk] = useState<{ n: number; text: string } | null>(null);
   // Coming back from Google's sign-in lands on Me, where Connections reports how it went.
   useEffect(() => {
     if (/[?&]connect(ed|_error)=/.test(window.location.search)) setLens('me');
@@ -149,6 +151,7 @@ export function Home({ user, onSignOut }: { user: User; onSignOut: () => void })
             scope={scope}
             onClearScope={() => setScope(null)}
             reviewAsk={reviewAsk}
+            ask={ask}
             compose={compose}
             show={show}
             refresh={saidElsewhere}
@@ -169,6 +172,7 @@ export function Home({ user, onSignOut }: { user: User; onSignOut: () => void })
               scope={null}
               onClearScope={() => {}}
               reviewAsk={0}
+              ask={null}
               show={null}
               chat={{ id: chat.id, title: chats.find((c) => c.id === chat.id)?.title ?? chat.title }}
               onChatStarted={(id) => setChat((now) => (now.kind === 'chat' && now.id === null ? { ...now, id } : now))}
@@ -186,6 +190,12 @@ export function Home({ user, onSignOut }: { user: User; onSignOut: () => void })
           active={lens === 'atlas'}
           onTalk={(entity) => {
             setScope(entity);
+            setChat({ kind: 'today' });
+            setLens('stream');
+          }}
+          onAsk={(entity, text) => {
+            setScope(entity);
+            setAsk((a) => ({ n: (a?.n ?? 0) + 1, text }));
             setChat({ kind: 'today' });
             setLens('stream');
           }}

@@ -1,6 +1,6 @@
 'use client';
 
-import { atlasFixed, atlasNodeSize, focusAtlas, layoutAtlas, ME_ID, relaxAtlas, searchAtlas, type Atlas as AtlasData, type Connection, type EntityDetail, type EntityKind } from '@ai-assist/core';
+import { atlasAgo, atlasFixed, atlasNodeSize, atlasQuiet, atlasWithin, entityReviewAsk, focusAtlas, layoutAtlas, ME_ID, relaxAtlas, searchAtlas, sortAtlas, type Atlas as AtlasData, type AtlasOrder, type AtlasSince, type Connection, type EntityDetail, type EntityKind } from '@ai-assist/core';
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type PointerEvent as ReactPointerEvent } from 'react';
 import { api, errorText } from './api';
 import { InferenceLine } from './inferences';
@@ -13,10 +13,13 @@ const size = atlasNodeSize;
 const MIN_ZOOM = 0.6;
 const MAX_ZOOM = 6;
 const WHOLE = { k: 1, x: 0, y: 0 };
+const SINCE: [AtlasSince, string][] = [['any', 'Any time'], ['month', 'This month'], ['week', 'This week']];
+const ORDER: [AtlasOrder, string][] = [['recent', 'Newest'], ['most', 'Most said'], ['name', 'Name']];
+const when = (iso: string) => new Date(iso).toLocaleString(undefined, { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
 
 /** Atlas: the people, projects and topics in your memory as a map. Pick one to see what mentions it and talk about it. */
-export function Atlas({ active, onTalk, onReview }: { active: boolean; onTalk: (entity: { id: string; name: string }) => void; onReview: () => void }) {
+export function Atlas({ active, onTalk, onAsk, onReview }: { active: boolean; onTalk: (entity: { id: string; name: string }) => void; onAsk: (entity: { id: string; name: string }, text: string) => void; onReview: () => void }) {
   const [data, setData] = useState<AtlasData | null>(null);
   const [picked, setPicked] = useState<string | null>(null);
   const [detail, setDetail] = useState<EntityDetail | null>(null);
@@ -34,6 +37,12 @@ export function Atlas({ active, onTalk, onReview }: { active: boolean; onTalk: (
   /** The other end of the connection being explained. */
   const [why, setWhy] = useState<string | null>(null);
   const [conn, setConn] = useState<Connection | null>(null);
+  /** Show only what came up lately. */
+  const [since, setSince] = useState<AtlasSince>('any');
+  /** The same entries as a list instead of a map. */
+  const [listing, setListing] = useState(false);
+  const [order, setOrder] = useState<AtlasOrder>('recent');
+  const [saving, setSaving] = useState(false);
   const svg = useRef<SVGSVGElement>(null);
   const drag = useRef<{ id: number; px: number; py: number; x: number; y: number; moved: boolean } | null>(null);
   /** A drag that ended on the background is not a click to close the panel. */
@@ -85,7 +94,10 @@ export function Atlas({ active, onTalk, onReview }: { active: boolean; onTalk: (
   const map = useMemo(() => (data && focus && picked && data.nodes.some((n) => n.id === picked) ? focusAtlas(data, picked) : data), [data, focus, picked]);
   const centre = focus && picked ? picked : undefined;
   const pos = useMemo(() => (map ? layoutAtlas(map, W, H, centre) : new Map<string, { x: number; y: number }>()), [map, centre]);
-  const visible = useMemo(() => new Set((map?.nodes ?? []).filter((n) => n.me || n.id === picked || show.has(n.kind)).map((n) => n.id)), [map, show, picked]);
+  // "Now" is taken when the map arrives, so the picture does not change under the pointer.
+  const now = useMemo(() => new Date(), [data]);
+  const visible = useMemo(() => new Set((map?.nodes ?? []).filter((n) => n.me || n.id === picked || (show.has(n.kind) && atlasWithin(n, since, now))).map((n) => n.id)), [map, show, picked, since, now]);
+  const listed = useMemo(() => sortAtlas((data?.nodes ?? []).filter((n) => show.has(n.kind) && atlasWithin(n, since, now)), order), [data, show, since, now, order]);
   const near = useMemo(() => {
     const out = new Set<string>();
     if (picked) for (const e of data?.edges ?? []) if (e.a === picked || e.b === picked) out.add(e.a === picked ? e.b : e.a);
@@ -290,6 +302,26 @@ export function Atlas({ active, onTalk, onReview }: { active: boolean; onTalk: (
     }
   }
 
+  /** Adds a memory about what is picked, then re-reads the map so it shows at once. */
+  async function remember(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    const form = e.currentTarget;
+    const text = String(new FormData(form).get('text') ?? '').trim();
+    if (!text || !picked || !detail) return;
+    setSaving(true);
+    setError(null);
+    try {
+      await api.addFact({ text, subject: detail.node.me ? undefined : detail.node.name });
+      form.reset();
+      setDetail(await api.entity(picked, true));
+      await load();
+    } catch (err) {
+      setError(errorText(err));
+    } finally {
+      setSaving(false);
+    }
+  }
+
   function rename(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     const name = String(new FormData(e.currentTarget).get('name') ?? '').trim();
@@ -304,7 +336,7 @@ export function Atlas({ active, onTalk, onReview }: { active: boolean; onTalk: (
         <div>
           <h1>Atlas</h1>
           <p className="hint">
-            The people, projects and topics in what you have told me and what I can read. The map is drawn on your server; private notes and mail are linked here without being sent anywhere. Drag a circle to move it; it stays where you put it.
+            The people, projects and topics in what you have told me and what I can read. The map is drawn on your server; private notes and mail are linked here without being sent anywhere. Drag a circle to move it; it stays where you put it. What has not come up in three months is drawn faded.
           </p>
         </div>
         <div className="chips">
@@ -350,6 +382,18 @@ export function Atlas({ active, onTalk, onReview }: { active: boolean; onTalk: (
               {LABEL[k]}
             </button>
           ))}
+          <label className="atlas-since">
+            <select value={since} onChange={(e) => setSince(e.target.value as AtlasSince)} aria-label="Show what came up">
+              {SINCE.map(([k, label]) => (
+                <option key={k} value={k}>
+                  {label}
+                </option>
+              ))}
+            </select>
+          </label>
+          <button className={`chip ${listing ? 'on' : ''}`} aria-pressed={listing} onClick={() => setListing((v) => !v)} title="The same entries as a list you can sort">
+            {listing ? 'List · show map' : 'List'}
+          </button>
           <button className="chip" disabled={working} onClick={() => void rebuild()} title="Asks the model to find people, projects and topics in your normal memories and the titles of normal items. Private ones are never sent.">
             {working ? 'Looking…' : 'Look for more'}
           </button>
@@ -399,7 +443,50 @@ export function Atlas({ active, onTalk, onReview }: { active: boolean; onTalk: (
       )}
 
       <div className="atlas-body">
-        <div className="atlas-frame">
+        {listing && (
+          <div className="atlas-list">
+            <div className="chips">
+              <span className="hint">{listed.length === 1 ? '1 entry' : `${listed.length} entries`} · sort by</span>
+              {ORDER.map(([k, label]) => (
+                <button key={k} className={`chip ${order === k ? 'on' : ''}`} aria-pressed={order === k} onClick={() => setOrder(k)}>
+                  {label}
+                </button>
+              ))}
+            </div>
+            {listed.length === 0 ? (
+              <p className="hint pad">Nothing matches. Try “Any time”, or turn a kind back on.</p>
+            ) : (
+              <table>
+                <thead>
+                  <tr>
+                    <th scope="col">Name</th>
+                    <th scope="col">Kind</th>
+                    <th scope="col" className="num">Memories</th>
+                    <th scope="col" className="num">Items</th>
+                    <th scope="col">Last came up</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {listed.map((n) => (
+                    <tr key={n.id} className={`${picked === n.id ? 'picked' : ''}${atlasQuiet(n, now) ? ' quiet' : ''}`}>
+                      <th scope="row">
+                        <button className="link" onClick={() => setPicked(n.id)}>
+                          <span className={`dot kind-${n.kind}`} aria-hidden />
+                          {n.name}
+                        </button>
+                      </th>
+                      <td>{n.kind}</td>
+                      <td className="num">{n.factCount}</td>
+                      <td className="num">{n.itemCount}</td>
+                      <td>{atlasAgo(n, now) || '—'}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+          </div>
+        )}
+        <div className="atlas-frame" hidden={listing}>
         <svg
           ref={svg}
           className="atlas-map"
@@ -457,7 +544,7 @@ export function Atlas({ active, onTalk, onReview }: { active: boolean; onTalk: (
               return (
                 <g
                   key={n.id}
-                  className={`node ${n.me ? 'me' : `kind-${n.kind}`}${picked === n.id ? ' picked' : ''}${dim ? ' dim' : ''}${n.pin && !focus ? ' pinned' : ''}`}
+                  className={`node ${n.me ? 'me' : `kind-${n.kind}`}${picked === n.id ? ' picked' : ''}${dim ? ' dim' : ''}${n.pin && !focus ? ' pinned' : ''}${atlasQuiet(n, now) && picked !== n.id ? ' quiet' : ''}`}
                   onPointerDown={(e) => onNodeDown(e, n.id, Boolean(n.me))}
                   transform={`translate(${p.x} ${p.y})`}
                   tabIndex={0}
@@ -521,11 +608,21 @@ export function Atlas({ active, onTalk, onReview }: { active: boolean; onTalk: (
                 </form>
                 )}
                 {detail.aliases.length > 0 && <p className="src">Also matched as: {detail.aliases.join(', ')}</p>}
+                {(() => {
+                  const node = names.get(detail.node.id);
+                  const ago = node ? atlasAgo(node, now) : '';
+                  return ago ? <p className="src">Last came up {ago}{node && atlasQuiet(node, now) ? ' · quiet for a while, so drawn faded' : ''}</p> : null;
+                })()}
                 <div className="chips">
                   <button className="chip gold" onClick={() => onTalk({ id: detail.node.id, name: detail.node.name })}>
                     Talk about this
                   </button>
-                  <button className={`chip ${focus ? 'on' : ''}`} aria-pressed={focus} onClick={() => setFocus((f) => !f)} title="Show only this and what it is connected to">
+                  {detail.node.me ? null : (
+                    <button className="chip" onClick={() => onAsk({ id: detail.node.id, name: detail.node.name }, entityReviewAsk(detail.node.name))} title="Asks her where things stand with this: what is recent, what looks stuck, what to do next">
+                      Review this
+                    </button>
+                  )}
+                  <button className={`chip ${focus ? 'on' : ''}`} aria-pressed={focus} onClick={() => { setListing(false); setFocus((f) => !f); }} title="Show only this and what it is connected to">
                     {focus ? 'Focused · show all' : 'Focus'}
                   </button>
                   {names.get(detail.node.id)?.pin ? (
@@ -582,6 +679,27 @@ export function Atlas({ active, onTalk, onReview }: { active: boolean; onTalk: (
                 )}
 
                 {detail.node.alwaysAllow && <p className="hint">Private memories and notes that name {detail.node.name} are used whenever they are relevant, without asking you first. Never in a reply that reads the web, or one I write on my own.</p>}
+
+                {detail.upcoming.length > 0 && (
+                  <>
+                    <h2>Coming up ({detail.upcoming.length})</h2>
+                    <ul className="facts">
+                      {detail.upcoming.map((it) => (
+                        <li key={it.id} className="fact">
+                          <span className="hint">{it.dueAt ? when(it.dueAt) : ''} · {it.kind === 'event' ? it.source : `due · ${it.source}`} · </span>
+                          {it.url ? (
+                            <a href={it.url} target="_blank" rel="noreferrer noopener">
+                              {it.title}
+                            </a>
+                          ) : (
+                            it.title
+                          )}{' '}
+                          {it.sensitivity === 'private' && <span className="tag private">private</span>}
+                        </li>
+                      ))}
+                    </ul>
+                  </>
+                )}
 
                 {detail.related.length > 0 && (
                   <>
@@ -641,6 +759,10 @@ export function Atlas({ active, onTalk, onReview }: { active: boolean; onTalk: (
                 )}
 
                 <h2>{detail.node.me ? 'What you told me about you' : 'What you told me'} ({detail.node.factCount})</h2>
+                <form className="atlas-add" onSubmit={(e) => void remember(e)}>
+                  <input name="text" maxLength={1000} placeholder={detail.node.me ? 'Something to remember about you…' : `Something to remember about ${detail.node.name}…`} aria-label={detail.node.me ? 'Add a memory about you' : `Add a memory about ${detail.node.name}`} required />
+                  <button className="chip gold" disabled={saving}>{saving ? 'Saving…' : 'Remember'}</button>
+                </form>
                 {detail.facts.length === 0 && <p className="hint">Nothing in memory names this yet.</p>}
                 <ul className="facts">
                   {detail.facts.map((f) => (

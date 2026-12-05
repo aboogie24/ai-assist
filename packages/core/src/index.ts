@@ -619,6 +619,11 @@ export const AtlasNode = z.object({
   aliases: z.array(z.string()).optional(),
   /** Where the owner put it on the whole map, as a share of its width and height. Absent: the layout decides. */
   pin: z.object({ x: z.number().min(0).max(1), y: z.number().min(0).max(1) }).optional(),
+  /**
+   * When it last came up: the newest change to a memory that names it, a change to a note, card or email that
+   * does, or an event or due date that names it (one still to come counts as now).
+   */
+  lastAt: z.string().optional(),
 });
 export type AtlasNode = z.infer<typeof AtlasNode>;
 
@@ -683,6 +688,8 @@ export const EntityDetail = z.object({
   related: z.array(z.object({ id: z.string(), name: z.string(), kind: EntityKind, weight: z.number() })),
   /** What she has worked out about this person from memory. */
   inferred: z.array(InferenceInfo).default([]),
+  /** Events and due dates still to come that name it, soonest first. */
+  upcoming: z.array(ItemInfo).default([]),
 });
 export type EntityDetail = z.infer<typeof EntityDetail>;
 
@@ -785,6 +792,56 @@ export function relaxAtlas(data: Atlas, pos: Map<string, { x: number; y: number 
     p.y = Math.min(h - padY, Math.max(padY, p.y + (m.y / len) * Math.min(len, heat)));
   }
 }
+
+const DAY_MS = 86_400_000;
+/** After this long with nothing new, a place on the map is drawn faded. */
+export const ATLAS_QUIET_DAYS = 90;
+
+/** Whole days since it last came up. Null when that is not known, and for the owner. */
+export function atlasAge(node: AtlasNode, now: Date): number | null {
+  if (node.me || !node.lastAt) return null;
+  const at = Date.parse(node.lastAt);
+  return Number.isNaN(at) ? null : Math.max(0, Math.floor((now.getTime() - at) / DAY_MS));
+}
+
+/** True when nothing about it has changed in months. */
+export const atlasQuiet = (node: AtlasNode, now: Date) => (atlasAge(node, now) ?? 0) > ATLAS_QUIET_DAYS;
+
+export type AtlasSince = 'any' | 'month' | 'week';
+
+/** True when it came up within the time asked for. The owner always did. */
+export function atlasWithin(node: AtlasNode, since: AtlasSince, now: Date): boolean {
+  if (since === 'any' || node.me) return true;
+  const age = atlasAge(node, now);
+  return age !== null && age <= (since === 'week' ? 7 : 30);
+}
+
+/** "today", "3 days ago", "2 weeks ago", "5 months ago". Empty when it is not known. */
+export function atlasAgo(node: AtlasNode, now: Date): string {
+  const days = atlasAge(node, now);
+  if (days === null) return '';
+  if (days === 0) return 'today';
+  if (days === 1) return 'yesterday';
+  if (days < 14) return `${days} days ago`;
+  if (days < 60) return `${Math.floor(days / 7)} weeks ago`;
+  if (days < 730) return `${Math.floor(days / 30)} months ago`;
+  return `${Math.floor(days / 365)} years ago`;
+}
+
+export type AtlasOrder = 'recent' | 'most' | 'name';
+
+/** The map as a list, without the owner: newest first, most said about first, or by name. */
+export function sortAtlas(nodes: AtlasNode[], by: AtlasOrder): AtlasNode[] {
+  const weight = (n: AtlasNode) => n.factCount * 3 + n.itemCount;
+  const at = (n: AtlasNode) => (n.lastAt ? Date.parse(n.lastAt) || 0 : 0);
+  const byName = (a: AtlasNode, b: AtlasNode) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' });
+  return nodes
+    .filter((n) => !n.me)
+    .sort((a, b) => (by === 'name' ? 0 : by === 'recent' ? at(b) - at(a) || weight(b) - weight(a) : weight(b) - weight(a) || at(b) - at(a)) || byName(a, b));
+}
+
+/** What is asked when the owner wants a review of one place on the map. Sent scoped to it, like any message. */
+export const entityReviewAsk = (name: string) => `Review where things stand with ${name}: what is recent, what looks stuck or forgotten, and what you would do next.`;
 
 /** How big an entity is drawn: more memories and items, bigger circle. */
 export const atlasNodeSize = (n: AtlasNode) => (n.me ? 26 : 9 + Math.min(22, Math.sqrt(n.factCount * 3 + n.itemCount) * 3.2));
@@ -925,7 +982,8 @@ export function createClient(opts: ClientOptions) {
     atlas: () => call(Atlas, 'GET', '/atlas'),
     /** Asks the model to look for new people, projects and topics, then re-links everything. */
     rebuildAtlas: () => call(Atlas, 'POST', '/atlas/rebuild'),
-    entity: (id: string) => call(EntityDetail, 'GET', `/atlas/${id}`),
+    /** `fresh` re-reads what mentions everything first, for right after a memory was added. */
+    entity: (id: string, fresh = false) => call(EntityDetail, 'GET', `/atlas/${id}${fresh ? '?fresh=1' : ''}`),
     /** Everything the owner allowed for good, including what has dropped off the map. */
     allowedTopics: () => call(z.array(AtlasNode), 'GET', '/atlas/allowed'),
     updateEntity: (id: string, patch: EntityPatch) => call(AtlasNode, 'PATCH', `/atlas/${id}`, patch),

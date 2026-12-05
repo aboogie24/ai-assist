@@ -142,6 +142,7 @@ export function Stream({
   scope,
   onClearScope,
   reviewAsk,
+  ask,
   compose,
   show,
   chat,
@@ -162,6 +163,8 @@ export function Stream({
   onClearScope: () => void;
   /** Goes up by one each time a weekly review is asked for from elsewhere. */
   reviewAsk: number;
+  /** Something to say on the owner's behalf, asked for on the Atlas; `n` changes each time. */
+  ask: { n: number; text: string } | null;
   /** Words to put in the message box, from the Schedule. Nothing is sent until the owner sends it. */
   compose?: { text: string; n: number } | null;
   /** A reply to bring into view, from a clicked notification. */
@@ -444,6 +447,13 @@ export function Stream({
     if (reviewAsk === 0 || reviewAsk === lastReview.current || !loaded) return;
     if (say('Review my week.', { review: true })) lastReview.current = reviewAsk;
   }, [reviewAsk, loaded, say]);
+
+  // Asked on the Atlas about one entry: said here once the scope it set has arrived.
+  const lastAsk = useRef(0);
+  useEffect(() => {
+    if (!ask || ask.n === lastAsk.current || !loaded || !scope) return;
+    if (say(ask.text)) lastAsk.current = ask.n;
+  }, [ask, loaded, scope, say]);
 
   function submit(e?: FormEvent) {
     e?.preventDefault();

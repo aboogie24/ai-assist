@@ -149,13 +149,13 @@ export function useTalk(api: Client) {
 
   /** Says something into now. Returns the key of the reply row, or null if nothing was sent. */
   const say = useCallback(
-    (raw: string, options: { review?: boolean; speak?: boolean } = {}): string | null => {
+    (raw: string, options: { review?: boolean; speak?: boolean; entity?: { id: string; name: string } } = {}): string | null => {
       const text = raw.trim();
       if (!text || busy) return null;
       const mine = blank('user', text);
       const reply = blank('assistant');
       setRows((all) => [...all, mine, reply]);
-      void run({ conversationId: conv.current ?? undefined, text, timezone: deviceZone(), review: options.review || undefined, speak: options.speak || undefined, entityId: options.review ? undefined : scope?.id }, reply.key, mine.key);
+      void run({ conversationId: conv.current ?? undefined, text, timezone: deviceZone(), review: options.review || undefined, speak: options.speak || undefined, entityId: options.review ? undefined : (options.entity ?? scope)?.id }, reply.key, mine.key);
       return reply.key;
     },
     [busy, run, scope],
