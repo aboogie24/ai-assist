@@ -362,6 +362,101 @@ export type SkillInput = z.input<typeof SkillInput>;
 export const SkillsPage = z.object({ skills: z.array(Skill), limits: z.object({ count: z.number(), description: z.number(), body: z.number() }) });
 export type SkillsPage = z.infer<typeof SkillsPage>;
 
+/** What an import did, by skill name. */
+export const SkillsImport = SkillsPage.extend({ imported: z.object({ added: z.array(z.string()), replaced: z.array(z.string()), skipped: z.array(z.string()) }) });
+export type SkillsImport = z.infer<typeof SkillsImport>;
+export type SkillEntry = z.output<typeof SkillInput>;
+
+/** The "format" line of an exported skills file. */
+export const SKILLS_FILE = 'nefertiti-skills';
+/** A file bigger than this is not a skills file. */
+export const SKILLS_FILE_MAX = 600_000;
+
+/** Every skill as one JSON file: the names, "when to use" lines, instructions and whether each is on. Nothing else about the owner. */
+export function skillsFile(skills: Pick<Skill, 'name' | 'description' | 'body' | 'enabled'>[]): string {
+  return `${JSON.stringify({ format: SKILLS_FILE, version: 1, skills: skills.map((s) => ({ name: s.name, description: s.description, body: s.body, enabled: s.enabled })) }, null, 2)}\n`;
+}
+
+/** One skill as a SKILL.md: name and description at the top between "---" lines, the instructions underneath. */
+export function skillFile(skill: Pick<Skill, 'name' | 'description' | 'body'>): string {
+  return `---\nname: ${skill.name}\ndescription: ${JSON.stringify(skill.description)}\n---\n\n${skill.body}\n`;
+}
+
+function frontMatter(text: string): unknown {
+  const m = /^---[ \t]*\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)([\s\S]*)$/.exec(text);
+  if (!m) return null;
+  const fields: Record<string, string> = {};
+  let key: string | null = null;
+  for (const line of m[1]!.split(/\r?\n/)) {
+    const field = /^([A-Za-z][\w-]*):[ \t]*(.*)$/.exec(line);
+    if (field) {
+      key = field[1]!.toLowerCase();
+      const value = field[2]!.trim();
+      // "description: >" and "description: |" put the text on the indented lines that follow.
+      fields[key] = /^[>|][+-]?$/.test(value) ? '' : value;
+    } else if (key && /^\s+\S/.test(line)) fields[key] = `${fields[key]} ${line.trim()}`.trim();
+  }
+  const plain = (value: string | undefined) => {
+    if (value === undefined) return undefined;
+    if (/^".*"$/.test(value)) {
+      try {
+        return String(JSON.parse(value));
+      } catch {
+        return value.slice(1, -1);
+      }
+    }
+    return /^'.*'$/.test(value) ? value.slice(1, -1).replace(/''/g, "'") : value;
+  };
+  return { name: plain(fields.name), description: plain(fields.description), body: m[2] };
+}
+
+/**
+ * Reads a skills file: the JSON this app exports, or a single SKILL.md. Returns the skills that are well formed and,
+ * for each that is not, a line saying why. Nothing is saved by reading.
+ */
+export function readSkillsFile(text: string): { skills: SkillEntry[]; problems: string[] } {
+  const raw = text.replace(/^﻿/, '').trim();
+  if (!raw) return { skills: [], problems: ['That is empty.'] };
+  if (raw.length > SKILLS_FILE_MAX) return { skills: [], problems: ['That is too big to be a skills file.'] };
+  let entries: unknown[];
+  if (raw.startsWith('---')) {
+    const one = frontMatter(raw);
+    if (!one) return { skills: [], problems: ['That starts like a SKILL.md, but its top section between the "---" lines is not closed.'] };
+    entries = [one];
+  } else {
+    let data: unknown;
+    try {
+      data = JSON.parse(raw);
+    } catch {
+      // Notes apps and phone keyboards turn straight quotes into curly ones, which breaks the file. Try it with them put back.
+      try {
+        data = JSON.parse(raw.replace(/[\u201C\u201D]/g, '"'));
+      } catch {
+        return { skills: [], problems: ['That is neither a skills file exported from here nor a SKILL.md.'] };
+      }
+    }
+    const list = Array.isArray(data) ? data : data && typeof data === 'object' && Array.isArray((data as { skills?: unknown }).skills) ? (data as { skills: unknown[] }).skills : data && typeof data === 'object' && 'name' in data ? [data] : null;
+    if (!list) return { skills: [], problems: ['That file has no skills in it.'] };
+    entries = list;
+  }
+  const skills: SkillEntry[] = [];
+  const problems: string[] = [];
+  for (const [i, entry] of entries.entries()) {
+    const e = entry && typeof entry === 'object' ? (entry as Record<string, unknown>) : {};
+    const label = typeof e.name === 'string' && e.name.trim() ? `“${e.name.trim().slice(0, 40)}”` : `Skill ${i + 1}`;
+    const read = SkillInput.safeParse({ name: e.name, description: e.description, body: e.body, ...(typeof e.enabled === 'boolean' ? { enabled: e.enabled } : {}) });
+    if (!read.success) {
+      const issue = read.error.issues[0];
+      const field = issue?.path[0] === 'description' ? 'its “when to use” line' : issue?.path[0] === 'body' ? 'its instructions' : 'its name';
+      const why = issue?.path[0] === 'name' ? 'a name is lower-case letters, digits and dashes, up to 40' : issue?.code === 'too_big' ? `${field} is too long` : `${field} is missing`;
+      problems.push(`${label} was left out: ${why}.`);
+    } else if (skills.some((s) => s.name === read.data.name)) problems.push(`${label} is in the file twice; the first one is used.`);
+    else skills.push(read.data);
+  }
+  if (skills.length === 0 && problems.length === 0) problems.push('That file has no skills in it.');
+  return { skills, problems };
+}
+
 /** Me → Nefertiti: the owner's own words, sent with every message. */
 export const OwnerProfile = z.object({
   /** What she is for. */
@@ -1019,6 +1114,8 @@ export function createClient(opts: ClientOptions) {
     addSkill: (input: SkillInput) => call(SkillsPage, 'POST', '/skills', input),
     updateSkill: (id: string, patch: Partial<SkillInput>) => call(SkillsPage, 'PUT', `/skills/${id}`, patch),
     deleteSkill: (id: string) => call(SkillsPage, 'DELETE', `/skills/${id}`),
+    /** Adds skills read from a file. Ones whose name the owner already has are skipped unless `replace` is set. */
+    importSkills: (skills: SkillInput[], replace = false) => call(SkillsImport, 'POST', '/skills/import', { skills, replace }),
     profile: () => call(OwnerProfile, 'GET', '/profile'),
     setProfile: (patch: OwnerProfilePatch) => call(OwnerProfile, 'PUT', '/profile', patch),
     proactive: () => call(ProactiveSettings, 'GET', '/proactive'),

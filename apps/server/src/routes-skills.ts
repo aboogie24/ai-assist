@@ -1,5 +1,6 @@
-import { SKILL_LIMITS, SkillInput, type SkillsPage } from '@ai-assist/core';
+import { SKILL_LIMITS, SkillInput, type SkillsImport, type SkillsPage } from '@ai-assist/core';
 import { and, asc, eq, ne } from 'drizzle-orm';
+import { z } from 'zod';
 import type { FastifyInstance } from 'fastify';
 import { skills } from './db/schema.ts';
 import { HttpError, type Ctx } from './http.ts';
@@ -8,6 +9,8 @@ import { SourceError } from './connectors.ts';
 import { loadedSkill, SAVE_BLOCK, SAVE_TOOL, saveTool, SKILL_TOOL, skillsBlock, skillTool, slashSkill } from './skills.ts';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+const ImportBody = z.object({ skills: z.array(SkillInput).min(1).max(100), replace: z.boolean().default(false) }).strict();
 
 /** Me → Skills: the owner writes them, switches them on and off, and she loads one when a message needs it. */
 export function skillRoutes(app: FastifyInstance, ctx: Ctx) {
@@ -38,6 +41,42 @@ export function skillRoutes(app: FastifyInstance, ctx: Ctx) {
     await nameFree(user.id, input.name);
     await db.insert(skills).values({ userId: user.id, ...input });
     return page(user.id);
+  });
+
+  // Skills read from a file the owner chose. All of it happens or none of it does.
+  app.post('/skills/import', async (req): Promise<SkillsImport> => {
+    const user = await ctx.requireUser(req);
+    const input = ImportBody.parse(req.body);
+    const have = new Map((await rows(user.id)).map((r) => [r.name, r]));
+    const imported = { added: [] as string[], replaced: [] as string[], skipped: [] as string[] };
+    const seen = new Set<string>();
+    const todo = input.skills.filter((s) => {
+      if (seen.has(s.name)) return false;
+      seen.add(s.name);
+      if (have.has(s.name) && !input.replace) {
+        imported.skipped.push(s.name);
+        return false;
+      }
+      return true;
+    });
+    const fresh = todo.filter((s) => !have.has(s.name)).length;
+    if (have.size + fresh > SKILL_LIMITS.count) {
+      const room = Math.max(0, SKILL_LIMITS.count - have.size);
+      throw new HttpError(400, 'too_many', `You can keep up to ${SKILL_LIMITS.count} skills. This would add ${fresh} and there is room for ${room}. Nothing was imported.`);
+    }
+    await db.transaction(async (tx) => {
+      for (const s of todo) {
+        const old = have.get(s.name);
+        if (old) {
+          await tx.update(skills).set({ description: s.description, body: s.body, enabled: s.enabled, updatedAt: new Date() }).where(eq(skills.id, old.id));
+          imported.replaced.push(s.name);
+        } else {
+          await tx.insert(skills).values({ userId: user.id, ...s });
+          imported.added.push(s.name);
+        }
+      }
+    });
+    return { ...(await page(user.id)), imported };
   });
 
   app.put<{ Params: { id: string } }>('/skills/:id', async (req): Promise<SkillsPage> => {

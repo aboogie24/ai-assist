@@ -489,6 +489,8 @@ a.chip { text-decoration: none; }
 .skills .src { color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
 .skill-form { display: flex; flex-direction: column; gap: 14px; border: 1px solid var(--line); border-radius: 12px; padding: 14px; background: var(--panel); }
 .skill-form input { background: var(--panel2); border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; width: 100%; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+.skill-form input[type='checkbox'] { width: auto; }
+.skill-body { white-space: pre-wrap; overflow-wrap: anywhere; font: 13px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--text); margin: 6px 0 0; max-height: 260px; overflow: auto; }
 .skill-form input:focus { outline: none; border-color: var(--gold); }
 .profile code { font: 0.9em ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--text); }
 
