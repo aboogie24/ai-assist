@@ -63,6 +63,25 @@ export const Fact = z.object({
 });
 export type Fact = z.infer<typeof Fact>;
 
+/** What an import of an export file would add (applied: false) or did add (applied: true). It only ever adds. */
+export const ImportSummary = z.object({
+  applied: z.boolean(),
+  /** When the file was exported, and whose it says it is. */
+  exportedAt: z.string(),
+  from: z.string(),
+  memories: z.object({
+    add: z.number(),
+    /** How many of the added ones are private. */
+    private: z.number(),
+    alreadyHere: z.number(),
+    /** Deleted in the export; they stay deleted. */
+    deleted: z.number(),
+    unreadable: z.number(),
+  }),
+  conversations: z.object({ add: z.number(), messages: z.number(), alreadyHere: z.number(), unreadable: z.number() }),
+});
+export type ImportSummary = z.infer<typeof ImportSummary>;
+
 export const TidySuggestion = z.object({
   id: z.string(),
   /** "merge": they say the same thing. "condense": old ones said in fewer words. "conflict": they cannot both be true. */
@@ -781,6 +800,23 @@ export function createClient(opts: ClientOptions) {
       return FileInfo.parse(json);
     },
     exportUrl: () => base + '/export',
+    /** Reads an export file. With apply false nothing is written: the answer says what would be added. */
+    async importExport(file: unknown, input: { apply: boolean; conversations: boolean }): Promise<ImportSummary> {
+      const form = new FormData();
+      form.append('file', file as Blob);
+      const headers: Record<string, string> = {};
+      const token = await opts.getToken?.();
+      if (token) headers.authorization = `Bearer ${token}`;
+      let res: Response;
+      try {
+        res = await doFetch(`${base}/import?apply=${input.apply ? 1 : 0}&conversations=${input.conversations ? 1 : 0}`, { method: 'POST', headers, body: form, credentials: 'include' });
+      } catch {
+        throw new ApiError(0, 'network', 'Could not reach the server.');
+      }
+      const json: any = await res.json().catch(() => null);
+      if (!res.ok) throw new ApiError(res.status, json?.error?.code ?? 'error', json?.error?.message ?? `Import failed (${res.status}).`);
+      return ImportSummary.parse(json);
+    },
 
     connectors: () => call(ConnectorsPage, 'GET', '/connectors'),
     addConnector: (input: ConnectorInput) => call(ConnectorInfo, 'POST', '/connectors', input),
