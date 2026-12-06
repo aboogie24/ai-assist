@@ -1,21 +1,31 @@
 import type { McpPage, McpServerInfo } from '@ai-assist/core';
-import { and, eq } from 'drizzle-orm';
+import { and, eq, isNotNull } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { ToolPayload } from './actions.ts';
 import { SourceError } from './connectors.ts';
 import { mcpServers } from './db/schema.ts';
 import { HttpError, type Ctx, type ReplyTools } from './http.ts';
-import { levelOf, offered, ranOnPrivate, toolsBlock, type McpTool, type ToolLevel, type Usable } from './mcp.ts';
+import { UNREADABLE } from './atrest.ts';
+import { levelOf, offered, ranOnPrivate, serverProblem, toolsBlock, type McpTool, type ToolLevel, type Usable } from './mcp.ts';
 
 /**
  * Me → Connections: the MCP servers named in the environment, and which of their tools she may use.
  * Every tool starts off. One the server marks read-only can be set to run freely; any other can only be set to
  * ask first, which turns her call into a card the owner confirms.
  */
-export function mcpRoutes(app: FastifyInstance, ctx: Ctx) {
+export async function mcpRoutes(app: FastifyInstance, ctx: Ctx) {
   const { db, env } = ctx;
   const mcp = ctx.mcp;
+
+  // Servers the owner added from the app join the ones named in the environment. A name the environment uses wins.
+  if (mcp) {
+    for (const row of await db.select().from(mcpServers).where(isNotNull(mcpServers.url))) {
+      const token = row.token && row.token !== UNREADABLE ? row.token : null;
+      if (row.token === UNREADABLE) app.log.warn(`The token for the MCP server ${row.name} cannot be read with this key; enter it again under Me → Connections.`);
+      if (!mcp.put({ name: row.name, url: row.url! }, token)) app.log.warn(`The MCP server ${row.name} added in the app is hidden by one of the same name in MCP_SERVERS.`);
+    }
+  }
 
   const host = (url: string) => {
     try {
@@ -46,6 +56,7 @@ export function mcpRoutes(app: FastifyInstance, ctx: Ctx) {
           hasToken: mcp.hasToken(s.name),
           trusted: row?.trusted ?? false,
           private: row?.private ?? false,
+          added: s.added === true,
           problem,
           tools: tools.map((t) => ({ name: t.name, description: t.description.slice(0, 400), readOnly: t.readOnly, destructive: t.destructive, level: levelOf(t, row?.tools[t.name]) })),
         };
@@ -56,13 +67,65 @@ export function mcpRoutes(app: FastifyInstance, ctx: Ctx) {
 
   app.get('/mcp', async (req): Promise<McpPage> => page((await ctx.requireUser(req)).id));
 
-  const Patch = z.object({ trusted: z.boolean().optional(), private: z.boolean().optional(), tools: z.record(z.string().min(1).max(200), z.enum(['off', 'read', 'ask'])).optional() }).strict();
+  const Address = z.string().trim().min(1).max(2000);
+  const Token = z.string().trim().min(1).max(4000);
+  const Add = z.object({ name: z.string().trim().min(1).max(40), url: Address, token: Token.optional() }).strict();
+  /** The most servers the owner can add: each is listed, with its tools, on every look at the page. */
+  const MAX_ADDED = 20;
+
+  app.post('/mcp', async (req): Promise<McpPage> => {
+    const user = await ctx.requireUser(req);
+    if (!mcp) throw new HttpError(503, 'no_mcp', 'Outside tools are not available on this server.');
+    const input = Add.parse(req.body);
+    const problem = serverProblem(input.name, input.url);
+    if (problem) throw new HttpError(400, 'bad_server', problem);
+    if (mcp.servers.some((s) => s.name === input.name)) throw new HttpError(409, 'name_taken', `There is already a server called ${input.name}.`);
+    if (mcp.servers.filter((s) => s.added).length >= MAX_ADDED) throw new HttpError(400, 'too_many', `At most ${MAX_ADDED} servers can be added here. Remove one first.`);
+    // A row may be left from when this name was in MCP_SERVERS: its tool choices were for another server, so they go.
+    await db
+      .insert(mcpServers)
+      .values({ userId: user.id, name: input.name, url: input.url, token: input.token ?? null, tools: {}, trusted: false, private: false })
+      .onConflictDoUpdate({ target: [mcpServers.userId, mcpServers.name], set: { url: input.url, token: input.token ?? null, tools: {}, trusted: false, private: false, updatedAt: new Date() } });
+    mcp.put({ name: input.name, url: input.url }, input.token ?? null);
+    return page(user.id);
+  });
+
+  app.delete<{ Params: { name: string } }>('/mcp/:name', async (req): Promise<McpPage> => {
+    const user = await ctx.requireUser(req);
+    const name = req.params.name;
+    const server = mcp?.servers.find((s) => s.name === name);
+    if (!server) throw new HttpError(404, 'not_found', 'No such MCP server.');
+    if (!server.added) throw new HttpError(400, 'from_settings', `${name} is named in the server's settings (MCP_SERVERS), so it can only be removed there.`);
+    await db.delete(mcpServers).where(and(eq(mcpServers.userId, user.id), eq(mcpServers.name, name)));
+    mcp!.remove(name);
+    return page(user.id);
+  });
+
+  const Patch = z.object({ trusted: z.boolean().optional(), private: z.boolean().optional(), url: Address.optional(), token: Token.nullable().optional(), tools: z.record(z.string().min(1).max(200), z.enum(['off', 'read', 'ask'])).optional() }).strict();
   app.put<{ Params: { name: string } }>('/mcp/:name', async (req): Promise<McpPage> => {
     const user = await ctx.requireUser(req);
     const name = req.params.name;
     if (!mcp?.servers.some((s) => s.name === name)) throw new HttpError(404, 'not_found', 'No such MCP server.');
     const patch = Patch.parse(req.body);
     const [row] = await db.select().from(mcpServers).where(and(eq(mcpServers.userId, user.id), eq(mcpServers.name, name))).limit(1);
+    if (patch.url !== undefined || patch.token !== undefined) {
+      const server = mcp.servers.find((s) => s.name === name)!;
+      if (!server.added || !row?.url) throw new HttpError(400, 'from_settings', `${name} is named in the server's settings, so its address and token are changed there (MCP_SERVERS, MCP_TOKENS).`);
+      const url = patch.url ?? row.url;
+      const problem = serverProblem(name, url);
+      if (problem) throw new HttpError(400, 'bad_server', problem);
+      // Leaving the token out keeps the stored one; null takes it away. A new address without a new token keeps the
+      // token only when it still goes to the same place, so a token is never sent to a host it was not entered for.
+      const moved = new URL(url).origin !== new URL(row.url).origin;
+      const kept = row.token && row.token !== UNREADABLE ? row.token : null;
+      const token = patch.token !== undefined ? patch.token : moved ? null : kept;
+      // Another address may offer other tools: the choices made for the old one do not carry over.
+      const cleared = moved ? { tools: {}, trusted: false, private: false } : {};
+      await db.update(mcpServers).set({ url, token, ...cleared, updatedAt: new Date() }).where(eq(mcpServers.id, row.id));
+      mcp.put({ name, url }, token);
+      if (patch.trusted === undefined && patch.private === undefined && !patch.tools) return page(user.id);
+      Object.assign(row, { url, token, ...cleared });
+    }
     const tools: Record<string, 'read' | 'ask'> = { ...(row?.tools ?? {}) };
     if (patch.tools) {
       // Checked against what the server offers now: a tool it does not have cannot be switched on, and one that

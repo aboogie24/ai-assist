@@ -6,11 +6,14 @@ import { SourceError } from './connectors.ts';
 // MCP servers: other programs that offer tools over the Model Context Protocol. This server is the client, so every
 // call passes through here: the owner chooses which tools she may use, a tool that changes something waits for the
 // owner's Confirm like any other action, and each call is written to the ledger.
-// Servers are named in the environment (MCP_SERVERS, MCP_TOKENS); only the owner's choices are kept in the database.
+// Servers are named in the environment (MCP_SERVERS, MCP_TOKENS) or added by the owner under Me → Connections; those
+// are kept in the database with their token encrypted. A name from the environment always wins.
 
 export interface McpServer {
   name: string;
   url: string;
+  /** The owner added it from the web app, so it can be changed or removed there. */
+  added?: boolean;
 }
 export interface McpTool {
   name: string;
@@ -28,6 +31,18 @@ export interface McpClient {
   hasToken(server: string): boolean;
   list(server: string): Promise<McpTool[]>;
   call(server: string, tool: string, input: Record<string, unknown>): Promise<{ text: string; isError: boolean }>;
+  /** Adds a server the owner entered, or replaces one they added before. False when the name belongs to the environment. */
+  put(server: { name: string; url: string }, token: string | null): boolean;
+  /** Takes out a server the owner added. False when there is none, or it belongs to the environment. */
+  remove(name: string): boolean;
+}
+
+/** A server's name and address as the owner typed them, checked. Returns what is wrong, or null. */
+export function serverProblem(name: string, url: string): string | null {
+  if (!NAME.test(name)) return 'The name needs lower-case letters, digits and dashes only, starting with a letter or digit, at most 31 characters.';
+  if (!/^https?:\/\/[^\s]+$/i.test(url) || !URL.canParse(url)) return 'The address must start with http:// or https://.';
+  if (new URL(url).username || new URL(url).password) return 'Leave the user name and password out of the address; put the token in its own box.';
+  return null;
 }
 
 const NAME = /^[a-z0-9][a-z0-9-]{0,30}$/;
@@ -162,7 +177,7 @@ export function createMcp(servers: McpServer[], tokens: Map<string, string>): Mc
       if (err instanceof SourceError) throw err;
       const text = err instanceof Error ? err.message : '';
       const code = (err as { code?: unknown } | null)?.code;
-      if (code === 401 || code === 403 || /invalid_token|unauthor|forbidden/i.test(text)) throw new SourceError(`${name} refused the token. Check MCP_TOKENS in .env.`);
+      if (code === 401 || code === 403 || /invalid_token|unauthor|forbidden/i.test(text)) throw new SourceError(`${name} refused the token. ${server.added ? 'Change it under Me → Connections.' : 'Check MCP_TOKENS in .env.'}`);
       throw new SourceError(`${name} could not be reached.`);
     } finally {
       await client.close().catch(() => {});
@@ -204,6 +219,25 @@ export function createMcp(servers: McpServer[], tokens: Map<string, string>): Mc
         return { text: resultText(res.content), isError: res.isError === true };
       });
     },
+    put(server, token) {
+      const at = servers.findIndex((s) => s.name === server.name);
+      if (at >= 0 && !servers[at]!.added) return false;
+      const next = { name: server.name, url: server.url, added: true };
+      if (at >= 0) servers[at] = next;
+      else servers.push(next);
+      if (token) tokens.set(server.name, token);
+      else tokens.delete(server.name);
+      lists.delete(server.name);
+      return true;
+    },
+    remove(name) {
+      const at = servers.findIndex((s) => s.name === name);
+      if (at < 0 || !servers[at]!.added) return false;
+      servers.splice(at, 1);
+      tokens.delete(name);
+      lists.delete(name);
+      return true;
+    },
   };
 }
 
@@ -223,10 +257,32 @@ export function createMockMcp(): McpClient {
     { name: 'restart_thing', description: 'Restarts a thing.', inputSchema: schema(name, ['name']), readOnly: false, destructive: false },
     { name: 'delete_thing', description: 'Deletes a thing for good.', inputSchema: schema(name, ['name']), readOnly: false, destructive: true },
   ];
+  const servers: McpServer[] = [{ name: 'homelab', url: 'http://homelab.test/mcp' }];
+  const withToken = new Set(['homelab']);
   return {
-    servers: [{ name: 'homelab', url: 'http://homelab.test/mcp' }],
-    hasToken: () => true,
-    list: async () => tools,
+    servers,
+    hasToken: (name) => withToken.has(name),
+    // A pretend server at an address containing "down" cannot be reached.
+    list: async (name) => {
+      if (servers.find((s) => s.name === name)?.url.includes('down')) throw new SourceError(`${name} could not be reached.`);
+      return tools;
+    },
+    put(server, token) {
+      const at = servers.findIndex((s) => s.name === server.name);
+      if (at >= 0 && !servers[at]!.added) return false;
+      if (at >= 0) servers[at] = { ...server, added: true };
+      else servers.push({ ...server, added: true });
+      if (token) withToken.add(server.name);
+      else withToken.delete(server.name);
+      return true;
+    },
+    remove(name) {
+      const at = servers.findIndex((s) => s.name === name);
+      if (at < 0 || !servers[at]!.added) return false;
+      servers.splice(at, 1);
+      withToken.delete(name);
+      return true;
+    },
     async call(server, tool, input) {
       mockMcpCalls.push({ server, tool, input });
       const thing = typeof input.name === 'string' ? input.name : 'nothing';

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { clientTools, createMockProvider } from '@ai-assist/router';
 import { PAYLOADS, proposalNote } from './actions.ts';
-import { levelOf, offered, parseServers, ranOnPrivate, parseTokens, RESULT_LIMIT, resultText, toolsBlock, withExtraServers, type McpTool } from './mcp.ts';
+import { createMcp, createMockMcp, levelOf, offered, parseServers, ranOnPrivate, serverProblem, parseTokens, RESULT_LIMIT, resultText, toolsBlock, withExtraServers, type McpTool } from './mcp.ts';
 
 const tool = (name: string, readOnly: boolean): McpTool => ({ name, description: `${name} does a thing`, inputSchema: { type: 'object', properties: {} }, readOnly, destructive: !readOnly });
 
@@ -107,4 +107,42 @@ test('a reply counts as holding private results only when a tool really ran on a
   assert.equal(ranOnPrivate([{ server: 'travel', ran: true }], marked), false);
   assert.equal(ranOnPrivate([], marked), false);
   assert.equal(ranOnPrivate([{ server: 'ledger', ran: true }], new Set()), false);
+});
+
+test('a server the owner types in is checked: its name, its address, and no password in the address', () => {
+  assert.equal(serverProblem('budget', 'https://budget.example.test/mcp'), null);
+  assert.equal(serverProblem('home-lab2', 'http://10.0.0.5:8080/mcp'), null);
+  assert.match(serverProblem('Budget App', 'https://budget.example.test/mcp') ?? '', /lower-case/);
+  assert.match(serverProblem('budget', 'budget.example.test/mcp') ?? '', /http/);
+  assert.match(serverProblem('budget', 'ftp://budget.example.test') ?? '', /http/);
+  assert.match(serverProblem('budget', 'https://sam:secret@budget.example.test/mcp') ?? '', /token in its own box/);
+});
+
+test('an added server can be changed and removed; one named in the settings cannot', () => {
+  const mcp = createMcp([{ name: 'travel', url: 'https://travel.example.test/mcp' }], new Map([['travel', 't-1']]));
+  assert.equal(mcp.put({ name: 'budget', url: 'https://budget.example.test/mcp' }, 'b-1'), true);
+  assert.deepEqual(mcp.servers.map((s) => [s.name, s.added === true]), [['travel', false], ['budget', true]]);
+  assert.equal(mcp.hasToken('budget'), true);
+  // Changed in place, and saving without a token takes the old one away.
+  assert.equal(mcp.put({ name: 'budget', url: 'https://other.example.test/mcp' }, null), true);
+  assert.equal(mcp.servers.length, 2);
+  assert.equal(mcp.servers[1]!.url, 'https://other.example.test/mcp');
+  assert.equal(mcp.hasToken('budget'), false);
+  // The settings own their names.
+  assert.equal(mcp.put({ name: 'travel', url: 'https://elsewhere.example.test/mcp' }, 'x'), false);
+  assert.equal(mcp.servers[0]!.url, 'https://travel.example.test/mcp');
+  assert.equal(mcp.remove('travel'), false);
+  assert.equal(mcp.hasToken('travel'), true);
+  assert.equal(mcp.remove('budget'), true);
+  assert.equal(mcp.remove('budget'), false);
+  assert.deepEqual(mcp.servers.map((s) => s.name), ['travel']);
+});
+
+test('the pretend server keeps to the same rules for added servers', () => {
+  const mcp = createMockMcp();
+  assert.equal(mcp.put({ name: 'homelab', url: 'http://x.test/mcp' }, null), false);
+  assert.equal(mcp.put({ name: 'extra', url: 'http://extra.test/mcp' }, null), true);
+  assert.equal(mcp.hasToken('extra'), false);
+  assert.equal(mcp.remove('homelab'), false);
+  assert.equal(mcp.remove('extra'), true);
 });

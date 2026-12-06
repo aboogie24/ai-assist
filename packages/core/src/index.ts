@@ -327,6 +327,8 @@ export const McpServerInfo = z.object({
   trusted: z.boolean(),
   /** The owner says what it returns is private: replies that use it are not mined for memories. */
   private: z.boolean(),
+  /** The owner added it from the app, so it can be changed or removed there. False for one named in the server's settings. */
+  added: z.boolean(),
   /** Why its tools could not be listed, when they could not. */
   problem: z.string().nullable(),
   tools: z.array(McpToolInfo),
@@ -334,7 +336,10 @@ export const McpServerInfo = z.object({
 export type McpServerInfo = z.infer<typeof McpServerInfo>;
 export const McpPage = z.object({ servers: z.array(McpServerInfo), maxCalls: z.number() });
 export type McpPage = z.infer<typeof McpPage>;
-export type McpPatch = { trusted?: boolean; private?: boolean; tools?: Record<string, 'off' | 'read' | 'ask'> };
+/** `url` and `token` only for a server added from the app. A token of null takes the stored one away; leaving it out keeps it. */
+export type McpPatch = { trusted?: boolean; private?: boolean; tools?: Record<string, 'off' | 'read' | 'ask'>; url?: string; token?: string | null };
+/** A server the owner adds from the app. The token is stored encrypted and never sent back. */
+export type McpAdd = { name: string; url: string; token?: string };
 
 /**
  * Me → Skills: instructions the owner writes for one kind of request ("plan a trip", "weekly review"). Only each
@@ -1112,6 +1117,8 @@ export function createClient(opts: ClientOptions) {
     setWebAccess: (enabled: boolean) => call(WebSettings, 'PUT', '/web', { enabled }),
     mcp: () => call(McpPage, 'GET', '/mcp'),
     setMcp: (name: string, patch: McpPatch) => call(McpPage, 'PUT', `/mcp/${encodeURIComponent(name)}`, patch),
+    addMcp: (server: McpAdd) => call(McpPage, 'POST', '/mcp', server),
+    removeMcp: (name: string) => call(McpPage, 'DELETE', `/mcp/${encodeURIComponent(name)}`),
     skills: () => call(SkillsPage, 'GET', '/skills'),
     addSkill: (input: SkillInput) => call(SkillsPage, 'POST', '/skills', input),
     updateSkill: (id: string, patch: Partial<SkillInput>) => call(SkillsPage, 'PUT', `/skills/${id}`, patch),

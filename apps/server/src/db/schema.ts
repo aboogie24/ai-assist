@@ -220,6 +220,10 @@ export const mcpServers = pgTable(
     // The owner says what this server returns is private (bank figures, health records): a reply that used it is kept
     // from the memory extractor, and anything remembered from that turn is private.
     private: boolean('private').notNull().default(false),
+    // Set for a server the owner added from the web app; null for one named in the environment (MCP_SERVERS).
+    url: text('url'),
+    // The bearer token for a server added from the web app, encrypted like a memory. Never sent back to a client.
+    token: sealedText('token'),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [uniqueIndex('mcp_servers_user_name').on(t.userId, t.name)],
