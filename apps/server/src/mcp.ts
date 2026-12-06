@@ -239,3 +239,8 @@ export function createMockMcp(): McpClient {
     },
   };
 }
+
+/** Whether any call that actually ran went to a server the owner marked private. One only proposed returned nothing. */
+export function ranOnPrivate(log: { server: string; ran: boolean }[], privateServers: ReadonlySet<string>): boolean {
+  return log.some((c) => c.ran && privateServers.has(c.server));
+}

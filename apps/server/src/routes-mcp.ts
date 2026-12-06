@@ -6,7 +6,7 @@ import { ToolPayload } from './actions.ts';
 import { SourceError } from './connectors.ts';
 import { mcpServers } from './db/schema.ts';
 import { HttpError, type Ctx, type ReplyTools } from './http.ts';
-import { levelOf, offered, toolsBlock, type McpTool, type ToolLevel, type Usable } from './mcp.ts';
+import { levelOf, offered, ranOnPrivate, toolsBlock, type McpTool, type ToolLevel, type Usable } from './mcp.ts';
 
 /**
  * Me → Connections: the MCP servers named in the environment, and which of their tools she may use.
@@ -45,6 +45,7 @@ export function mcpRoutes(app: FastifyInstance, ctx: Ctx) {
           host: host(s.url),
           hasToken: mcp.hasToken(s.name),
           trusted: row?.trusted ?? false,
+          private: row?.private ?? false,
           problem,
           tools: tools.map((t) => ({ name: t.name, description: t.description.slice(0, 400), readOnly: t.readOnly, destructive: t.destructive, level: levelOf(t, row?.tools[t.name]) })),
         };
@@ -55,7 +56,7 @@ export function mcpRoutes(app: FastifyInstance, ctx: Ctx) {
 
   app.get('/mcp', async (req): Promise<McpPage> => page((await ctx.requireUser(req)).id));
 
-  const Patch = z.object({ trusted: z.boolean().optional(), tools: z.record(z.string().min(1).max(200), z.enum(['off', 'read', 'ask'])).optional() }).strict();
+  const Patch = z.object({ trusted: z.boolean().optional(), private: z.boolean().optional(), tools: z.record(z.string().min(1).max(200), z.enum(['off', 'read', 'ask'])).optional() }).strict();
   app.put<{ Params: { name: string } }>('/mcp/:name', async (req): Promise<McpPage> => {
     const user = await ctx.requireUser(req);
     const name = req.params.name;
@@ -77,7 +78,7 @@ export function mcpRoutes(app: FastifyInstance, ctx: Ctx) {
         else tools[tool] = level;
       }
     }
-    const values = { tools, trusted: patch.trusted ?? row?.trusted ?? false, updatedAt: new Date() };
+    const values = { tools, trusted: patch.trusted ?? row?.trusted ?? false, private: patch.private ?? row?.private ?? false, updatedAt: new Date() };
     if (row) await db.update(mcpServers).set(values).where(eq(mcpServers.id, row.id));
     else await db.insert(mcpServers).values({ userId: user.id, name, ...values });
     return page(user.id);
@@ -86,11 +87,12 @@ export function mcpRoutes(app: FastifyInstance, ctx: Ctx) {
   if (!mcp) return;
 
   /** Every tool the owner switched on, per server, with servers that could not be reached named separately. */
-  async function usable(userId: string, privateIncluded: boolean): Promise<{ usable: Usable[]; servers: string[]; unreachable: string[] }> {
+  async function usable(userId: string, privateIncluded: boolean): Promise<{ usable: Usable[]; servers: string[]; unreachable: string[]; private: Set<string> }> {
     const rows = await chosen(userId);
     const out: Usable[] = [];
     const servers: string[] = [];
     const unreachable: string[] = [];
+    const marked = new Set<string>();
     for (const s of mcp!.servers) {
       const row = rows.get(s.name);
       if (!row || Object.keys(row.tools).length === 0) continue;
@@ -109,8 +111,9 @@ export function mcpRoutes(app: FastifyInstance, ctx: Ctx) {
         any = true;
       }
       if (any) servers.push(s.name);
+      if (any && row.private) marked.add(s.name);
     }
-    return { usable: out, servers, unreachable };
+    return { usable: out, servers, unreachable, private: marked };
   }
 
   ctx.tools = {
@@ -150,6 +153,7 @@ export function mcpRoutes(app: FastifyInstance, ctx: Ctx) {
         },
         proposed: () => proposal,
         log: () => log,
+        privateUsed: () => ranOnPrivate(log, found.private),
       };
       return reply;
     },

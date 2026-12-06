@@ -530,12 +530,15 @@ export function chatRoutes(app: FastifyInstance, ctx: Ctx) {
           const quick = env.models.quick;
           // The extractor is a cloud model too, so it only ever sees normal facts.
           const visible = all.filter((f) => f.sensitivity === 'normal').slice(0, 300);
+          // A reply that used a server the owner marked private holds what it returned (bank figures, say). The
+          // extractor does not see it, and whatever the owner's own words lead to is kept private.
+          const guarded = outside?.privateUsed() ?? false;
           const extracted = await provider.json({
             purpose: 'extract',
             model: quick.model,
             effort: quick.effort,
             system: EXTRACT_SYSTEM,
-            prompt: extractionPrompt({ ownerMessage: lastUser.content, assistantReply: usedWeb ? '(not shown: this reply drew on web pages)' : content, existing: visible, today: new Date().toDateString() }),
+            prompt: extractionPrompt({ ownerMessage: lastUser.content, assistantReply: guarded ? '(not shown: this reply drew on a source the owner marked private)' : usedWeb ? '(not shown: this reply drew on web pages)' : content, existing: visible, today: new Date().toDateString() }),
             schema: Extraction,
           });
           await logCall(db, {
@@ -548,7 +551,7 @@ export function chatRoutes(app: FastifyInstance, ctx: Ctx) {
             factIds: visible.map((f) => f.id),
           });
           if (extracted.value?.changes.length) {
-            const changes = await applyExtraction(db, { userId: user.id, sourceMessageId: lastUser.id, changes: extracted.value.changes, visible, all });
+            const changes = await applyExtraction(db, { userId: user.id, sourceMessageId: lastUser.id, changes: extracted.value.changes, visible, all, forcePrivate: guarded });
             if (changes.length) send({ type: 'memory', changes });
           }
         } catch (err) {

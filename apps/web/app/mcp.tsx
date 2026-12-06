@@ -77,12 +77,16 @@ function Server({ server, working, open, onOpen, onChange }: { server: McpServer
             <button className={`chip${server.trusted ? ' on' : ''}`} aria-pressed={server.trusted} disabled={working} onClick={() => onChange({ trusted: !server.trusted })}>
               {server.trusted ? 'Runs on my own machines' : 'Not marked as mine'}
             </button>
+            <button className={`chip${server.private ? ' on' : ''}`} aria-pressed={server.private} disabled={working} onClick={() => onChange({ private: !server.private })}>
+              {server.private ? 'What it returns is private' : 'Not marked private'}
+            </button>
           </div>
           <p className="hint">
             {server.trusted
               ? 'Marked as yours: I may use it even in a reply where you let me see private memories.'
               : 'Not marked as yours: I leave it out of any reply where you let me see private memories, so they cannot be passed on to it.'}
           </p>
+          {server.private && <p className="hint">Marked private: I do not make memories from a reply that used it, and anything I remember from what you said in that turn is kept private. The reply itself still stays in the conversation.</p>}
           {open && (
             <ul className="mcp-tools">
               {server.tools.map((t) => (

@@ -127,7 +127,7 @@ export async function logCall(
  */
 export async function applyExtraction(
   db: Db,
-  input: { userId: string; sourceMessageId: string | null; changes: Extraction['changes']; visible: FactRow[]; all: FactRow[] },
+  input: { userId: string; sourceMessageId: string | null; changes: Extraction['changes']; visible: FactRow[]; all: FactRow[]; forcePrivate?: boolean },
 ): Promise<MemoryChange[]> {
   const known = new Set(input.all.map((f) => normalize(f.text)));
   const visible = new Map(input.visible.map((f) => [f.id, f]));
@@ -146,7 +146,7 @@ export async function applyExtraction(
           userId: input.userId,
           text,
           subject,
-          sensitivity: finalSensitivity(text, subject, change.sensitivity),
+          sensitivity: finalSensitivity(text, subject, input.forcePrivate ? 'private' : change.sensitivity),
           source: 'chat',
           sourceMessageId: input.sourceMessageId,
         })
@@ -163,7 +163,7 @@ export async function applyExtraction(
       if (!text || normalize(text) === normalize(target.text)) continue;
       const [row] = await db
         .update(facts)
-        .set({ text, sensitivity: finalSensitivity(text, target.subject, target.sensitivity), updatedAt: new Date() })
+        .set({ text, sensitivity: finalSensitivity(text, target.subject, input.forcePrivate ? 'private' : target.sensitivity), updatedAt: new Date() })
         .where(eq(facts.id, target.id))
         .returning();
       await db.insert(factHistory).values({ factId: target.id, change: 'Corrected in conversation', previousText: target.text });

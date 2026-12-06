@@ -45,6 +45,8 @@ export interface ReplyTools {
   proposed(): ToolPayload | null;
   /** Every call, in order, for the ledger. */
   log(): { server: string; tool: string; ran: boolean }[];
+  /** True once a tool has run on a server the owner marked private, so the reply holds what it returned. */
+  privateUsed(): boolean;
 }
 
 /** Outside (MCP) tools. Set up by the MCP module. */
