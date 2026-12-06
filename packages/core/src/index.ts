@@ -325,6 +325,8 @@ export const McpServerInfo = z.object({
   hasToken: z.boolean(),
   /** The owner says it runs on their own machines. */
   trusted: z.boolean(),
+  /** The owner says what it returns is private: replies that use it are not mined for memories. */
+  private: z.boolean(),
   /** Why its tools could not be listed, when they could not. */
   problem: z.string().nullable(),
   tools: z.array(McpToolInfo),
@@ -332,7 +334,7 @@ export const McpServerInfo = z.object({
 export type McpServerInfo = z.infer<typeof McpServerInfo>;
 export const McpPage = z.object({ servers: z.array(McpServerInfo), maxCalls: z.number() });
 export type McpPage = z.infer<typeof McpPage>;
-export type McpPatch = { trusted?: boolean; tools?: Record<string, 'off' | 'read' | 'ask'> };
+export type McpPatch = { trusted?: boolean; private?: boolean; tools?: Record<string, 'off' | 'read' | 'ask'> };
 
 /**
  * Me → Skills: instructions the owner writes for one kind of request ("plan a trip", "weekly review"). Only each

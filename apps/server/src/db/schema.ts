@@ -217,6 +217,9 @@ export const mcpServers = pgTable(
     tools: jsonb('tools').$type<Record<string, 'read' | 'ask'>>().notNull().default({}),
     // The owner says this server runs on their own machines, so it may be used in a reply that includes private memories.
     trusted: boolean('trusted').notNull().default(false),
+    // The owner says what this server returns is private (bank figures, health records): a reply that used it is kept
+    // from the memory extractor, and anything remembered from that turn is private.
+    private: boolean('private').notNull().default(false),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [uniqueIndex('mcp_servers_user_name').on(t.userId, t.name)],

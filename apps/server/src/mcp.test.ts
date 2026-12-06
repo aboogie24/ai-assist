@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { clientTools, createMockProvider } from '@ai-assist/router';
 import { PAYLOADS, proposalNote } from './actions.ts';
-import { levelOf, offered, parseServers, parseTokens, RESULT_LIMIT, resultText, toolsBlock, withExtraServers, type McpTool } from './mcp.ts';
+import { levelOf, offered, parseServers, ranOnPrivate, parseTokens, RESULT_LIMIT, resultText, toolsBlock, withExtraServers, type McpTool } from './mcp.ts';
 
 const tool = (name: string, readOnly: boolean): McpTool => ({ name, description: `${name} does a thing`, inputSchema: { type: 'object', properties: {} }, readOnly, destructive: !readOnly });
 
@@ -96,4 +96,15 @@ test('servers the deployment adds join the owner\'s list without replacing any o
   assert.equal(merged, 'a=http://a/mcp, travel=http://mine/mcp');
   assert.deepEqual(parseServers(merged).problems, []);
   assert.equal(withExtraServers('a=http://a/mcp', ''), 'a=http://a/mcp');
+});
+
+test('a reply counts as holding private results only when a tool really ran on a server marked private', () => {
+  const marked = new Set(['ledger']);
+  assert.equal(ranOnPrivate([{ server: 'ledger', ran: true }], marked), true);
+  assert.equal(ranOnPrivate([{ server: 'travel', ran: true }, { server: 'ledger', ran: true }], marked), true);
+  // Only proposed: it waits for Confirm and returned nothing.
+  assert.equal(ranOnPrivate([{ server: 'ledger', ran: false }], marked), false);
+  assert.equal(ranOnPrivate([{ server: 'travel', ran: true }], marked), false);
+  assert.equal(ranOnPrivate([], marked), false);
+  assert.equal(ranOnPrivate([{ server: 'ledger', ran: true }], new Set()), false);
 });
