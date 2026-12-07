@@ -335,6 +335,9 @@ ol.steps code { overflow-wrap: anywhere; }
 .nudges { display: flex; flex-direction: column; gap: 6px; padding: 10px 16px 0; align-items: flex-start; }
 .nudge { display: flex; align-items: center; gap: 10px; width: 100%; background: var(--panel); border: 1px solid var(--line); border-left: 3px solid var(--gold); border-radius: 10px; padding: 8px 10px; }
 .nudge.due { border-left-color: var(--clay); }
+.nudge.task { flex-wrap: wrap; }
+.nudge.task .nudge-body { flex: 1 1 200px; }
+.nudge-answers { display: flex; gap: 6px; flex-wrap: wrap; }
 .nudge.event { border-left-color: var(--lapis); }
 .nudge-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; font-size: 14px; }
 .nudge-body .hint { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -450,16 +453,23 @@ a.chip { text-decoration: none; }
 .mcp-server { border: 1px solid var(--line); border-radius: 12px; padding: 12px; margin: 10px 0; display: flex; flex-direction: column; gap: 8px; }
 .mcp .panel-head h2 { margin: 12px 0 0; }
 .mcp .panel-head .chip { flex: none; }
-dialog.mcp-add { width: min(420px, calc(100vw - 24px)); max-height: calc(100dvh - 24px); overflow: auto; background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 16px; padding: 18px; }
-dialog.mcp-add::backdrop { background: rgba(6, 4, 10, 0.66); }
-.mcp-add form { display: flex; flex-direction: column; gap: 12px; }
-.mcp-add .panel-head { margin: 0; }
-.mcp-add .panel-head strong { font-family: var(--serif); font-weight: 500; font-size: 18px; }
-.mcp-add-x { background: none; border: 0; color: var(--muted); font-size: 22px; line-height: 1; padding: 2px 6px; cursor: pointer; border-radius: 8px; }
-.mcp-add-x:hover { color: var(--text); }
-.mcp-add-x:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
-.mcp-add-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 2px; }
-.mcp-add-actions .chip { padding: 7px 14px; font-size: 13px; }
+dialog.modal { width: min(420px, calc(100vw - 24px)); max-height: calc(100dvh - 24px); overflow: auto; background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 16px; padding: 18px; }
+dialog.modal::backdrop { background: rgba(6, 4, 10, 0.66); }
+.modal form { display: flex; flex-direction: column; gap: 12px; }
+.modal .panel-head { margin: 0; }
+.modal .panel-head strong { font-family: var(--serif); font-weight: 500; font-size: 18px; }
+.modal-x { background: none; border: 0; color: var(--muted); font-size: 22px; line-height: 1; padding: 2px 6px; cursor: pointer; border-radius: 8px; }
+.modal-x:hover { color: var(--text); }
+.modal-x:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
+.modal-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 2px; }
+.modal-actions .chip { padding: 7px 14px; font-size: 13px; }
+/* Dialogs: the add-server and task forms. */
+.modal-row { display: flex; gap: 10px; }
+.modal-row > label { flex: 1; min-width: 0; }
+.modal select { width: 100%; padding: 9px 10px; border-radius: 10px; }
+.modal label.inline { align-items: flex-start; font-size: 12.5px; }
+.modal label.inline input { margin-top: 2px; flex: none; }
+.modal-actions .modal-left { margin-right: auto; }
 .mcp-empty { justify-content: space-between; padding: 14px; }
 .mcp-tools { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
 .mcp-tools li { display: flex; gap: 10px; align-items: center; justify-content: space-between; padding: 6px 0; border-top: 1px solid var(--line); }
@@ -516,7 +526,29 @@ dialog.mcp-add::backdrop { background: rgba(6, 4, 10, 0.66); }
 .sched-tools .chip i, .sched-kind i { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
 .sched-readout { margin-left: auto; font-size: 13px; color: var(--muted); }
 .sched-readout b { color: var(--text); font-family: var(--serif); font-weight: 500; font-size: 15px; }
-.sched-stage { flex: 1; min-height: 0; position: relative; display: flex; }
+.sched-stage { flex: 1; min-height: 0; display: flex; }
+.sched-draw { flex: 1; min-width: 0; min-height: 0; position: relative; display: flex; }
+.sched-tasks { flex: none; width: 320px; border-left: 1px solid var(--line); padding: 4px 16px 16px; overflow-y: auto; display: flex; flex-direction: column; gap: 6px; }
+.sched-tasks .panel-head { margin: 4px 0; }
+.sched-tasks h2 { font-size: 18px; }
+.sched-tasks h3 { font: 600 10.5px var(--sans); letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); margin: 10px 0 2px; display: flex; gap: 6px; }
+.sched-tasks h3 span { font-weight: 400; }
+.sched-tasks .late { color: var(--clay); }
+.sched-tasks ul { list-style: none; margin: 0; padding: 0; }
+.sched-tasks li { display: flex; gap: 10px; align-items: flex-start; padding: 7px 0; border-top: 1px solid var(--line); }
+.task-tick { flex: none; width: 18px; height: 18px; margin-top: 2px; border: 1.5px solid var(--muted); border-radius: 6px; background: none; cursor: pointer; padding: 0; }
+.task-tick:hover { border-color: var(--ok); background: color-mix(in srgb, var(--ok) 25%, transparent); }
+.task-tick:disabled { opacity: 0.5; cursor: default; }
+.task-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; background: none; border: 0; padding: 0; font: inherit; font-size: 14px; color: var(--text); text-align: left; cursor: pointer; overflow-wrap: anywhere; }
+.task-text:hover span:first-child { text-decoration: underline; }
+.task-tick:focus-visible, .task-text:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; border-radius: 6px; }
+.sched-tasks-close { display: none; }
+/* Not enough room for the drawing and the list side by side: the list covers the drawing while it is open. */
+@media (max-width: 899px) {
+  .sched-stage { position: relative; }
+  .sched-tasks { position: absolute; inset: 0; width: auto; border-left: 0; background: var(--bg); z-index: 2; }
+  .sched-tasks-close { display: inline-block; }
+}
 .sched-svg { flex: 1; min-width: 0; min-height: 0; display: block; touch-action: none; cursor: grab; user-select: none; -webkit-user-select: none; }
 .sched-svg:active { cursor: grabbing; }
 .sched-svg [data-id], .sched-svg [data-act] { cursor: pointer; }

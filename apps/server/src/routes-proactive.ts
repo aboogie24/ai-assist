@@ -33,7 +33,7 @@ export function proactiveRoutes(app: FastifyInstance, ctx: Ctx & { internalToken
     modelReady: Boolean(ctx.provider),
   });
 
-  const toNudge = (n: typeof nudges.$inferSelect, url: string | null): Nudge => ({ id: n.id, kind: n.kind, title: n.title, text: n.text, messageId: n.messageId, itemId: n.itemId, url: url?.startsWith('https://') ? url : null, createdAt: n.createdAt.toISOString() });
+  const toNudge = (n: typeof nudges.$inferSelect, url: string | null): Nudge => ({ id: n.id, kind: n.kind, title: n.title, text: n.text, messageId: n.messageId, itemId: n.itemId, taskId: n.taskId, url: url?.startsWith('https://') ? url : null, createdAt: n.createdAt.toISOString() });
 
   const has = async (userId: string, key: string) => (await db.select({ id: nudges.id }).from(nudges).where(and(eq(nudges.userId, userId), eq(nudges.dedupeKey, key))).limit(1)).length > 0;
 
@@ -143,6 +143,16 @@ export function proactiveRoutes(app: FastifyInstance, ctx: Ctx & { internalToken
         room -= 1;
       }
     }
+    // Her own task list: a reminder whose time has come. Quiet hours hold it back until they end.
+    for (const draft of ctx.tasks ? await ctx.tasks.due(user.id, now, user.timezone) : []) {
+      if (room <= 0) break;
+      const made = await db.insert(nudges).values({ userId: user.id, day: local.date, ...draft }).onConflictDoNothing().returning({ id: nudges.id });
+      if (made.length) {
+        await ctx.notify(user.id, { title: draft.title, tag: draft.dedupeKey });
+        added += 1;
+        room -= 1;
+      }
+    }
     // Last, so she knows what the rules already raised and does not say it again.
     if (user.noticeAt && user.lastNoticeDay !== local.date && isTime(local.minutes, user.noticeAt)) added += await notice(user, local.date, room, now);
     return added;
@@ -194,6 +204,19 @@ export function proactiveRoutes(app: FastifyInstance, ctx: Ctx & { internalToken
     if (req.params.id === 'all') await db.update(nudges).set({ dismissedAt: new Date() }).where(and(eq(nudges.userId, user.id), isNull(nudges.dismissedAt)));
     else if (isUuid(req.params.id)) await db.update(nudges).set({ dismissedAt: new Date() }).where(and(eq(nudges.userId, user.id), eq(nudges.id, req.params.id)));
     else throw new HttpError(404, 'not_found', 'No such nudge.');
+    return { ok: true };
+  });
+
+  // A reminder from the task list, answered where it was raised: finished, or put off.
+  app.post<{ Params: { id: string } }>('/nudges/:id/task', async (req) => {
+    const user = await ctx.requireUser(req);
+    const { answer } = z.object({ answer: z.enum(['done', 'hour', 'tomorrow']) }).parse(req.body);
+    if (!isUuid(req.params.id)) throw new HttpError(404, 'not_found', 'No such nudge.');
+    const [nudge] = await db.select().from(nudges).where(and(eq(nudges.userId, user.id), eq(nudges.id, req.params.id))).limit(1);
+    if (!nudge?.taskId || !ctx.tasks) throw new HttpError(404, 'not_found', 'That is not a reminder from your task list.');
+    const ok = await ctx.tasks.answer(user.id, nudge.taskId, answer, user.timezone);
+    await db.update(nudges).set({ dismissedAt: new Date() }).where(eq(nudges.id, nudge.id));
+    if (!ok) throw new HttpError(409, 'task_closed', 'That task is already finished or dropped.');
     return { ok: true };
   });
 

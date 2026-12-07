@@ -341,6 +341,50 @@ export type McpPatch = { trusted?: boolean; private?: boolean; tools?: Record<st
 /** A server the owner adds from the app. The token is stored encrypted and never sent back. */
 export type McpAdd = { name: string; url: string; token?: string };
 
+// Tasks: her own list of things the owner wants done or to be reminded of.
+export const TASK_LIMITS = { open: 500, text: 500 } as const;
+export const TaskRepeat = z.enum(['none', 'daily', 'weekly', 'monthly']);
+export type TaskRepeat = z.infer<typeof TaskRepeat>;
+export const Task = z.object({
+  id: z.string(),
+  text: z.string(),
+  sensitivity: z.enum(['normal', 'private']),
+  /** When it is due, as an instant. Null: no date. */
+  dueAt: z.string().nullable(),
+  /** True when it is due on a day rather than at a time. */
+  allDay: z.boolean(),
+  /** When she will bring it up. Null: she will not, though it stays on the list. */
+  remindAt: z.string().nullable(),
+  repeat: TaskRepeat,
+  state: z.enum(['open', 'done', 'dropped']),
+  /** Put off until then: nothing is raised before it. */
+  snoozedUntil: z.string().nullable(),
+  /** Where it came from: said in a conversation, or added by hand. */
+  source: z.enum(['chat', 'hand']),
+  /** When it was last finished. A repeating task stays open and moves to its next time. */
+  doneAt: z.string().nullable(),
+  createdAt: z.string(),
+  updatedAt: z.string(),
+});
+export type Task = z.infer<typeof Task>;
+export const TasksPage = z.object({ tasks: z.array(Task), limits: z.object({ open: z.number(), text: z.number() }) });
+export type TasksPage = z.infer<typeof TasksPage>;
+/** Times are instants (ISO, with an offset or Z). */
+export const TaskInput = z.object({
+  text: z.string().trim().min(1).max(TASK_LIMITS.text),
+  dueAt: z.string().datetime({ offset: true }).nullable().optional(),
+  allDay: z.boolean().optional(),
+  remindAt: z.string().datetime({ offset: true }).nullable().optional(),
+  repeat: TaskRepeat.optional(),
+  private: z.boolean().optional(),
+});
+export type TaskInput = z.infer<typeof TaskInput>;
+export const TaskPatch = TaskInput.partial().extend({
+  state: z.enum(['open', 'done', 'dropped']).optional(),
+  snoozedUntil: z.string().datetime({ offset: true }).nullable().optional(),
+});
+export type TaskPatch = z.infer<typeof TaskPatch>;
+
 /**
  * Me → Skills: instructions the owner writes for one kind of request ("plan a trip", "weekly review"). Only each
  * skill's name and its "when to use" line go with every message; she loads the full text when a message needs it.
@@ -698,6 +742,8 @@ export const Nudge = z.object({
   /** For a brief or review: the reply in the Stream that holds all of it. */
   messageId: z.string().nullable(),
   itemId: z.string().nullable(),
+  /** For a reminder from her own task list: the task. It can be finished or put off from the nudge. */
+  taskId: z.string().nullable().default(null),
   /** For a reminder: the card or event in the app it came from, when that app gives a link. */
   url: z.string().nullable(),
   createdAt: z.string(),
@@ -1119,6 +1165,10 @@ export function createClient(opts: ClientOptions) {
     setMcp: (name: string, patch: McpPatch) => call(McpPage, 'PUT', `/mcp/${encodeURIComponent(name)}`, patch),
     addMcp: (server: McpAdd) => call(McpPage, 'POST', '/mcp', server),
     removeMcp: (name: string) => call(McpPage, 'DELETE', `/mcp/${encodeURIComponent(name)}`),
+    tasks: (state: 'open' | 'done' | 'all' = 'open') => call(TasksPage, 'GET', `/tasks?state=${state}`),
+    addTask: (input: TaskInput) => call(TasksPage, 'POST', '/tasks', input),
+    setTask: (id: string, patch: TaskPatch) => call(TasksPage, 'PATCH', `/tasks/${id}`, patch),
+    removeTask: (id: string) => call(TasksPage, 'DELETE', `/tasks/${id}`),
     skills: () => call(SkillsPage, 'GET', '/skills'),
     addSkill: (input: SkillInput) => call(SkillsPage, 'POST', '/skills', input),
     updateSkill: (id: string, patch: Partial<SkillInput>) => call(SkillsPage, 'PUT', `/skills/${id}`, patch),
@@ -1136,6 +1186,8 @@ export function createClient(opts: ClientOptions) {
     testPush: () => call(z.object({ sent: z.number() }), 'POST', '/push/test'),
     nudges: () => call(z.array(Nudge), 'GET', '/nudges'),
     /** Pass "all" to clear every nudge. */
+    /** Answers a reminder from the task list: finished, or put off for an hour or until tomorrow morning. */
+    answerTaskNudge: (id: string, answer: 'done' | 'hour' | 'tomorrow') => call(z.object({ ok: z.boolean() }), 'POST', `/nudges/${id}/task`, { answer }),
     dismissNudge: (id: string) => call(z.object({ ok: z.boolean() }), 'POST', `/nudges/${id}/dismiss`),
 
     voice: () => call(VoiceStatus, 'GET', '/voice'),
