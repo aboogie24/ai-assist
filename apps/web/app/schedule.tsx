@@ -1,8 +1,9 @@
 'use client';
 
-import type { ScheduleItem } from '@ai-assist/core';
+import type { ScheduleItem, Task } from '@ai-assist/core';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import { api, errorText } from './api';
+import { TaskDialog, TasksPanel } from './tasks';
 
 /*
  * The Schedule: time as a string you pull through.
@@ -18,12 +19,14 @@ const SPAN = 43;
 /** Below this width the strand replaces the spiral. */
 const NARROW = 640;
 
-type Entry = { id: string; t: number; end: number | null; timed: boolean; kind: ScheduleItem['kind']; title: string; source: string; place: string; note: string; done: boolean; url: string | null; hidden: boolean };
+/** What is on the string: the owner's connected items, and the dated tasks from her own list. */
+type Kind = ScheduleItem['kind'] | 'task';
+type Entry = { id: string; t: number; end: number | null; timed: boolean; kind: Kind; title: string; source: string; place: string; note: string; done: boolean; url: string | null; hidden: boolean };
 type Cal = { midnight: Date; nowD: number; wd0: number };
 type View = { w: number; h: number; head: number; sel: string | null; list: Entry[]; cal: Cal };
 
-const KINDS: Partial<Record<ScheduleItem['kind'], [string, string]>> = { event: ['Calendar', 'var(--lapis)'], card: ['Trello card', 'var(--gold)'] };
-const kindOf = (k: ScheduleItem['kind']): [string, string] => KINDS[k] ?? ['Other', 'var(--muted)'];
+const KINDS: Partial<Record<Kind, [string, string]>> = { event: ['Calendar', 'var(--lapis)'], card: ['Trello card', 'var(--gold)'], task: ['Task', 'var(--ok)'] };
+const kindOf = (k: Kind): [string, string] => KINDS[k] ?? ['Other', 'var(--muted)'];
 
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
 const n1 = (v: number) => v.toFixed(1);
@@ -45,7 +48,7 @@ function rel(cal: Cal, t: number): string {
 }
 
 /** Where an item sits on the string: whole days from today plus how far through its own day it is, so a clock change does not shift it. */
-function place(cal: Cal, it: ScheduleItem): { t: number; end: number | null } {
+function place(cal: Cal, it: Pick<ScheduleItem, 'day' | 'dueAt' | 'endAt'>): { t: number; end: number | null } {
   const dayOf = (d: Date) => Math.round((new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime() - cal.midnight.getTime()) / DAY);
   const at = (d: Date) => dayOf(d) + (d.getHours() * 60 + d.getMinutes()) / 1440;
   if (it.day) {
@@ -211,6 +214,12 @@ export function Schedule({ active, onAsk }: { active: boolean; /** Put words in 
   const [sel, setSel] = useState<string | null>(null);
   const [show, setShow] = useState<Record<string, boolean>>({ event: true, card: true });
   const [hideDone, setHideDone] = useState(false);
+  const [tasks, setTasks] = useState<Task[] | null>(null);
+  const [tasksError, setTasksError] = useState<string | null>(null);
+  const [tasksBusy, setTasksBusy] = useState(false);
+  // Open beside the drawing when there is room for both; on a small screen it covers the drawing, so it starts shut.
+  const [panel, setPanel] = useState(false);
+  const [editing, setEditing] = useState<Task | 'new' | null>(null);
   const [head, setHead] = useState(0);
   const [size, setSize] = useState({ w: 0, h: 0 });
   const svgRef = useRef<SVGSVGElement>(null);
@@ -235,6 +244,10 @@ export function Schedule({ active, onAsk }: { active: boolean; /** Put words in 
       },
       (err) => setError(errorText(err)),
     );
+    api.tasks().then((page) => { setTasks(page.tasks); setTasksError(null); }, (err) => setTasksError(errorText(err)));
+  }, []);
+  useEffect(() => {
+    setPanel(window.matchMedia('(min-width: 900px)').matches);
   }, []);
   useEffect(() => {
     if (active) load();
@@ -242,10 +255,21 @@ export function Schedule({ active, onAsk }: { active: boolean; /** Put words in 
 
   const all = useMemo<Entry[]>(() => {
     if (!raw || !cal) return [];
-    return raw.map((it) => ({ id: it.id, ...place(cal, it), timed: !it.allDay, kind: it.kind, title: it.title, source: it.source, place: it.place, note: it.excerpt, done: it.done, url: it.url, hidden: it.sensitivity === 'private' }));
-  }, [raw, cal]);
+    const dated = (tasks ?? []).filter((t) => t.dueAt).map<Entry>((t) => {
+      const d = new Date(t.dueAt!);
+      // A day with no time sits at the middle of its day, like an all-day event.
+      const day = t.allDay ? `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}` : null;
+      return { id: `task:${t.id}`, ...place(cal, { day, dueAt: t.dueAt!, endAt: null }), timed: !t.allDay, kind: 'task', title: t.text, source: 'Your task list', place: t.repeat === 'none' ? '' : `Repeats ${t.repeat}`, note: '', done: false, url: null, hidden: t.sensitivity === 'private' };
+    });
+    return [...raw.map<Entry>((it) => ({ id: it.id, ...place(cal, it), timed: !it.allDay, kind: it.kind, title: it.title, source: it.source, place: it.place, note: it.excerpt, done: it.done, url: it.url, hidden: it.sensitivity === 'private' })), ...dated];
+  }, [raw, cal, tasks]);
   const list = useMemo(() => all.filter((e) => (show[e.kind] ?? true) && !(hideDone && e.done)).sort((a, b) => a.t - b.t), [all, show, hideDone]);
   const picked = sel ? all.find((e) => e.id === sel) ?? null : null;
+  const pickedTask = picked?.kind === 'task' ? (tasks ?? []).find((t) => `task:${t.id}` === picked.id) ?? null : null;
+  const finish = (t: Task) => {
+    setTasksBusy(true);
+    api.setTask(t.id, { state: 'done' }).then((page) => { setTasks(page.tasks); setTasksError(null); setSel((s) => (s === `task:${t.id}` && t.repeat === 'none' ? null : s)); }, (err) => setTasksError(errorText(err))).finally(() => setTasksBusy(false));
+  };
 
   const go = useCallback((t: number) => {
     target.current = clamp(t);
@@ -356,6 +380,9 @@ export function Schedule({ active, onAsk }: { active: boolean; /** Put words in 
             Hide done
           </button>
         )}
+        <button type="button" className={`chip${panel ? ' lit' : ''}`} aria-pressed={panel} onClick={() => setPanel((v) => !v)}>
+          Tasks{tasks?.length ? ` ${tasks.length}` : ''}
+        </button>
         {cal && (
           <span className="sched-readout">
             Looking at <b>{fmtDay(cal, head)}</b> · {away ? rel(cal, head) : 'now'}
@@ -368,6 +395,7 @@ export function Schedule({ active, onAsk }: { active: boolean; /** Put words in 
         )}
       </div>
       <div className="sched-stage">
+       <div className="sched-draw">
         <svg ref={svgRef} className="sched-svg" role="img" aria-label="Your schedule, drawn as a string of days. The same items are listed after it." onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={() => (drag.current = null)} />
         {error && (
           <div className="sched-note">
@@ -378,7 +406,7 @@ export function Schedule({ active, onAsk }: { active: boolean; /** Put words in 
           </div>
         )}
         {!error && raw === null && <p className="sched-note hint">Reading your calendar and cards…</p>}
-        {!error && raw !== null && all.length === 0 && <p className="sched-note hint">Nothing with a date in the next six weeks. Connect a calendar or Trello under Me → Connections and it will appear here.</p>}
+        {!error && raw !== null && all.length === 0 && <p className="sched-note hint">Nothing with a date in the next six weeks. Add a task with a day, or connect a calendar or Trello under Me → Connections, and it will appear here.</p>}
         {/* The same items as plain buttons, for a screen reader or the Tab key. */}
         {cal && (
           <ol className="sched-list">
@@ -409,7 +437,17 @@ export function Schedule({ active, onAsk }: { active: boolean; /** Put words in 
             <p className="hint">{[picked.source, picked.place].filter(Boolean).join(' · ')}</p>
             {picked.note && <p className="hint">{picked.note}</p>}
             <div className="chips">
-              <button type="button" className="chip gold" onClick={() => onAsk(`About “${picked.title}” (${whenText(picked)}): `)}>
+              {pickedTask && (
+                <>
+                  <button type="button" className="chip gold" disabled={tasksBusy} onClick={() => finish(pickedTask)}>
+                    Done
+                  </button>
+                  <button type="button" className="chip" onClick={() => setEditing(pickedTask)}>
+                    Change
+                  </button>
+                </>
+              )}
+              <button type="button" className={`chip${pickedTask ? '' : ' gold'}`} onClick={() => onAsk(`About “${picked.title}” (${whenText(picked)}): `)}>
                 Ask her about this
               </button>
               {picked.kind === 'event' && (
@@ -428,10 +466,13 @@ export function Schedule({ active, onAsk }: { active: boolean; /** Put words in 
                 </a>
               )}
             </div>
-            {picked.kind !== 'note' && <p className="hint">These put the words in the Stream for you to send. She proposes any change as a card, and nothing moves until you confirm it.</p>}
+            {picked.kind !== 'note' && picked.kind !== 'task' && <p className="hint">These put the words in the Stream for you to send. She proposes any change as a card, and nothing moves until you confirm it.</p>}
           </aside>
         )}
+       </div>
+        {panel && <TasksPanel tasks={tasks} error={tasksError} busy={tasksBusy} onAdd={() => setEditing('new')} onEdit={setEditing} onDone={finish} onClose={() => setPanel(false)} />}
       </div>
+      {editing && <TaskDialog task={editing === 'new' ? null : editing} onSaved={(next) => { setTasks(next); setTasksError(null); setEditing(null); }} onClose={() => setEditing(null)} />}
     </div>
   );
 }

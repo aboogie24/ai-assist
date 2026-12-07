@@ -303,6 +303,34 @@ export const entityLinks = pgTable(
   (t) => [primaryKey({ columns: [t.entityId, t.targetKind, t.targetId] }), index('entity_links_target_idx').on(t.targetId)],
 );
 
+// Her own task list: what the owner asked to be reminded of or wants done.
+export const tasks = pgTable(
+  'tasks',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    // Stored encrypted (see atrest.ts); read back as plain text.
+    text: sealedText('text').notNull(),
+    sensitivity: text('sensitivity', { enum: ['normal', 'private'] }).notNull().default('normal'),
+    dueAt: timestamp('due_at', { withTimezone: true }),
+    // Due on a day rather than at a time: dueAt is then that day's midnight where the owner was.
+    allDay: boolean('all_day').notNull().default(false),
+    remindAt: timestamp('remind_at', { withTimezone: true }),
+    repeat: text('repeat', { enum: ['none', 'daily', 'weekly', 'monthly'] }).notNull().default('none'),
+    state: text('state', { enum: ['open', 'done', 'dropped'] }).notNull().default('open'),
+    snoozedUntil: timestamp('snoozed_until', { withTimezone: true }),
+    source: text('source', { enum: ['chat', 'hand'] }).notNull(),
+    sourceMessageId: uuid('source_message_id').references(() => messages.id, { onDelete: 'set null' }),
+    // The last time it was finished. A repeating task stays open and moves on to its next time.
+    doneAt: timestamp('done_at', { withTimezone: true }),
+    createdAt: createdAt(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index('tasks_user_state').on(t.userId, t.state, t.dueAt)],
+);
+
 // Things she brings up without being asked: the morning brief, the weekly review, a card coming due, an event about to start.
 export const nudges = pgTable(
   'nudges',
@@ -321,6 +349,8 @@ export const nudges = pgTable(
     // The reply in the Stream that a brief or review produced.
     messageId: uuid('message_id'),
     itemId: uuid('item_id'),
+    // For a reminder from her own task list.
+    taskId: uuid('task_id'),
     createdAt: createdAt(),
     dismissedAt: timestamp('dismissed_at', { withTimezone: true }),
   },

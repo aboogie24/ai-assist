@@ -169,6 +169,20 @@
       "when": 1796566076639,
       "tag": "0023_numerous_spencer_smythe",
       "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "7",
+      "when": 1796607301585,
+      "tag": "0024_salty_paladin",
+      "breakpoints": true
+    },
+    {
+      "idx": 25,
+      "version": "7",
+      "when": 1796607540676,
+      "tag": "0025_colorful_grim_reaper",
+      "breakpoints": true
     }
   ]
 }

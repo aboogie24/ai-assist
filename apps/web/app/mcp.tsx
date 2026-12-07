@@ -111,13 +111,15 @@ function AddServer({ working, error, onSubmit, onClose }: { working: boolean; er
   useEffect(() => {
     const el = box.current;
     if (el && !el.open) el.showModal();
+    // Opening a dialog puts the keyboard on its first control, the close button: move it to the first field.
+    el?.querySelector<HTMLInputElement>('input')?.focus();
   }, []);
   return (
-    <dialog ref={box} className="mcp-add" aria-labelledby="mcp-add-title" onClose={onClose} onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+    <dialog ref={box} className="modal" aria-labelledby="mcp-add-title" onClose={onClose} onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
       <form onSubmit={onSubmit}>
         <div className="panel-head">
           <strong id="mcp-add-title">Add a server</strong>
-          <button className="mcp-add-x" type="button" aria-label="Close" onClick={onClose}>
+          <button className="modal-x" type="button" aria-label="Close" onClick={onClose}>
             ×
           </button>
         </div>
@@ -139,7 +141,7 @@ function AddServer({ working, error, onSubmit, onClose }: { working: boolean; er
         </label>
         <p className="hint">Every tool of a new server starts off, so nothing runs until you switch it on.</p>
         {error && <p className="error" role="alert">{error}</p>}
-        <div className="mcp-add-actions">
+        <div className="modal-actions">
           <button className="chip" type="button" disabled={working} onClick={onClose}>
             Cancel
           </button>

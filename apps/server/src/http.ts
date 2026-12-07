@@ -85,6 +85,31 @@ export interface Skills {
   exists(userId: string, name: string): Promise<boolean>;
 }
 
+/** Her task list for one reply. */
+export interface ReplyTasks {
+  /** Saving and changing a task, when that is allowed in this reply. */
+  tools: ClientTool[];
+  /** The open tasks and how the list is used. */
+  prompt: string;
+  /** Answers a call to a task tool, changing the list at once. Null when the call is for some other tool. */
+  onTool(call: { name: string; input: unknown }): Promise<ToolAnswer | null>;
+  /** The task tools that changed something in this reply, in order, for the ledger. */
+  used(): string[];
+}
+
+/** Tasks. Set up by the tasks module. */
+export interface Tasks {
+  /**
+   * `canChange` is false in a reply that reads the web or that nobody is present for. `privateOk`: the owner allowed
+   * private things for this message. `inHistory`: the messages already in front of the model; `messageId`: the one being answered.
+   */
+  forReply(userId: string, opts: { zone: string; canChange: boolean; privateOk: boolean; inHistory: ReadonlySet<string>; messageId: string | null; remindersOn: boolean; kind?: 'brief' | 'review'; onStep?: (tool: string) => void }): Promise<ReplyTasks>;
+  /** The reminders whose time has come for this owner, soonest first. */
+  due(userId: string, now: Date, zone: string): Promise<{ kind: 'due'; title: string; text: string; dedupeKey: string; taskId: string }[]>;
+  /** Answers a reminder: finished, or put off. False when the task is gone or no longer open. */
+  answer(userId: string, taskId: string, answer: 'done' | 'hour' | 'tomorrow', zone: string): Promise<boolean>;
+}
+
 /** One reply being read aloud as it is written. */
 export interface ReplySpeech {
   /** More of the reply has reached the screen. */
@@ -121,6 +146,8 @@ export interface Ctx {
   /** Null until the MCP module has started, or when there is no server. */
   tools: Tools | null;
   skills: Skills | null;
+  /** Null until the tasks module has started. */
+  tasks: Tasks | null;
   push: PushSender;
   /** Sends a notification to every browser the owner subscribed. Never throws; returns how many accepted it. */
   notify(userId: string, message: PushMessage): Promise<number>;

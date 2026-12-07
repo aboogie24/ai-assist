@@ -278,12 +278,18 @@ export function Nudges({ active, onFresh, onRead, onAsk, busy }: { active: boole
     await api.dismissNudge(id).catch(() => void load());
   }
 
+  /** A reminder from the task list, answered where it shows: finished, or put off. */
+  async function answer(id: string, how: 'done' | 'hour' | 'tomorrow') {
+    setList((all) => all.filter((n) => n.id !== id));
+    await api.answerTaskNudge(id, how).catch(() => void load());
+  }
+
   if (list.length === 0) return null;
   return (
     <aside className="nudges" aria-label="Things Nefertiti raised">
       {list.slice(0, 4).map((n) => (
-        <div key={n.id} className={`nudge ${n.kind}`}>
-          <span className="tag">{KIND[n.kind]}</span>
+        <div key={n.id} className={`nudge ${n.kind}${n.taskId ? ' task' : ''}`}>
+          <span className="tag">{n.taskId ? 'Reminder' : KIND[n.kind]}</span>
           {n.messageId ? (
             // The card is only the first lines; the whole brief is a reply further down the Stream.
             <button type="button" className="nudge-body as-button" onClick={() => onRead(n)} title="Go to the full text in the Stream">
@@ -304,6 +310,18 @@ export function Nudges({ active, onFresh, onRead, onAsk, busy }: { active: boole
             <button type="button" className="chip gold" onClick={() => onRead(n)}>
               Read
             </button>
+          ) : n.taskId ? (
+            <span className="nudge-answers">
+              <button type="button" className="chip gold" onClick={() => void answer(n.id, 'done')}>
+                Done
+              </button>
+              <button type="button" className="chip" onClick={() => void answer(n.id, 'hour')}>
+                In an hour
+              </button>
+              <button type="button" className="chip" onClick={() => void answer(n.id, 'tomorrow')}>
+                Tomorrow
+              </button>
+            </span>
           ) : (
             <>
               {n.url && (

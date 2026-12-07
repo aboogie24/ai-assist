@@ -358,8 +358,14 @@ export function chatRoutes(app: FastifyInstance, ctx: Ctx) {
     // Saving one is different: it changes how she behaves from then on, so it is left out of a reply that reads
     // the web (a page must not be able to plant a skill) and of scheduled ones, and it always goes through a card.
     const skillSet = ctx.skills ? await ctx.skills.forReply(user.id, input.text ?? '', { canSave: !scheduled && !web.on, onStep: (name) => send({ type: 'tool', server: 'skill', tool: name, asks: false }) }) : null;
-    const ownTools = [...(outside?.tools ?? []), ...(skillSet?.tools ?? [])];
-    const onOwnTool = async (call: { name: string; input: unknown }) => (await skillSet?.onTool(call)) ?? (outside ? outside.onTool(call) : { text: 'There is no such tool.', isError: true });
+    // Her own task list. She sees it in every reply; she changes it only when the owner is there and no page is
+    // being read (a page must not be able to plant a task or tick one off).
+    const taskSet = ctx.tasks
+      ? await ctx.tasks.forReply(user.id, { zone, canChange: !scheduled && !web.on, privateOk: once, inHistory: new Set(recent.map((m) => m.id)), messageId: lastUser?.id ?? null, remindersOn: user.proactive, kind: input.brief ? 'brief' : input.review ? 'review' : undefined, onStep: (tool) => send({ type: 'tool', server: 'tasks', tool, asks: false }) })
+      : null;
+    const ownTools = [...(outside?.tools ?? []), ...(skillSet?.tools ?? []), ...(taskSet?.tools ?? [])];
+    const onOwnTool = async (call: { name: string; input: unknown }) =>
+      (await taskSet?.onTool(call)) ?? (await skillSet?.onTool(call)) ?? (outside ? outside.onTool(call) : { text: 'There is no such tool.', isError: true });
 
     const system = [
       persona({ mission: user.mission, about: user.aboutOwner, style: user.workStyle }),
@@ -375,6 +381,7 @@ export function chatRoutes(app: FastifyInstance, ctx: Ctx) {
       web.on ? webBlock({ maxUses: env.webMaxUses, privateHeld: withheldAll > 0 }) : webIdleBlock({ enabled: user.webAccess, scheduled }),
       outside?.prompt ?? '',
       skillSet?.prompt ?? '',
+      taskSet?.prompt ?? '',
       skillSet?.forced ? forcedSkillBlock(skillSet.forced.skill) : '',
     ]
       .filter(Boolean)
@@ -507,7 +514,7 @@ export function chatRoutes(app: FastifyInstance, ctx: Ctx) {
       // Stamped a millisecond apart so the cards keep the order she wrote them in.
       const stamp = Date.now();
       if (place) await db.insert(actions).values(placed.map((p, i) => ({ userId: user.id, messageId: saved!.id, kind: p.kind, payload: p.payload as Record<string, unknown>, target: p.target, targetId: p.targetId, createdAt: new Date(stamp + i) })));
-      const toolLog = [...(outside?.log() ?? []), ...(skillSet?.used() ?? []).map((name) => ({ server: 'skill', tool: name, ran: true }))];
+      const toolLog = [...(outside?.log() ?? []), ...(skillSet?.used() ?? []).map((name) => ({ server: 'skill', tool: name, ran: true })), ...(taskSet?.used() ?? []).map((name) => ({ server: 'tasks', tool: name, ran: true }))];
       const cost = await logCall(db, {
         userId: user.id,
         purpose: 'chat',

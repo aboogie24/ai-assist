@@ -15,6 +15,7 @@ import { backupRoutes } from './routes-backup.ts';
 import { profileRoutes } from './routes-profile.ts';
 import { mcpRoutes } from './routes-mcp.ts';
 import { skillRoutes } from './routes-skills.ts';
+import { taskRoutes } from './routes-tasks.ts';
 import { createMcp, createMockMcp, parseServers, parseTokens, withExtraServers } from './mcp.ts';
 import { webRoutes } from './routes-web.ts';
 import { pushRoutes } from './routes-push.ts';
@@ -205,6 +206,7 @@ export async function buildApp({ db, sql, env }: { db: Db; sql: Sql; env: Env })
     writer: null,
     tools: null,
     skills: null,
+    tasks: null,
     // Always there, even with no server named: the owner can add one under Me → Connections.
     mcp: env.mcpMode === 'mock' ? createMockMcp() : createMcp(named.servers, parseTokens(env.mcpTokens)),
     push,
@@ -252,6 +254,8 @@ export async function buildApp({ db, sql, env }: { db: Db; sql: Sql; env: Env })
   await connectorRoutes(app, ctx);
   await mcpRoutes(app, ctx);
   atlasRoutes(app, ctx);
+  // Before the proactive module, which takes a copy of the context and raises reminders from the task list.
+  taskRoutes(app, ctx);
   proactiveRoutes(app, { ...ctx, internalToken });
   pushRoutes(app, ctx);
   actionRoutes(app, ctx);
