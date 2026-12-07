@@ -448,6 +448,19 @@ a.chip { text-decoration: none; }
 
 .action-result { margin: 6px 0 0; padding: 8px 10px; background: var(--panel2); border: 1px solid var(--line); border-radius: 8px; font-size: 12px; white-space: pre-wrap; word-break: break-word; max-height: 220px; overflow: auto; }
 .mcp-server { border: 1px solid var(--line); border-radius: 12px; padding: 12px; margin: 10px 0; display: flex; flex-direction: column; gap: 8px; }
+.mcp .panel-head h2 { margin: 12px 0 0; }
+.mcp .panel-head .chip { flex: none; }
+dialog.mcp-add { width: min(420px, calc(100vw - 24px)); max-height: calc(100dvh - 24px); overflow: auto; background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 16px; padding: 18px; }
+dialog.mcp-add::backdrop { background: rgba(6, 4, 10, 0.66); }
+.mcp-add form { display: flex; flex-direction: column; gap: 12px; }
+.mcp-add .panel-head { margin: 0; }
+.mcp-add .panel-head strong { font-family: var(--serif); font-weight: 500; font-size: 18px; }
+.mcp-add-x { background: none; border: 0; color: var(--muted); font-size: 22px; line-height: 1; padding: 2px 6px; cursor: pointer; border-radius: 8px; }
+.mcp-add-x:hover { color: var(--text); }
+.mcp-add-x:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
+.mcp-add-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 2px; }
+.mcp-add-actions .chip { padding: 7px 14px; font-size: 13px; }
+.mcp-empty { justify-content: space-between; padding: 14px; }
 .mcp-tools { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
 .mcp-tools li { display: flex; gap: 10px; align-items: center; justify-content: space-between; padding: 6px 0; border-top: 1px solid var(--line); }
 .mcp-tools .name { font-family: var(--mono, monospace); font-size: 12.5px; }
