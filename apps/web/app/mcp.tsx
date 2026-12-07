@@ -1,7 +1,7 @@
 'use client';
 
 import type { McpPage, McpPatch, McpServerInfo } from '@ai-assist/core';
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { api, errorText } from './api';
 
 type Level = 'off' | 'read' | 'ask';
@@ -13,6 +13,7 @@ export function McpServers({ active }: { active: boolean }) {
   const [error, setError] = useState<string | null>(null);
   const [working, setWorking] = useState(false);
   const [open, setOpen] = useState<string | null>(null);
+  const [adding, setAdding] = useState(false);
 
   useEffect(() => {
     if (!active) return;
@@ -41,16 +42,25 @@ export function McpServers({ active }: { active: boolean }) {
 
   const add = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
-    const form = e.currentTarget;
-    const data = new FormData(form);
+    const data = new FormData(e.currentTarget);
     const name = String(data.get('name') ?? '').trim();
     const url = String(data.get('url') ?? '').trim();
     const token = String(data.get('token') ?? '').trim();
     if (!name || !url) return setError('Give the server a name and its address.');
     run(api.addMcp({ name, url, ...(token ? { token } : {}) }), () => {
-      form.reset();
+      setAdding(false);
       setOpen(name);
     });
+  };
+
+  const startAdding = () => {
+    setError(null);
+    setAdding(true);
+  };
+
+  const stopAdding = () => {
+    setError(null);
+    setAdding(false);
   };
 
   const remove = (name: string) => {
@@ -61,30 +71,84 @@ export function McpServers({ active }: { active: boolean }) {
   if (!page) return error ? <p className="error" role="alert">{error}</p> : null;
   return (
     <div className="mcp">
-      <h2>Outside tools (MCP)</h2>
+      <div className="panel-head">
+        <h2>Outside tools (MCP)</h2>
+        {page.servers.length > 0 && (
+          <button className="chip gold" disabled={working} onClick={startAdding}>
+            + Add a server
+          </button>
+        )}
+      </div>
       <p className="hint">
         Other programs can offer me tools. Each tool starts off. One that only reads can be set to “Use freely”; one that changes something can only be set to “Ask me first”, which shows you a card with exactly what I would run and waits for you. I call at
         most {page.maxCalls} in a reply, never in a reply that reads the web or one I start on my own, and every call is listed under Activity. What a tool sends back goes to the model like anything else I read.
       </p>
-      {page.servers.length === 0 && <p className="hint">None yet. Add one below.</p>}
+      {adding && <AddServer working={working} error={error} onSubmit={add} onClose={stopAdding} />}
+      {page.servers.length === 0 && (
+        <div className="conn-add mcp-empty">
+          <span>
+            <strong>No servers yet.</strong> <span className="hint">Add one by its address, then choose which of its tools I may use.</span>
+          </span>
+          <button className="chip gold" disabled={working} onClick={startAdding}>
+            + Add a server
+          </button>
+        </div>
+      )}
       {page.servers.map((s) => (
         <Server key={s.name} server={s} working={working} open={open === s.name} onOpen={() => setOpen(open === s.name ? null : s.name)} onChange={(patch) => change(s.name, patch)} onRemove={() => remove(s.name)} />
       ))}
-      <form className="conn-form" onSubmit={add}>
-        <strong>Add a server</strong>
-        <input name="name" placeholder="Name, such as budget" aria-label="A short name for the server" maxLength={31} autoComplete="off" autoCapitalize="none" spellCheck={false} />
-        <input name="url" type="url" placeholder="https://address/mcp" aria-label="The server's address" maxLength={2000} autoComplete="off" spellCheck={false} />
-        <input name="token" type="password" placeholder="Token, if it needs one" aria-label="The server's token" maxLength={4000} autoComplete="off" />
-        <button className="chip" type="submit" disabled={working}>
-          Add
-        </button>
-        <p className="hint">
-          The name is lower-case letters, digits and dashes; tool names start with it. The token is kept encrypted on this server and never shown again. Every tool of a new server starts off. A server can also be named in the server’s <code>.env</code> (
-          <code>MCP_SERVERS</code>, <code>MCP_TOKENS</code>).
-        </p>
-      </form>
-      {error && <p className="error" role="alert">{error}</p>}
+      <p className="hint">
+        A server can also be named in the server’s <code>.env</code> (<code>MCP_SERVERS</code>, <code>MCP_TOKENS</code>).
+      </p>
+      {error && !adding && <p className="error" role="alert">{error}</p>}
     </div>
+  );
+}
+
+/** The form for a new server, in a dialog over the page: Escape, the close button or a click outside it cancels. */
+function AddServer({ working, error, onSubmit, onClose }: { working: boolean; error: string | null; onSubmit: (e: FormEvent<HTMLFormElement>) => void; onClose: () => void }) {
+  const box = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    const el = box.current;
+    if (el && !el.open) el.showModal();
+  }, []);
+  return (
+    <dialog ref={box} className="mcp-add" aria-labelledby="mcp-add-title" onClose={onClose} onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+      <form onSubmit={onSubmit}>
+        <div className="panel-head">
+          <strong id="mcp-add-title">Add a server</strong>
+          <button className="mcp-add-x" type="button" aria-label="Close" onClick={onClose}>
+            ×
+          </button>
+        </div>
+        <label>
+          Name
+          <input name="name" placeholder="budget" maxLength={31} autoComplete="off" autoCapitalize="none" spellCheck={false} autoFocus required />
+          <span className="hint">Lower-case letters, digits and dashes. Its tool names start with it.</span>
+        </label>
+        <label>
+          Address
+          <input name="url" type="url" placeholder="https://example.com/mcp" maxLength={2000} autoComplete="off" spellCheck={false} required />
+        </label>
+        <label>
+          <span>
+            Token <span className="meta">optional</span>
+          </span>
+          <input name="token" type="password" placeholder="Only if the server asks for one" maxLength={4000} autoComplete="off" />
+          <span className="hint">Kept encrypted on this server and never shown again.</span>
+        </label>
+        <p className="hint">Every tool of a new server starts off, so nothing runs until you switch it on.</p>
+        {error && <p className="error" role="alert">{error}</p>}
+        <div className="mcp-add-actions">
+          <button className="chip" type="button" disabled={working} onClick={onClose}>
+            Cancel
+          </button>
+          <button className="chip gold" type="submit" disabled={working}>
+            {working ? 'Adding…' : 'Add server'}
+          </button>
+        </div>
+      </form>
+    </dialog>
   );
 }
 
