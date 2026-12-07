@@ -1,13 +1,13 @@
 'use client';
 
 import type { McpPage, McpPatch, McpServerInfo } from '@ai-assist/core';
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { api, errorText } from './api';
 
 type Level = 'off' | 'read' | 'ask';
 const LABEL: Record<Level, string> = { off: 'Off', read: 'Use freely', ask: 'Ask me first' };
 
-/** Me → Connections: MCP servers named in the server's settings, and which of their tools she may use. */
+/** Me → Connections: MCP servers, named in the server's settings or added here, and which of their tools she may use. */
 export function McpServers({ active }: { active: boolean }) {
   const [page, setPage] = useState<McpPage | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -28,6 +28,36 @@ export function McpServers({ active }: { active: boolean }) {
       .finally(() => setWorking(false));
   };
 
+  const run = (work: Promise<McpPage>, then?: () => void) => {
+    setWorking(true);
+    setError(null);
+    work
+      .then((next) => {
+        setPage(next);
+        then?.();
+      }, (err) => setError(errorText(err)))
+      .finally(() => setWorking(false));
+  };
+
+  const add = (e: FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    const form = e.currentTarget;
+    const data = new FormData(form);
+    const name = String(data.get('name') ?? '').trim();
+    const url = String(data.get('url') ?? '').trim();
+    const token = String(data.get('token') ?? '').trim();
+    if (!name || !url) return setError('Give the server a name and its address.');
+    run(api.addMcp({ name, url, ...(token ? { token } : {}) }), () => {
+      form.reset();
+      setOpen(name);
+    });
+  };
+
+  const remove = (name: string) => {
+    if (!window.confirm(`Remove ${name}? I will forget its address, its token and which of its tools you switched on.`)) return;
+    run(api.removeMcp(name));
+  };
+
   if (!page) return error ? <p className="error" role="alert">{error}</p> : null;
   return (
     <div className="mcp">
@@ -36,20 +66,39 @@ export function McpServers({ active }: { active: boolean }) {
         Other programs can offer me tools. Each tool starts off. One that only reads can be set to “Use freely”; one that changes something can only be set to “Ask me first”, which shows you a card with exactly what I would run and waits for you. I call at
         most {page.maxCalls} in a reply, never in a reply that reads the web or one I start on my own, and every call is listed under Activity. What a tool sends back goes to the model like anything else I read.
       </p>
-      {page.servers.length === 0 && (
-        <p className="hint">
-          None yet. Add one to the server’s <code>.env</code> as <code>MCP_SERVERS=name=https://address/mcp</code>, its token as <code>MCP_TOKENS=name=token</code>, and restart.
-        </p>
-      )}
+      {page.servers.length === 0 && <p className="hint">None yet. Add one below.</p>}
       {page.servers.map((s) => (
-        <Server key={s.name} server={s} working={working} open={open === s.name} onOpen={() => setOpen(open === s.name ? null : s.name)} onChange={(patch) => change(s.name, patch)} />
+        <Server key={s.name} server={s} working={working} open={open === s.name} onOpen={() => setOpen(open === s.name ? null : s.name)} onChange={(patch) => change(s.name, patch)} onRemove={() => remove(s.name)} />
       ))}
+      <form className="conn-form" onSubmit={add}>
+        <strong>Add a server</strong>
+        <input name="name" placeholder="Name, such as budget" aria-label="A short name for the server" maxLength={31} autoComplete="off" autoCapitalize="none" spellCheck={false} />
+        <input name="url" type="url" placeholder="https://address/mcp" aria-label="The server's address" maxLength={2000} autoComplete="off" spellCheck={false} />
+        <input name="token" type="password" placeholder="Token, if it needs one" aria-label="The server's token" maxLength={4000} autoComplete="off" />
+        <button className="chip" type="submit" disabled={working}>
+          Add
+        </button>
+        <p className="hint">
+          The name is lower-case letters, digits and dashes; tool names start with it. The token is kept encrypted on this server and never shown again. Every tool of a new server starts off. A server can also be named in the server’s <code>.env</code> (
+          <code>MCP_SERVERS</code>, <code>MCP_TOKENS</code>).
+        </p>
+      </form>
       {error && <p className="error" role="alert">{error}</p>}
     </div>
   );
 }
 
-function Server({ server, working, open, onOpen, onChange }: { server: McpServerInfo; working: boolean; open: boolean; onOpen: () => void; onChange: (patch: McpPatch) => void }) {
+function Server({ server, working, open, onOpen, onChange, onRemove }: { server: McpServerInfo; working: boolean; open: boolean; onOpen: () => void; onChange: (patch: McpPatch) => void; onRemove: () => void }) {
+  const [editing, setEditing] = useState(false);
+  const save = (e: FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    const data = new FormData(e.currentTarget);
+    const url = String(data.get('url') ?? '').trim();
+    const token = String(data.get('token') ?? '').trim();
+    if (!url && !token) return setEditing(false);
+    onChange({ ...(url ? { url } : {}), ...(token ? { token } : {}) });
+    setEditing(false);
+  };
   const on = server.tools.filter((t) => t.level !== 'off').length;
   const all = (pick: (readOnly: boolean, level: Level) => Level) => onChange({ tools: Object.fromEntries(server.tools.map((t) => [t.name, pick(t.readOnly, t.level)])) });
   return (
@@ -61,7 +110,34 @@ function Server({ server, working, open, onOpen, onChange }: { server: McpServer
         <span className={`tag${server.problem ? ' private' : on ? ' ok' : ''}`}>{server.problem ? 'Not reachable' : on ? `${on} of ${server.tools.length} tools on` : `${server.tools.length} tools, all off`}</span>
       </div>
       {server.problem && <p className="hint">{server.problem}</p>}
-      {!server.hasToken && <p className="hint">No token is set for this server in MCP_TOKENS. That is fine only if it does not need one.</p>}
+      {!server.hasToken && <p className="hint">{server.added ? 'No token is saved for this server.' : 'No token is set for this server in MCP_TOKENS.'} That is fine only if it does not need one.</p>}
+      {server.added ? (
+        <div className="chips">
+          <button className="chip" disabled={working} onClick={() => setEditing(!editing)}>
+            {editing ? 'Cancel' : 'Change address or token'}
+          </button>
+          {server.hasToken && (
+            <button className="chip" disabled={working} onClick={() => window.confirm(`Forget the token for ${server.name}?`) && onChange({ token: null })}>
+              Forget token
+            </button>
+          )}
+          <button className="chip" disabled={working} onClick={onRemove}>
+            Remove
+          </button>
+        </div>
+      ) : (
+        <p className="hint">Named in the server’s settings, so its address and token are changed there.</p>
+      )}
+      {editing && (
+        <form className="conn-form" onSubmit={save}>
+          <input name="url" type="url" placeholder="New address (leave empty to keep it)" aria-label={`New address for ${server.name}`} maxLength={2000} autoComplete="off" spellCheck={false} />
+          <input name="token" type="password" placeholder="New token (leave empty to keep it)" aria-label={`New token for ${server.name}`} maxLength={4000} autoComplete="off" />
+          <button className="chip" type="submit" disabled={working}>
+            Save
+          </button>
+          <p className="hint">Moving to a different host forgets the saved token and switches every tool off, since it is a different server.</p>
+        </form>
+      )}
       {!server.problem && (
         <>
           <div className="chips">

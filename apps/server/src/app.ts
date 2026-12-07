@@ -205,7 +205,8 @@ export async function buildApp({ db, sql, env }: { db: Db; sql: Sql; env: Env })
     writer: null,
     tools: null,
     skills: null,
-    mcp: env.mcpMode === 'mock' ? createMockMcp() : named.servers.length ? createMcp(named.servers, parseTokens(env.mcpTokens)) : null,
+    // Always there, even with no server named: the owner can add one under Me → Connections.
+    mcp: env.mcpMode === 'mock' ? createMockMcp() : createMcp(named.servers, parseTokens(env.mcpTokens)),
     push,
     async notify(userId, message) {
       let accepted = 0;
@@ -249,7 +250,7 @@ export async function buildApp({ db, sql, env }: { db: Db; sql: Sql; env: Env })
   streamRoutes(app, ctx);
   voiceRoutes(app, ctx);
   await connectorRoutes(app, ctx);
-  mcpRoutes(app, ctx);
+  await mcpRoutes(app, ctx);
   atlasRoutes(app, ctx);
   proactiveRoutes(app, { ...ctx, internalToken });
   pushRoutes(app, ctx);

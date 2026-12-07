@@ -40,6 +40,10 @@ export async function prepareAtRest(sql: Sql, log: { info: (msg: string) => void
         await tx`update items set title = ${sealText(title)}, text = ${sealText(text)}, terms = ${blindTerms(`${title}\n${text}`)} where id = ${r.id}`;
         moved += 1;
       }
+      for (const r of await tx<{ id: string; token: string }[]>`select id, token from mcp_servers where token like 'enc:v1:%'`) {
+        await tx`update mcp_servers set token = ${sealText(openTextWith(old, r.token))} where id = ${r.id}`;
+        moved += 1;
+      }
     });
     log.info(`encryption at rest: SECRETS_KEY is new; ${moved} rows moved to it from the key this server had made for itself`);
   }
