@@ -20,9 +20,12 @@ const streamingFetch = expoFetch as unknown as typeof fetch;
 
 const c = { bg: '#0c0913', panel: '#17111f', panel2: '#201829', line: '#32273f', text: '#f1e9dd', muted: '#a093ad', gold: '#dba94a', clay: '#d2644a', ok: '#6fcf97' };
 
+/** A release build can carry its owner's server address (EXPO_PUBLIC_SERVER_URL at build time), so the field starts filled in. */
+const DEFAULT_URL = process.env.EXPO_PUBLIC_SERVER_URL ?? '';
+
 export default function App() {
   const [ready, setReady] = useState(false);
-  const [serverUrl, setServerUrl] = useState('');
+  const [serverUrl, setServerUrl] = useState(DEFAULT_URL);
   const [password, setPassword] = useState('');
   const [user, setUser] = useState<User | null>(null);
   const [error, setError] = useState<string | null>(null);
