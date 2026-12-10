@@ -106,9 +106,10 @@ export default function App() {
   }
 
   async function signOut() {
+    // Before signing out: the server is told to stop sending to this phone while it still knows who is asking.
+    await stopNotifications(api);
     await api.logout().catch(() => {});
     token.current = null;
-    await stopNotifications();
     await SecureStore.deleteItemAsync(TOKEN_KEY);
     setUser(null);
   }
@@ -161,14 +162,14 @@ function Home({ api, getToken, user, onSignOut }: { api: Client; getToken: () =>
   const [lens, setLens] = useState<'presence' | 'stream' | 'atlas' | 'skills'>('presence');
   // Phone notifications for briefs and reminders: ask once, and open the day when one for a brief is tapped.
   useEffect(() => {
-    void startNotifications();
+    void startNotifications(api);
     return onNotificationTap((messageId) => {
       if (messageId) {
         void reload();
         setLens('stream');
       }
     });
-  }, [reload]);
+  }, [api, reload]);
   return (
     <>
       <StatusBar style="light" />

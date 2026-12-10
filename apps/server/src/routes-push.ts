@@ -1,19 +1,21 @@
-import { PushSubscribeInput, type PushStatus } from '@ai-assist/core';
+import { PushDeviceInput, PushSubscribeInput, type PushStatus } from '@ai-assist/core';
 import { and, eq, sql as dsql } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
-import { pushSubscriptions } from './db/schema.ts';
+import { pushDevices, pushSubscriptions } from './db/schema.ts';
 import { HttpError, type Ctx } from './http.ts';
 import { isPushEndpoint } from './push.ts';
 
 const MAX_BROWSERS = 10;
+const MAX_PHONES = 10;
 
-/** Browser notifications: which browsers asked for them, and a way to try one. */
+/** Notifications: which browsers and phones asked for them, and a way to try one. */
 export function pushRoutes(app: FastifyInstance, ctx: Ctx) {
   const { db } = ctx;
 
   const status = async (userId: string): Promise<PushStatus> => {
     const [{ n } = { n: 0 }] = await db.select({ n: dsql<number>`count(*)` }).from(pushSubscriptions).where(eq(pushSubscriptions.userId, userId));
-    return { publicKey: ctx.push.publicKey, browsers: Number(n) };
+    const [{ p } = { p: 0 }] = await db.select({ p: dsql<number>`count(*)` }).from(pushDevices).where(eq(pushDevices.userId, userId));
+    return { publicKey: ctx.push.publicKey, browsers: Number(n), phonePush: ctx.apns !== null, phones: Number(p) };
   };
 
   app.get('/push', async (req): Promise<PushStatus> => status((await ctx.requireUser(req)).id));
@@ -39,10 +41,32 @@ export function pushRoutes(app: FastifyInstance, ctx: Ctx) {
     return status(user.id);
   });
 
+  // Called by the phone app after the owner allowed notifications there. Safe to call again with the same token.
+  // With no Apple key on this server nothing is kept, and the answer says so: the app then keeps checking by itself.
+  app.post('/push/device', async (req): Promise<PushStatus> => {
+    const user = await ctx.requireUser(req);
+    const input = PushDeviceInput.parse(req.body);
+    if (!ctx.apns) return status(user.id);
+    const known = await db.select({ token: pushDevices.token }).from(pushDevices).where(eq(pushDevices.userId, user.id));
+    if (known.length >= MAX_PHONES && !known.some((k) => k.token === input.token)) throw new HttpError(409, 'too_many', 'Too many phones are registered. Sign out on one first.');
+    await db
+      .insert(pushDevices)
+      .values({ userId: user.id, token: input.token, sandbox: input.sandbox })
+      .onConflictDoUpdate({ target: pushDevices.token, set: { userId: user.id, sandbox: input.sandbox } });
+    return status(user.id);
+  });
+
+  app.post('/push/device/remove', async (req): Promise<PushStatus> => {
+    const user = await ctx.requireUser(req);
+    const { token } = PushDeviceInput.pick({ token: true }).parse(req.body);
+    await db.delete(pushDevices).where(and(eq(pushDevices.userId, user.id), eq(pushDevices.token, token)));
+    return status(user.id);
+  });
+
   app.post('/push/test', async (req) => {
     const user = await ctx.requireUser(req);
     const sent = await ctx.notify(user.id, { title: 'This is how I will reach you.', tag: 'test' });
-    if (sent === 0) throw new HttpError(409, 'not_delivered', 'No browser accepted it. Turn notifications on in this browser and try again.');
+    if (sent === 0) throw new HttpError(409, 'not_delivered', 'No browser or phone accepted it. Turn notifications on in this browser and try again.');
     return { sent };
   });
 }

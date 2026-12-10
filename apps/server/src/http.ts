@@ -8,6 +8,7 @@ import type { GoogleClient } from './google.ts';
 import type { ActionKind, ActionPayload, SkillPayload, ToolPayload } from './actions.ts';
 import type { ClientTool, ToolAnswer } from '@ai-assist/router';
 import type { McpClient } from './mcp.ts';
+import type { ApnsSender } from './apns.ts';
 import type { PushMessage, PushSender } from './push.ts';
 import type { SpeechProvider } from './voice.ts';
 import type { Embedder } from './embed.ts';
@@ -149,7 +150,9 @@ export interface Ctx {
   /** Null until the tasks module has started. */
   tasks: Tasks | null;
   push: PushSender;
-  /** Sends a notification to every browser the owner subscribed. Never throws; returns how many accepted it. */
+  /** Null when push to phones is not set up (no Apple key in the settings). */
+  apns: ApnsSender | null;
+  /** Sends a notification to every browser and phone the owner subscribed. Never throws; returns how many accepted it. */
   notify(userId: string, message: PushMessage): Promise<number>;
   requireUser(req: FastifyRequest): Promise<UserRow>;
 }

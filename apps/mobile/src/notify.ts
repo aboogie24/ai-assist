@@ -1,4 +1,4 @@
-import { createClient, type Nudge } from '@ai-assist/core';
+import { createClient, type Client, type Nudge } from '@ai-assist/core';
 import * as BackgroundTask from 'expo-background-task';
 import { fetch as expoFetch } from 'expo/fetch';
 import * as Notifications from 'expo-notifications';
@@ -7,14 +7,19 @@ import * as TaskManager from 'expo-task-manager';
 import { AppState, Platform } from 'react-native';
 
 // Phone notifications for what she raises on her own: briefs, reviews and reminders.
-// They are made on the phone itself. The app asks the owner's server what is new, while it is open and, when the
-// phone allows, every so often in the background, and raises a notification for each new one. Nothing goes through
-// Apple's or Google's push services, so nothing about them leaves the owner's network; the price is that a phone
-// which has put the app fully to sleep shows them only when it next lets the app run.
+// Two ways, and the owner's server decides which.
+// With an Apple push key on the server (iPhone only): the app hands the server the address Apple gave it, and the
+// server sends each notification's title through Apple, which shows it at once, app open or not.
+// Without one: they are made on the phone itself. The app asks the server what is new, while it is open and, when
+// the phone allows, every so often in the background, and raises a notification for each new one. Nothing then
+// goes through Apple's or Google's push services; the price is that a phone which has put the app fully to sleep
+// shows them only when it next lets the app run.
 
 export const URL_KEY = 'nef_server_url';
 export const TOKEN_KEY = 'nef_token';
 const SEEN_KEY = 'nef_nudges_seen';
+// The address Apple gave this install, kept while the server is the one sending. Its presence means: raise nothing here.
+const PUSHED_KEY = 'nef_push_device';
 const TASK = 'nefertiti-nudges';
 const CHANNEL = 'nudges';
 
@@ -55,6 +60,8 @@ export async function noteNudges(list: Nudge[], quiet: boolean): Promise<number>
   // Saved first, so a check that is cut short never raises the same thing twice.
   await SecureStore.setItemAsync(SEEN_KEY, next.join(','), KEEP);
   if (quiet || fresh.length === 0) return 0;
+  // The server already sent these through Apple: a second one made here would show each twice.
+  if (await SecureStore.getItemAsync(PUSHED_KEY, KEEP).catch(() => null)) return 0;
   const { granted } = await Notifications.getPermissionsAsync();
   if (!granted) return 0;
   for (const n of fresh) {
@@ -80,21 +87,50 @@ TaskManager.defineTask(TASK, async () => {
   }
 });
 
-/** Asks once for leave to notify and turns the background check on. Safe to call on every start. */
-export async function startNotifications(): Promise<void> {
+/**
+ * Hands the server this phone's address at Apple, if the server can send that way. Whether it can is the server's
+ * answer; when it cannot (no key there, an older server, Android), the phone goes on making notifications itself.
+ */
+async function registerDevice(api: Client): Promise<void> {
+  let pushed: string | null = null;
+  try {
+    if (Platform.OS === 'ios') {
+      const device = await Notifications.getDevicePushTokenAsync();
+      const token = typeof device.data === 'string' ? device.data.toLowerCase() : '';
+      if (token && (await api.addPushDevice({ token, sandbox: __DEV__ })).phonePush) pushed = token;
+    }
+  } catch {
+    // No address from Apple (a simulator, no network) or a server that does not know this call.
+  }
+  if (pushed) await SecureStore.setItemAsync(PUSHED_KEY, pushed, KEEP);
+  else await SecureStore.deleteItemAsync(PUSHED_KEY, KEEP);
+}
+
+/** Asks once for leave to notify, registers for push and turns the background check on. Safe to call on every start. */
+export async function startNotifications(api: Client): Promise<void> {
   try {
     if (Platform.OS === 'android') await Notifications.setNotificationChannelAsync(CHANNEL, { name: 'Briefs and reminders', importance: Notifications.AndroidImportance.DEFAULT });
     const now = await Notifications.getPermissionsAsync();
     const granted = now.granted || (now.canAskAgain && (await Notifications.requestPermissionsAsync({ ios: { allowAlert: true, allowSound: false, allowBadge: false } })).granted);
     if (!granted) return;
+    await registerDevice(api).catch(() => {});
     if ((await BackgroundTask.getStatusAsync()) === BackgroundTask.BackgroundTaskStatus.Available) await BackgroundTask.registerTaskAsync(TASK, { minimumInterval: 15 });
   } catch {
     // Without notifications the cards in the app still work.
   }
 }
 
-/** On sign-out: no more checks, and nothing left on the lock screen. */
-export async function stopNotifications(): Promise<void> {
+/** On sign-out, while still signed in: the server forgets this phone, then no more checks and nothing left on the lock screen. */
+export async function stopNotifications(api: Client): Promise<void> {
+  try {
+    const pushed = await SecureStore.getItemAsync(PUSHED_KEY, KEEP);
+    if (pushed) {
+      await api.removePushDevice(pushed).catch(() => {});
+      await SecureStore.deleteItemAsync(PUSHED_KEY, KEEP);
+    }
+  } catch {
+    // The server stops by itself once Apple reports the app gone.
+  }
   try {
     if (await TaskManager.isTaskRegisteredAsync(TASK)) await BackgroundTask.unregisterTaskAsync(TASK);
     await Notifications.dismissAllNotificationsAsync();

@@ -8,7 +8,8 @@ import Fastify, { type FastifyReply, type FastifyRequest } from 'fastify';
 import { ZodError } from 'zod';
 import { createLimiter, hashPassword, hashToken, newSessionToken, verifyPassword } from './auth.ts';
 import type { Db, Sql } from './db/index.ts';
-import { pushSubscriptions, sessions, users } from './db/schema.ts';
+import { pushDevices, pushSubscriptions, sessions, users } from './db/schema.ts';
+import { apnsConfig, createApns, createMockApns } from './apns.ts';
 import { createMockPush, createPush, loadVapidKeys } from './push.ts';
 import { actionRoutes } from './routes-actions.ts';
 import { backupRoutes } from './routes-backup.ts';
@@ -199,6 +200,10 @@ export async function buildApp({ db, sql, env }: { db: Db; sql: Sql; env: Env })
 
   const push = env.pushMode === 'mock' ? createMockPush((line) => app.log.info(line)) : createPush(await loadVapidKeys(env.filesDir), env.pushSubject);
 
+  // Push to phones: off without an Apple key. A key that cannot be read stops the start, so it is noticed.
+  const apnsSet = env.pushMode === 'mock' ? null : apnsConfig(env);
+  const apns = env.pushMode === 'mock' ? createMockApns((line) => app.log.info(line)) : apnsSet ? createApns(apnsSet) : null;
+
   const named = parseServers(withExtraServers(env.mcpServers, env.mcpServersExtra));
   for (const problem of named.problems) app.log.warn(problem);
 
@@ -210,6 +215,7 @@ export async function buildApp({ db, sql, env }: { db: Db; sql: Sql; env: Env })
     // Always there, even with no server named: the owner can add one under Me → Connections.
     mcp: env.mcpMode === 'mock' ? createMockMcp() : createMcp(named.servers, parseTokens(env.mcpTokens)),
     push,
+    apns,
     async notify(userId, message) {
       let accepted = 0;
       try {
@@ -219,6 +225,15 @@ export async function buildApp({ db, sql, env }: { db: Db; sql: Sql; env: Env })
           // The browser dropped it (notifications turned off there, or site data cleared): stop trying.
           else if (result.gone) await db.delete(pushSubscriptions).where(eq(pushSubscriptions.id, sub.id));
           else app.log.warn({ status: result.status }, 'a push notification was not accepted');
+        }
+        if (apns) {
+          for (const device of await db.select().from(pushDevices).where(eq(pushDevices.userId, userId))) {
+            const result = await apns.send(device, message);
+            if (result.ok) accepted += 1;
+            // The app was removed from that phone, or notifications were reset there: stop trying.
+            else if (result.gone) await db.delete(pushDevices).where(eq(pushDevices.id, device.id));
+            else app.log.warn({ status: result.status, reason: result.reason }, 'a push notification to a phone was not accepted');
+          }
         }
       } catch (err) {
         app.log.warn({ err }, 'push notifications could not be sent');

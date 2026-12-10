@@ -723,6 +723,10 @@ export const PushStatus = z.object({
   publicKey: z.string(),
   /** How many browsers are subscribed. */
   browsers: z.number(),
+  /** Whether this server can send to phones (it has an Apple key). An older server says nothing, which means no. */
+  phonePush: z.boolean().default(false),
+  /** How many phones are registered. */
+  phones: z.number().default(0),
 });
 export type PushStatus = z.infer<typeof PushStatus>;
 
@@ -732,6 +736,14 @@ export const PushSubscribeInput = z.object({
   keys: z.object({ p256dh: z.string().min(20).max(200), auth: z.string().min(8).max(100) }),
 });
 export type PushSubscribeInput = z.infer<typeof PushSubscribeInput>;
+
+/** What the phone app hands over after the owner allows notifications there: the address Apple gave that install. */
+export const PushDeviceInput = z.object({
+  token: z.string().regex(/^[0-9a-f]{64,200}$/, 'That is not a device token.'),
+  /** True for a build run from Xcode, which Apple reaches through its sandbox. */
+  sandbox: z.boolean().default(false),
+});
+export type PushDeviceInput = z.input<typeof PushDeviceInput>;
 
 /** Something she raised without being asked. */
 export const Nudge = z.object({
@@ -1183,6 +1195,8 @@ export function createClient(opts: ClientOptions) {
     push: () => call(PushStatus, 'GET', '/push'),
     subscribePush: (input: PushSubscribeInput) => call(PushStatus, 'POST', '/push/subscribe', input),
     unsubscribePush: (endpoint: string) => call(PushStatus, 'POST', '/push/unsubscribe', { endpoint }),
+    addPushDevice: (input: PushDeviceInput) => call(PushStatus, 'POST', '/push/device', input),
+    removePushDevice: (token: string) => call(PushStatus, 'POST', '/push/device/remove', { token }),
     testPush: () => call(z.object({ sent: z.number() }), 'POST', '/push/test'),
     nudges: () => call(z.array(Nudge), 'GET', '/nudges'),
     /** Pass "all" to clear every nudge. */

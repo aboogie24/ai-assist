@@ -370,6 +370,17 @@ export const pushSubscriptions = pgTable('push_subscriptions', {
   createdAt: createdAt(),
 });
 
+// The owner's phones that asked to be notified. The token is the address Apple gave that install of the app.
+export const pushDevices = pgTable('push_devices', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  userId: uuid('user_id')
+    .notNull()
+    .references(() => users.id, { onDelete: 'cascade' }),
+  token: text('token').notNull().unique(),
+  sandbox: boolean('sandbox').notNull().default(false),
+  createdAt: createdAt(),
+});
+
 // Something she proposed to do in the outside world. It does nothing until the owner confirms it.
 export const actions = pgTable(
   'actions',

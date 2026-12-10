@@ -67,6 +67,13 @@ export const env = {
   pushMode: process.env.PUSH_MODE || 'live',
   // Who the relays may contact about this server's pushes. Required by the protocol; set it to an address you read if you like.
   pushSubject: process.env.PUSH_SUBJECT || 'mailto:admin@example.com',
+  // Push to the owner's iPhone, sent straight to Apple. Off unless the key, its id and the team id are all set.
+  // The key is the .p8 file from the Apple developer account, as its text or the whole file in base64.
+  apnsKey: process.env.APNS_KEY || '',
+  apnsKeyId: process.env.APNS_KEY_ID || '',
+  apnsTeamId: process.env.APNS_TEAM_ID || '',
+  // The phone app's bundle identifier.
+  apnsTopic: process.env.APNS_TOPIC || 'dev.aiassist.nefertiti',
   // Web access (off per owner until turned on under Me). The most searches, and separately pages read, in one reply.
   webMaxUses: Math.min(10, Math.max(1, Number(process.env.WEB_MAX_USES ?? 3))),
   // Sites she never searches or reads: host names, comma separated.
