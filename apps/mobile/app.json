@@ -13,6 +13,9 @@
         "NSAppTransportSecurity": {
           "NSAllowsLocalNetworking": true
         }
+      },
+      "config": {
+        "usesNonExemptEncryption": false
       }
     },
     "android": {
@@ -29,9 +32,21 @@
       "favicon": "./assets/favicon.png"
     },
     "plugins": [
+      "expo-notifications",
       "expo-secure-store",
       "expo-background-task",
-      ["expo-audio", { "microphonePermission": "Nefertiti uses the microphone only while you hold the orb to talk." }]
-    ]
+      [
+        "expo-audio",
+        {
+          "microphonePermission": "Nefertiti uses the microphone only while you hold the orb to talk."
+        }
+      ]
+    ],
+    "owner": "alfred2424s-organization",
+    "extra": {
+      "eas": {
+        "projectId": "ea71da5b-66c4-4992-adc5-8228a7cc0b37"
+      }
+    }
   }
 }

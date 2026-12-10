@@ -20,9 +20,12 @@ const streamingFetch = expoFetch as unknown as typeof fetch;
 
 const c = { bg: '#0c0913', panel: '#17111f', panel2: '#201829', line: '#32273f', text: '#f1e9dd', muted: '#a093ad', gold: '#dba94a', clay: '#d2644a', ok: '#6fcf97' };
 
+/** A release build can carry its owner's server address (EXPO_PUBLIC_SERVER_URL at build time), so the field starts filled in. */
+const DEFAULT_URL = process.env.EXPO_PUBLIC_SERVER_URL ?? '';
+
 export default function App() {
   const [ready, setReady] = useState(false);
-  const [serverUrl, setServerUrl] = useState('');
+  const [serverUrl, setServerUrl] = useState(DEFAULT_URL);
   const [password, setPassword] = useState('');
   const [user, setUser] = useState<User | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -103,9 +106,10 @@ export default function App() {
   }
 
   async function signOut() {
+    // Before signing out: the server is told to stop sending to this phone while it still knows who is asking.
+    await stopNotifications(api);
     await api.logout().catch(() => {});
     token.current = null;
-    await stopNotifications();
     await SecureStore.deleteItemAsync(TOKEN_KEY);
     setUser(null);
   }
@@ -158,14 +162,14 @@ function Home({ api, getToken, user, onSignOut }: { api: Client; getToken: () =>
   const [lens, setLens] = useState<'presence' | 'stream' | 'atlas' | 'skills'>('presence');
   // Phone notifications for briefs and reminders: ask once, and open the day when one for a brief is tapped.
   useEffect(() => {
-    void startNotifications();
+    void startNotifications(api);
     return onNotificationTap((messageId) => {
       if (messageId) {
         void reload();
         setLens('stream');
       }
     });
-  }, [reload]);
+  }, [api, reload]);
   return (
     <>
       <StatusBar style="light" />
