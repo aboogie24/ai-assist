@@ -230,7 +230,7 @@ function ReplyExtras({ row, busy, canRetry, onAllowPrivate, onAllowTopic, onDeci
 }
 
 /** Presence: where the phone opens. One question, one answer; swipe up for the day. */
-export function Presence({ talk, voice, nudges, userName, onOpenStream, onOpenAtlas }: { talk: Talk; voice: VoiceControls; nudges: NudgeControls; userName: string; onOpenStream: () => void; onOpenAtlas: () => void }) {
+export function Presence({ talk, voice, nudges, userName, tasksLine, onOpenStream, onOpenAtlas, onOpenTasks }: { talk: Talk; voice: VoiceControls; nudges: NudgeControls; userName: string; /** Her task list in one line. Null until it has been read. */ tasksLine: { title: string; detail: string; late: boolean } | null; onOpenStream: () => void; onOpenAtlas: () => void; onOpenTasks: () => void }) {
   const [asked, setAsked] = useState<string | null>(null);
   const [replyKey, setReplyKey] = useState<string | null>(null);
   const reply = talk.rows.find((r): r is MessageRow => r.kind === 'message' && r.key === replyKey) ?? null;
@@ -352,6 +352,19 @@ export function Presence({ talk, voice, nudges, userName, onOpenStream, onOpenAt
       {nudges.list.length > 2 ? (
         <Pressable style={s.dayLink} onPress={() => nudges.dismiss('all')} accessibilityRole="button">
           <Text style={s.dayLinkText}>Clear all {nudges.list.length}</Text>
+        </Pressable>
+      ) : null}
+      {tasksLine ? (
+        <Pressable style={s.tasksLine} onPress={onOpenTasks} accessibilityRole="button" accessibilityLabel={`${tasksLine.title}. ${tasksLine.detail}`} accessibilityHint="Opens your tasks">
+          <View style={s.nudgeBody}>
+            <Text style={s.tasksTitle} numberOfLines={1}>
+              {tasksLine.title}
+            </Text>
+            <Text style={[s.nudgeText, tasksLine.late && { color: c.clay }]} numberOfLines={1}>
+              {tasksLine.detail}
+            </Text>
+          </View>
+          <Text style={s.tasksGo}>›</Text>
         </Pressable>
       ) : null}
       <View style={s.links}>
@@ -522,6 +535,9 @@ const s = StyleSheet.create({
   nudgeTitle: { color: c.text, fontSize: 14, fontWeight: '600' },
   nudgeText: { color: c.muted, fontSize: 12.5 },
   nudgeClose: { padding: 4 },
+  tasksLine: { flexDirection: 'row', alignItems: 'center', gap: 8, marginHorizontal: 14, marginBottom: 2, backgroundColor: c.panel, borderColor: c.line, borderWidth: 1, borderRadius: 12, paddingVertical: 9, paddingHorizontal: 12 },
+  tasksTitle: { color: c.text, fontSize: 14 },
+  tasksGo: { color: c.gold, fontSize: 20 },
   links: { flexDirection: 'row', justifyContent: 'center', gap: 8 },
   scope: { alignSelf: 'flex-start', marginLeft: 14, marginBottom: 6, backgroundColor: c.panel2, borderColor: c.gold, borderWidth: 1, borderRadius: 999, paddingVertical: 5, paddingHorizontal: 12 },
   scopeText: { color: c.gold, fontSize: 12.5 },
