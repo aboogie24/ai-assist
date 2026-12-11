@@ -9,10 +9,11 @@ import { Presence, Stream } from './src/screens';
 import { Skills } from './src/skills';
 import { useNudges } from './src/nudges';
 import { KEEP, onNotificationTap, startNotifications, stopNotifications, TOKEN_KEY, URL_KEY } from './src/notify';
+import { Tasks, tasksSummary, useTasks } from './src/tasks';
 import { useTalk } from './src/talk';
 import { useVoice } from './src/voice';
 
-// Point the app at your server on the same Wi-Fi and sign in; it then opens to Presence, with the Stream a swipe up.
+// Point the app at your server, at home or on the internet, and sign in; it then opens to Presence, with the Stream a swipe up.
 // The owner account is created in the web app first.
 
 // React Native's own fetch cannot read a reply as it streams; Expo's can.
@@ -26,6 +27,8 @@ const DEFAULT_URL = process.env.EXPO_PUBLIC_SERVER_URL ?? '';
 export default function App() {
   const [ready, setReady] = useState(false);
   const [serverUrl, setServerUrl] = useState(DEFAULT_URL);
+  /** The address a build carries or the last one used is shown as a line; the field appears when there is none or it is being changed. */
+  const [editingUrl, setEditingUrl] = useState(false);
   const [password, setPassword] = useState('');
   const [user, setUser] = useState<User | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -128,17 +131,33 @@ export default function App() {
         <>
           <Text style={s.h1}>Welcome back.</Text>
           <View style={s.card}>
-            <Text style={s.label}>Server address (same Wi-Fi)</Text>
-            <TextInput
-              style={s.input}
-              value={serverUrl}
-              onChangeText={setServerUrl}
-              placeholder="http://192.168.1.20:4000"
-              placeholderTextColor={c.muted}
-              autoCapitalize="none"
-              autoCorrect={false}
-              keyboardType="url"
-            />
+            {editingUrl || !serverUrl.trim() ? (
+              <>
+                <Text style={s.label}>Server address</Text>
+                <TextInput
+                  style={s.input}
+                  value={serverUrl}
+                  onChangeText={setServerUrl}
+                  onFocus={() => setEditingUrl(true)}
+                  placeholder="nefertiti.example.com"
+                  placeholderTextColor={c.muted}
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                  keyboardType="url"
+                  accessibilityLabel="Server address"
+                />
+                <Text style={s.hint}>Your server’s address, at home or on the internet.</Text>
+              </>
+            ) : (
+              <View style={s.row}>
+                <Text style={[s.label, s.known]} numberOfLines={1}>
+                  {serverUrl.trim().replace(/^https?:\/\//i, '').replace(/\/api$/, '')}
+                </Text>
+                <Pressable onPress={() => setEditingUrl(true)} hitSlop={12} accessibilityRole="button" accessibilityLabel="Change the server address">
+                  <Text style={s.change}>Change</Text>
+                </Pressable>
+              </View>
+            )}
             <Text style={s.label}>Password</Text>
             <TextInput style={s.input} value={password} onChangeText={setPassword} secureTextEntry autoCapitalize="none" />
             {error ? <Text style={s.error}>{error}</Text> : null}
@@ -159,7 +178,14 @@ function Home({ api, getToken, user, onSignOut }: { api: Client; getToken: () =>
   const voice = useVoice(api, useCallback(() => getTokenRef.current(), []));
   const reload = talk.reload;
   const nudges = useNudges(api, useCallback(() => void reload(), [reload]));
-  const [lens, setLens] = useState<'presence' | 'stream' | 'atlas' | 'skills'>('presence');
+  const [lens, setLens] = useState<'presence' | 'stream' | 'atlas' | 'skills' | 'tasks'>('presence');
+  const tasks = useTasks(api);
+  const reloadTasks = tasks.reload;
+  // She may have added or finished a task in the reply that just ended, so the list is read again.
+  const talking = talk.busy;
+  useEffect(() => {
+    if (!talking) reloadTasks();
+  }, [talking, reloadTasks]);
   // Phone notifications for briefs and reminders: ask once, and open the day when one for a brief is tapped.
   useEffect(() => {
     void startNotifications(api);
@@ -174,11 +200,13 @@ function Home({ api, getToken, user, onSignOut }: { api: Client; getToken: () =>
     <>
       <StatusBar style="light" />
       {lens === 'presence' ? (
-        <Presence talk={talk} voice={voice} nudges={nudges} userName={user.name} onOpenStream={() => setLens('stream')} onOpenAtlas={() => setLens('atlas')} />
+        <Presence talk={talk} voice={voice} nudges={nudges} userName={user.name} tasksLine={tasks.open ? tasksSummary(tasks.open) : null} onOpenStream={() => setLens('stream')} onOpenAtlas={() => setLens('atlas')} onOpenTasks={() => setLens('tasks')} />
       ) : lens === 'stream' ? (
         <Stream talk={talk} onOpenPresence={() => setLens('presence')} onOpenSkills={() => setLens('skills')} onSignOut={onSignOut} />
       ) : lens === 'skills' ? (
         <Skills api={api} onBack={() => setLens('stream')} />
+      ) : lens === 'tasks' ? (
+        <Tasks api={api} tasks={tasks} onBack={() => setLens('presence')} />
       ) : (
         <Atlas
           api={api}
@@ -212,6 +240,9 @@ const s = StyleSheet.create({
   card: { alignSelf: 'stretch', backgroundColor: c.panel, borderColor: c.line, borderWidth: 1, borderRadius: 16, padding: 18, gap: 10 },
   label: { color: c.muted, fontSize: 13 },
   value: { color: c.text, fontSize: 14 },
+  hint: { color: c.muted, fontSize: 12 },
+  known: { flex: 1, marginRight: 12 },
+  change: { color: c.gold, fontSize: 13 },
   input: { backgroundColor: c.panel2, borderColor: c.line, borderWidth: 1, borderRadius: 10, padding: 12, color: c.text },
   row: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
   btn: { backgroundColor: c.gold, borderRadius: 999, padding: 12, alignItems: 'center', marginTop: 4 },
