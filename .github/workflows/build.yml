@@ -2,6 +2,7 @@ name: Build
 
 # Checks every change. On main it works out the next version from the labels on the merged pull requests,
 # publishes the three images and the Helm chart under that version, and records it as a GitHub release.
+# If the phone app changed since the last release, it then starts an iPhone build for TestFlight.
 #
 # Versions follow x.y.z. A pull request's label decides how it moves:
 #   major         2.0.0   something existing breaks or must be redone to upgrade
@@ -68,6 +69,8 @@ jobs:
       bump: ${{ steps.next.outputs.bump }}
       # True only on main with a version to publish.
       publish: ${{ steps.next.outputs.publish }}
+      # True when the phone app, or the code it shares with the web, changed since the last release.
+      phone: ${{ steps.next.outputs.phone }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -110,10 +113,13 @@ jobs:
           bump="$(grep '^bump=' result.txt | cut -d= -f2)"
           publish=false
           if [ "$GITHUB_REF" = "refs/heads/main" ] && [ "$GITHUB_EVENT_NAME" != "pull_request" ] && [ -n "$version" ]; then publish=true; fi
+          phone=true
+          if [ -n "$last_tag" ] && git diff --quiet "$last_tag" HEAD -- apps/mobile packages/core; then phone=false; fi
           {
             echo "version=$version"
             echo "bump=$bump"
             echo "publish=$publish"
+            echo "phone=$phone"
           } >> "$GITHUB_OUTPUT"
 
           {
@@ -128,6 +134,7 @@ jobs:
             elif [ "$publish" = "true" ]; then
               echo "### Releasing $version"
               echo "The last version was **$last**; this is a **$bump** change."
+              if [ "$phone" = "true" ]; then echo; echo "The phone app changed, so an iPhone build for TestFlight follows."; fi
             else
               echo "### Nothing published from this branch"
               echo "Only main publishes. From main this would be **$version** (a **$bump** change after **$last**)."
@@ -221,3 +228,15 @@ jobs:
           VERSION: ${{ needs.version.outputs.version }}
         run: |
           gh release create "v${VERSION}" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "v${VERSION}" --generate-notes
+
+  phone:
+    name: Phone app
+    # After the release, so the app never arrives before the server it expects. Only when the app changed:
+    # each build uses up one of the month's builds on EAS.
+    needs: [version, release]
+    if: needs.version.outputs.publish == 'true' && needs.version.outputs.phone == 'true'
+    uses: ./.github/workflows/mobile.yml
+    with:
+      version: v${{ needs.version.outputs.version }}
+    secrets:
+      EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}

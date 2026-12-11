@@ -1,0 +1,81 @@
+name: Phone app
+
+# Builds the iPhone app on Expo's servers (EAS) and hands it to TestFlight. The Build workflow calls this after a
+# release when the phone app or the code it shares with the web changed; it can also be started by hand from the
+# Actions tab, which builds whatever is on the chosen branch.
+#
+# It needs one secret, EXPO_TOKEN (an access token from expo.dev). Without it this does nothing and says so.
+# The signing certificate and the App Store Connect key are kept by EAS, not here: see "Versions" in the README.
+on:
+  workflow_call:
+    inputs:
+      version:
+        description: The release this build belongs to, shown next to the build on expo.dev.
+        type: string
+        default: ''
+    secrets:
+      EXPO_TOKEN:
+        required: false
+  workflow_dispatch:
+    inputs:
+      version:
+        description: A note shown next to the build on expo.dev (optional).
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+
+concurrency:
+  # One at a time, so two builds never ask for the same build number.
+  group: phone-app
+  cancel-in-progress: false
+
+jobs:
+  ios:
+    name: iPhone build to TestFlight
+    runs-on: ubuntu-latest
+    env:
+      EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+    steps:
+      - id: ready
+        name: Is Expo set up?
+        run: |
+          if [ -n "$EXPO_TOKEN" ]; then
+            echo "ok=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "ok=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::No EXPO_TOKEN secret, so the phone app was not built."
+            {
+              echo "### Phone app not built"
+              echo "This repository has no \`EXPO_TOKEN\` secret. Add one (an access token from expo.dev) to build the iPhone app here."
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - uses: actions/checkout@v4
+        if: steps.ready.outputs.ok == 'true'
+      - uses: pnpm/action-setup@v4
+        if: steps.ready.outputs.ok == 'true'
+      - uses: actions/setup-node@v4
+        if: steps.ready.outputs.ok == 'true'
+        with:
+          node-version: 22
+          cache: pnpm
+      - if: steps.ready.outputs.ok == 'true'
+        run: pnpm install --frozen-lockfile
+      - name: Build and send to TestFlight
+        if: steps.ready.outputs.ok == 'true'
+        working-directory: apps/mobile
+        env:
+          NOTE: ${{ inputs.version }}
+        # Starts the build and leaves: EAS builds it (about 20 minutes) and then submits it by itself. A build that
+        # fails there shows on expo.dev, not here.
+        run: |
+          args=(build --platform ios --profile production --non-interactive --no-wait --auto-submit)
+          if [ -n "$NOTE" ]; then args+=(--message "$NOTE"); fi
+          npx --yes eas-cli@latest "${args[@]}" | tee "$RUNNER_TEMP/eas.txt"
+          {
+            echo "### iPhone build started"
+            echo "EAS is building it and will send it to TestFlight when it is done."
+            echo
+            grep -Eo 'https://expo\.dev/[^ ]+' "$RUNNER_TEMP/eas.txt" | sort -u | sed 's/^/- /' || true
+          } >> "$GITHUB_STEP_SUMMARY"

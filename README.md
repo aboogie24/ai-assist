@@ -216,6 +216,20 @@ as a GitHub release with notes, tagged `v1.4.3`. If several pull requests are re
 label among them wins. A version is only recorded once its images and chart exist, so a failed build does not use
 up a number. The running server reports its version under Me → Backups & data; a local build says `dev`.
 
+**The phone app.** When a release changed `apps/mobile` or `packages/core`, the build then starts an iPhone build
+on Expo's servers (EAS), which sends it to TestFlight when it is done, about 20 minutes later. The "Phone app"
+workflow can also be started by hand from the Actions tab. It needs three things set up once:
+
+- An `EXPO_TOKEN` secret on the repository: an access token made at expo.dev under Account settings → Access
+  tokens. Without it the step does nothing and says so.
+- The signing certificate kept by EAS. The first `eas build -p ios --profile production` run by hand in
+  `apps/mobile` makes it; it lasts a year, and a new one is made the same way.
+- The App Store Connect API key kept by EAS for submitting: `eas credentials -p ios`, then "App Store Connect:
+  Manage your API Key" and "Set up your project to use an API Key for EAS Submit".
+
+The build is started and left, so one that fails on EAS shows on expo.dev and not in the Actions tab. Android is
+not built here.
+
 ## Roadmap
 
 0. Skeleton: monorepo, compose stack, auth — **done**
