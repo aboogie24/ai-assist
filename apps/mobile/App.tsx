@@ -4,8 +4,10 @@ import * as SecureStore from 'expo-secure-store';
 import { StatusBar } from 'expo-status-bar';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, KeyboardAvoidingView, Platform, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { Atlas } from './src/atlas';
-import { Presence, Stream } from './src/screens';
+import { COLUMN, GUTTER, MAX_WIDTH, Pane, useEdges, useWide } from './src/layout';
+import { Presence, Stream, useDraft } from './src/screens';
 import { Skills } from './src/skills';
 import { useNudges } from './src/nudges';
 import { KEEP, onNotificationTap, startNotifications, stopNotifications, TOKEN_KEY, URL_KEY } from './src/notify';
@@ -25,6 +27,15 @@ const c = { bg: '#0c0913', panel: '#17111f', panel2: '#201829', line: '#32273f',
 const DEFAULT_URL = process.env.EXPO_PUBLIC_SERVER_URL ?? '';
 
 export default function App() {
+  return (
+    <SafeAreaProvider style={s.root}>
+      <Root />
+    </SafeAreaProvider>
+  );
+}
+
+function Root() {
+  const edges = useEdges();
   const [ready, setReady] = useState(false);
   const [serverUrl, setServerUrl] = useState(DEFAULT_URL);
   /** The address a build carries or the last one used is shown as a line; the field appears when there is none or it is being changed. */
@@ -120,7 +131,7 @@ export default function App() {
   if (ready && user) return <Home api={api} getToken={() => token.current} user={user} onSignOut={signOut} />;
 
   return (
-    <KeyboardAvoidingView style={s.shell} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+    <KeyboardAvoidingView style={[s.shell, { paddingTop: edges.top, paddingLeft: 24 + edges.left, paddingRight: 24 + edges.right }]} behavior="padding">
       <StatusBar style="light" />
       <View style={s.orb} />
       <Text style={s.mark}>NEFERTITI</Text>
@@ -171,6 +182,10 @@ export default function App() {
   );
 }
 
+/** Each pane keeps the window's inset on its outer side, and a little room on the side where the two meet at the fold. */
+const FIRST = { right: GUTTER };
+const SECOND = { left: GUTTER };
+
 function Home({ api, getToken, user, onSignOut }: { api: Client; getToken: () => string | null; user: User; onSignOut: () => void }) {
   const talk = useTalk(api);
   const getTokenRef = useRef(getToken);
@@ -196,48 +211,73 @@ function Home({ api, getToken, user, onSignOut }: { api: Client; getToken: () =>
       }
     });
   }, [api, reload]);
-  return (
-    <>
-      <StatusBar style="light" />
-      {lens === 'presence' ? (
-        <Presence talk={talk} voice={voice} nudges={nudges} userName={user.name} tasksLine={tasks.open ? tasksSummary(tasks.open) : null} onOpenStream={() => setLens('stream')} onOpenAtlas={() => setLens('atlas')} onOpenTasks={() => setLens('tasks')} />
-      ) : lens === 'stream' ? (
-        <Stream talk={talk} onOpenPresence={() => setLens('presence')} onOpenSkills={() => setLens('skills')} onSignOut={onSignOut} />
-      ) : lens === 'skills' ? (
-        <Skills api={api} onBack={() => setLens('stream')} />
-      ) : lens === 'tasks' ? (
-        <Tasks api={api} tasks={tasks} onBack={() => setLens('presence')} />
-      ) : (
-        <Atlas
-          api={api}
-          busy={talk.busy}
-          onOpenPresence={() => setLens('presence')}
-          onTalk={(entity) => {
+  // One draft for whichever composer is on screen, so it outlives a change of layout.
+  const draft = useDraft();
+  const wide = useWide();
+  // Beside Presence, the day is what shows until something else is opened there.
+  const side = lens === 'presence' ? 'stream' : lens;
+  const presence = (
+    <Presence talk={talk} draft={draft} beside={wide} dayOpen={wide && side === 'stream'} voice={voice} nudges={nudges} userName={user.name} tasksLine={tasks.open ? tasksSummary(tasks.open) : null} onOpenStream={() => setLens('stream')} onOpenAtlas={() => setLens('atlas')} onOpenTasks={() => setLens('tasks')} />
+  );
+  const other =
+    side === 'stream' ? (
+      <Stream key="stream" talk={talk} draft={draft} beside={wide} onOpenPresence={() => setLens('presence')} onOpenSkills={() => setLens('skills')} onSignOut={onSignOut} />
+    ) : side === 'skills' ? (
+      <Skills key="skills" api={api} onBack={() => setLens('stream')} />
+    ) : side === 'tasks' ? (
+      <Tasks key="tasks" api={api} tasks={tasks} onBack={() => setLens('presence')} />
+    ) : (
+      <Atlas
+        key="atlas"
+        api={api}
+        busy={talk.busy}
+        onOpenPresence={() => setLens('presence')}
+        onTalk={(entity) => {
+          talk.setScope(entity);
+          setLens('presence');
+        }}
+        onAsk={(entity, text) => {
+          // Said about that one entry, and the conversation stays on it afterwards.
+          if (talk.say(text, { entity })) {
             talk.setScope(entity);
-            setLens('presence');
-          }}
-          onAsk={(entity, text) => {
-            // Said about that one entry, and the conversation stays on it afterwards.
-            if (talk.say(text, { entity })) {
-              talk.setScope(entity);
-              setLens('stream');
-            }
-          }}
-          onReview={() => {
-            if (talk.say('Review my week.', { review: true })) setLens('stream');
-          }}
-        />
-      )}
-    </>
+            setLens('stream');
+          }
+        }}
+        onReview={() => {
+          if (talk.say('Review my week.', { review: true })) setLens('stream');
+        }}
+      />
+    );
+  // The two keyed panes keep their place in the tree whether one or both are showing, so opening or closing the
+  // phone moves a screen without starting it again: what was typed, read or scrolled to is still there.
+  return (
+    <View style={s.split}>
+      <StatusBar style="light" />
+      {wide || lens === 'presence' ? (
+        <View key="presence" style={s.pane}>
+          <Pane edges={wide ? FIRST : null}>{presence}</Pane>
+        </View>
+      ) : null}
+      {wide || lens !== 'presence' ? (
+        <View key="other" style={[s.pane, wide && s.paneSecond]}>
+          <Pane edges={wide ? SECOND : null}>{other}</Pane>
+        </View>
+      ) : null}
+    </View>
   );
 }
 
 const s = StyleSheet.create({
+  root: { flex: 1, backgroundColor: c.bg },
+  // Two panes share the whole window evenly, whatever is inset at its sides, so the line between them is where a folding phone folds.
+  split: { flex: 1, flexDirection: 'row', width: '100%', maxWidth: MAX_WIDTH, alignSelf: 'center', backgroundColor: c.bg },
+  pane: { flex: 1 },
+  paneSecond: { borderLeftColor: c.line, borderLeftWidth: StyleSheet.hairlineWidth },
   shell: { flex: 1, backgroundColor: c.bg, alignItems: 'center', justifyContent: 'center', padding: 24, gap: 18 },
   orb: { width: 120, height: 120, borderRadius: 60, backgroundColor: c.gold, shadowColor: c.gold, shadowOpacity: 0.6, shadowRadius: 30, elevation: 12 },
   mark: { color: c.gold, letterSpacing: 3, fontSize: 13 },
   h1: { color: c.text, fontSize: 28, fontFamily: Platform.select({ ios: 'Palatino', default: 'serif' }) },
-  card: { alignSelf: 'stretch', backgroundColor: c.panel, borderColor: c.line, borderWidth: 1, borderRadius: 16, padding: 18, gap: 10 },
+  card: { alignSelf: 'center', width: '100%', maxWidth: COLUMN - 120, backgroundColor: c.panel, borderColor: c.line, borderWidth: 1, borderRadius: 16, padding: 18, gap: 10 },
   label: { color: c.muted, fontSize: 13 },
   value: { color: c.text, fontSize: 14 },
   hint: { color: c.muted, fontSize: 12 },

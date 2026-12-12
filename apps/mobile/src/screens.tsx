@@ -1,14 +1,14 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { Animated, Easing, FlatList, KeyboardAvoidingView, Linking, PanResponder, Platform, Pressable, ScrollView, StatusBar as RNStatusBar, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Animated, Easing, FlatList, KeyboardAvoidingView, Linking, PanResponder, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View, type NativeScrollEvent, type NativeSyntheticEvent } from 'react-native';
 import type { Errand } from '@ai-assist/core';
 import { Formatted } from './formatted';
+import { useEdges } from './layout';
 import type { NudgeControls } from './nudges';
 import type { MessageRow, Row, Talk } from './talk';
 import type { VoiceControls } from './voice';
 
 export const c = { bg: '#0c0913', panel: '#17111f', panel2: '#201829', line: '#32273f', text: '#f1e9dd', muted: '#a093ad', gold: '#dba94a', lapis: '#6f8cff', clay: '#d2644a', ok: '#6fcf97' };
 export const serif = Platform.select({ ios: 'Palatino', default: 'serif' });
-export const TOP = Platform.OS === 'ios' ? 56 : (RNStatusBar.currentHeight ?? 24) + 10;
 
 const shortModel = (model: string) => model.replace(/^claude-/, '').replace(/-\d.*$/, '');
 const timeOf = (at: string) => new Date(at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
@@ -41,10 +41,21 @@ export function Orb({ size, thinking, listening = false }: { size: number; think
 }
 
 /** `talkButton`, when given, stands where Send does until something is typed: the thumb's place is for talking first. */
-export function Composer({ placeholder, busy, onSend, onSendOff, talkButton }: { placeholder: string; busy: boolean; onSend: (text: string) => boolean; onSendOff?: (text: string) => Promise<boolean>; talkButton?: ReactNode }) {
-  const [draft, setDraft] = useState('');
-  // Where it is offered: send this one off as an errand, to be worked on while the owner does something else.
+export type Draft = { text: string; setText: (text: string) => void; /** Send this one off as an errand, where that is offered. */ background: boolean; setBackground: (on: boolean) => void };
+
+/**
+ * What is being typed, kept above the screens: the same words are still in the box after the phone is opened or
+ * closed, which moves the composer from one layout to another.
+ */
+export function useDraft(): Draft {
+  const [text, setText] = useState('');
   const [background, setBackground] = useState(false);
+  return useMemo(() => ({ text, setText, background, setBackground }), [text, background]);
+}
+
+export function Composer({ draft: held, placeholder, busy, onSend, onSendOff, talkButton }: { draft: Draft; placeholder: string; busy: boolean; onSend: (text: string) => boolean; onSendOff?: (text: string) => Promise<boolean>; talkButton?: ReactNode }) {
+  const { text: draft, setText: setDraft, background, setBackground } = held;
+  const edges = useEdges();
   const send = () => {
     if (background && onSendOff) {
       void onSendOff(draft).then((sent) => {
@@ -58,13 +69,13 @@ export function Composer({ placeholder, busy, onSend, onSendOff, talkButton }: {
     <>
     {onSendOff ? (
       <View style={s.sendOff}>
-        <Pressable style={[s.ghost, background && s.ghostOn]} onPress={() => setBackground((on) => !on)} accessibilityRole="switch" accessibilityState={{ checked: background }} accessibilityLabel="In the background">
+        <Pressable style={[s.ghost, background && s.ghostOn]} onPress={() => setBackground(!background)} accessibilityRole="switch" accessibilityState={{ checked: background }} accessibilityLabel="In the background">
           <Text style={[s.ghostText, background && s.ghostOnText]}>In the background</Text>
         </Pressable>
         {background ? <Text style={[s.actionLabel, { flex: 1 }]}>I work on it and notify you when it is done.</Text> : null}
       </View>
     ) : null}
-    <View style={[s.composer, onSendOff ? { borderTopWidth: 0, paddingTop: 6 } : null]}>
+    <View style={[s.composer, { paddingBottom: edges.bottom }, onSendOff ? { borderTopWidth: 0, paddingTop: 6 } : null]}>
       <TextInput
         style={s.input}
         value={draft}
@@ -302,7 +313,8 @@ function ReplyExtras({ row, busy, canRetry, errands, onAllowPrivate, onAllowTopi
 }
 
 /** Presence: where the phone opens. One question, one answer; swipe up for the day. */
-export function Presence({ talk, voice, nudges, userName, tasksLine, onOpenStream, onOpenAtlas, onOpenTasks }: { talk: Talk; voice: VoiceControls; nudges: NudgeControls; userName: string; /** Her task list in one line. Null until it has been read. */ tasksLine: { title: string; detail: string; late: boolean } | null; onOpenStream: () => void; onOpenAtlas: () => void; onOpenTasks: () => void }) {
+export function Presence({ talk, draft, beside = false, dayOpen = false, voice, nudges, userName, tasksLine, onOpenStream, onOpenAtlas, onOpenTasks }: { talk: Talk; draft: Draft; /** Another screen is open in a pane beside this one, so this composer is the only one. */ beside?: boolean; /** The day is what that pane is showing now. */ dayOpen?: boolean; voice: VoiceControls; nudges: NudgeControls; userName: string; /** Her task list in one line. Null until it has been read. */ tasksLine: { title: string; detail: string; late: boolean } | null; onOpenStream: () => void; onOpenAtlas: () => void; onOpenTasks: () => void }) {
+  const edges = useEdges();
   const [asked, setAsked] = useState<string | null>(null);
   const [replyKey, setReplyKey] = useState<string | null>(null);
   const reply = talk.rows.find((r): r is MessageRow => r.kind === 'message' && r.key === replyKey) ?? null;
@@ -369,7 +381,7 @@ export function Presence({ talk, voice, nudges, userName, tasksLine, onOpenStrea
   }, [onOpenStream, onOpenAtlas, cancelVoice]);
 
   return (
-    <KeyboardAvoidingView style={s.screen} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+    <KeyboardAvoidingView style={[s.screen, { paddingTop: edges.top, paddingLeft: edges.left, paddingRight: edges.right }]} behavior="padding">
       <View style={s.presenceTop} {...swipe.panHandlers}>
         <Text style={s.mark}>NEFERTITI</Text>
         {reply ? <Text style={s.asked}>{voice.recording ? 'I’m listening…' : voice.transcribing ? 'Hearing you…' : asked}</Text> : null}
@@ -448,17 +460,21 @@ export function Presence({ talk, voice, nudges, userName, tasksLine, onOpenStrea
         </Pressable>
       ) : null}
       <View style={s.links}>
-        <Pressable style={s.dayLink} onPress={onOpenStream} accessibilityRole="button">
-          <Text style={s.dayLinkText}>⌃ Your day</Text>
-        </Pressable>
+        {dayOpen ? null : (
+          <Pressable style={s.dayLink} onPress={onOpenStream} accessibilityRole="button">
+            <Text style={s.dayLinkText}>⌃ Your day</Text>
+          </Pressable>
+        )}
         <Pressable style={s.dayLink} onPress={onOpenAtlas} accessibilityRole="button">
           <Text style={s.dayLinkText}>◎ Atlas</Text>
         </Pressable>
       </View>
       <ScopeChip talk={talk} />
       <Composer
+        draft={draft}
         placeholder={talk.scope ? `Ask about ${talk.scope.name}…` : asked ? 'Ask something else…' : 'Ask, or tell me something to keep…'}
         busy={talk.busy}
+        onSendOff={beside ? talk.sendOff : undefined}
         talkButton={
           voice.available ? (
             <Pressable
@@ -487,17 +503,37 @@ export function Presence({ talk, voice, nudges, userName, tasksLine, onOpenStrea
 }
 
 /** Stream: the day as a timeline, with the composer talking into now. */
-export function Stream({ talk, onOpenPresence, onOpenSkills, onSignOut }: { talk: Talk; onOpenPresence: () => void; onOpenSkills: () => void; onSignOut: () => void }) {
+export function Stream({ talk, draft, beside = false, onOpenPresence, onOpenSkills, onSignOut }: { talk: Talk; draft: Draft; /** Presence is open in a pane beside this one: the way back to it and the composer are there. */ beside?: boolean; onOpenPresence: () => void; onOpenSkills: () => void; onSignOut: () => void }) {
   const list = useRef<FlatList<Row>>(null);
+  const edges = useEdges();
+  // The list follows what is newest only while the reader is at the end of it. Someone reading further back stays
+  // where they were, also when the window changes width (the phone opened or closed) and every row changes height.
+  // `y` of `height` at `width` is where the reader's own finger left the list. While the window is changing size the
+  // list passes through layouts nobody chose (for a moment it is as wide as the whole window), and where it sits in
+  // those is not the reader's doing, so it is not recorded: `moved` is set until they scroll again.
+  const scroll = useRef({ atEnd: true, y: 0, width: 0, height: 0, nowWidth: 0, nowHeight: 0, moved: false, touched: false });
+  const leftAt = (e: NativeSyntheticEvent<NativeScrollEvent>) => {
+    const { contentOffset, contentSize, layoutMeasurement } = e.nativeEvent;
+    scroll.current.atEnd = contentSize.height - layoutMeasurement.height - contentOffset.y < 48;
+  };
+  const moveTo = (offset: number) => {
+    // The list reports the end of this move like the end of a fling; it is not one.
+    scroll.current.touched = false;
+    list.current?.scrollToOffset({ offset, animated: false });
+  };
   const lastMessageKey = [...talk.rows].reverse().find((r) => r.kind === 'message')?.key;
 
   return (
-    <KeyboardAvoidingView style={s.screen} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+    <KeyboardAvoidingView style={[s.screen, { paddingTop: edges.top, paddingLeft: edges.left, paddingRight: edges.right }]} behavior="padding">
       <View style={s.bar}>
-        <Pressable onPress={onOpenPresence} style={s.barOrb} accessibilityRole="button" accessibilityLabel="Back to Presence">
-          <Orb size={30} thinking={talk.busy} />
-        </Pressable>
-        <Text style={s.barTitle}>Your day</Text>
+        {beside ? null : (
+          <Pressable onPress={onOpenPresence} style={s.barOrb} accessibilityRole="button" accessibilityLabel="Back to Presence">
+            <Orb size={30} thinking={talk.busy} />
+          </Pressable>
+        )}
+        <Text style={s.barTitle} numberOfLines={1}>
+          Your day
+        </Text>
         <Pressable onPress={onOpenSkills} style={s.ghost} accessibilityRole="button" accessibilityHint="Your skills: switch them on and off, export and import">
           <Text style={s.ghostText}>Skills</Text>
         </Pressable>
@@ -510,7 +546,32 @@ export function Stream({ talk, onOpenPresence, onOpenSkills, onSignOut }: { talk
         data={talk.rows}
         keyExtractor={(r) => r.key}
         contentContainerStyle={s.listBody}
-        onContentSizeChange={() => list.current?.scrollToEnd({ animated: false })}
+        scrollEventThrottle={32}
+        onScroll={(e) => {
+          if (!scroll.current.moved) scroll.current.y = e.nativeEvent.contentOffset.y;
+        }}
+        onScrollBeginDrag={() => {
+          const at = scroll.current;
+          Object.assign(at, { touched: true, moved: false, width: at.nowWidth, height: at.nowHeight });
+        }}
+        // Only the reader's own finger decides whether they have left the end: the list's own moves as it fills do not.
+        onScrollEndDrag={leftAt}
+        onMomentumScrollEnd={(e) => {
+          if (scroll.current.touched) leftAt(e);
+          scroll.current.touched = false;
+        }}
+        onContentSizeChange={(width, height) => {
+          const at = scroll.current;
+          Object.assign(at, { nowWidth: width, nowHeight: height });
+          if (!at.width) Object.assign(at, { width, height });
+          if (at.width !== width) at.moved = true;
+          // To the height just reported: the list's own idea of its end can lag behind rows it has yet to measure.
+          if (at.atEnd) moveTo(height);
+          // Reflowed at another width: the same part of the day stays in view, by how far down the reader had got.
+          else if (at.moved && at.height) moveTo((at.y * height) / at.height);
+          // Rows were added at the same width, below what is being read.
+          else at.height = height;
+        }}
         ListHeaderComponent={
           talk.hasMore ? (
             <Pressable style={s.earlier} onPress={() => void talk.loadEarlier()}>
@@ -566,15 +627,21 @@ export function Stream({ talk, onOpenPresence, onOpenSkills, onSignOut }: { talk
           );
         }}
       />
-      {talk.error ? <Text style={[s.error, s.center]}>{talk.error}</Text> : null}
-      <ScopeChip talk={talk} />
-      <Composer placeholder={talk.scope ? `Ask about ${talk.scope.name}…` : 'Talk into now…'} busy={talk.busy} onSend={(text) => Boolean(talk.say(text))} onSendOff={talk.sendOff} />
+      {beside ? (
+        <View style={{ height: edges.bottom }} />
+      ) : (
+        <>
+          {talk.error ? <Text style={[s.error, s.center]}>{talk.error}</Text> : null}
+          <ScopeChip talk={talk} />
+          <Composer draft={draft} placeholder={talk.scope ? `Ask about ${talk.scope.name}…` : 'Talk into now…'} busy={talk.busy} onSend={(text) => Boolean(talk.say(text))} onSendOff={talk.sendOff} />
+        </>
+      )}
     </KeyboardAvoidingView>
   );
 }
 
 const s = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: c.bg, paddingTop: TOP },
+  screen: { flex: 1, backgroundColor: c.bg },
   grow: { flex: 1 },
   dim: { opacity: 0.5 },
   center: { textAlign: 'center', paddingHorizontal: 16 },
@@ -623,7 +690,7 @@ const s = StyleSheet.create({
   scopeText: { color: c.gold, fontSize: 12.5 },
   dayLink: { alignSelf: 'center', paddingVertical: 8, paddingHorizontal: 16 },
   dayLinkText: { color: c.muted, fontSize: 13 },
-  composer: { flexDirection: 'row', alignItems: 'flex-end', gap: 8, paddingHorizontal: 14, paddingTop: 10, paddingBottom: Platform.OS === 'ios' ? 28 : 14, borderTopColor: c.line, borderTopWidth: 1 },
+  composer: { flexDirection: 'row', alignItems: 'flex-end', gap: 8, paddingHorizontal: 14, paddingTop: 10, borderTopColor: c.line, borderTopWidth: 1 },
   input: { flex: 1, backgroundColor: c.panel2, borderColor: c.line, borderWidth: 1, borderRadius: 20, paddingHorizontal: 14, paddingTop: 10, paddingBottom: 10, color: c.text, fontSize: 16, maxHeight: 120 },
   send: { backgroundColor: c.gold, borderRadius: 999, paddingVertical: 11, paddingHorizontal: 16 },
   sendText: { color: '#1b1206', fontWeight: '600' },

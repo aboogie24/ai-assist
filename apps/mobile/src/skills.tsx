@@ -1,7 +1,8 @@
 import { ApiError, readSkillsFile, skillFile, skillsFile, type Client, type SkillEntry, type SkillsPage } from '@ai-assist/core';
 import { useEffect, useState } from 'react';
 import { Alert, KeyboardAvoidingView, Platform, Pressable, ScrollView, Share, StyleSheet, Text, TextInput, View } from 'react-native';
-import { c, serif, TOP } from './screens';
+import { useEdges } from './layout';
+import { c, serif } from './screens';
 
 // Skills on the phone: see them, switch them on and off, send them out through the share sheet, and bring them in by
 // pasting a skills file or a SKILL.md. Writing and editing a skill is still done in the web app.
@@ -75,15 +76,16 @@ export function Skills({ api, onBack }: { api: Client; onBack: () => void }) {
       .finally(() => setWorking(false));
   };
 
+  const edges = useEdges();
   return (
-    <KeyboardAvoidingView style={s.screen} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+    <KeyboardAvoidingView style={[s.screen, { paddingTop: edges.top, paddingLeft: edges.left, paddingRight: edges.right }]} behavior="padding">
       <View style={s.bar}>
         <Pressable onPress={onBack} style={s.chip} accessibilityRole="button" accessibilityLabel="Back to your day">
           <Text style={s.chipText}>‹ Back</Text>
         </Pressable>
         <Text style={s.title}>Skills</Text>
       </View>
-      <ScrollView contentContainerStyle={s.body} keyboardShouldPersistTaps="handled">
+      <ScrollView contentContainerStyle={[s.body, { paddingBottom: 24 + edges.bottom }]} keyboardShouldPersistTaps="handled">
         {!page ? (
           <Text style={s.hint}>{error ?? 'Loading…'}</Text>
         ) : incoming ? (
@@ -185,7 +187,7 @@ export function Skills({ api, onBack }: { api: Client; onBack: () => void }) {
 const text = (err: unknown) => (err instanceof ApiError ? err.message : err instanceof Error ? err.message : 'Something went wrong.');
 
 const s = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: c.bg, paddingTop: TOP },
+  screen: { flex: 1, backgroundColor: c.bg },
   bar: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 16, paddingBottom: 10, borderBottomColor: c.line, borderBottomWidth: StyleSheet.hairlineWidth },
   title: { color: c.text, fontSize: 20, fontFamily: serif },
   body: { padding: 16, gap: 12, paddingBottom: 48 },

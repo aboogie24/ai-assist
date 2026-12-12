@@ -1,7 +1,8 @@
 import { ApiError, type Client, type Task, type TasksPage } from '@ai-assist/core';
 import { useCallback, useEffect, useState } from 'react';
-import { Alert, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
-import { c, serif, TOP } from './screens';
+import { Alert, KeyboardAvoidingView, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { useEdges } from './layout';
+import { c, serif } from './screens';
 
 // Her task list on the phone: see what is due, tick things off, add one by its words, drop one, and bring a finished
 // one back. A day, a time, a reminder or a repeat is set by telling her ("remind me Friday at 9") or in the web app.
@@ -110,6 +111,7 @@ export function Tasks({ api, tasks, onBack }: { api: Client; tasks: TaskControls
       if (ok) setDone((list) => list?.filter((d) => d.id !== t.id) ?? null);
     });
 
+  const edges = useEdges();
   const list = open ?? [];
   const groups: [string, Task[]][] = [
     ['Overdue', list.filter((t) => isLate(t, now))],
@@ -119,7 +121,7 @@ export function Tasks({ api, tasks, onBack }: { api: Client; tasks: TaskControls
   ];
 
   return (
-    <KeyboardAvoidingView style={s.screen} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+    <KeyboardAvoidingView style={[s.screen, { paddingTop: edges.top, paddingLeft: edges.left, paddingRight: edges.right }]} behavior="padding">
       <View style={s.bar}>
         <Pressable onPress={onBack} hitSlop={12} accessibilityRole="button" accessibilityLabel="Back">
           <Text style={s.back}>‹ Back</Text>
@@ -129,7 +131,7 @@ export function Tasks({ api, tasks, onBack }: { api: Client; tasks: TaskControls
           <Text style={[s.chipText, showDone && s.chipOnText]}>Done</Text>
         </Pressable>
       </View>
-      <ScrollView contentContainerStyle={s.body} keyboardShouldPersistTaps="handled">
+      <ScrollView contentContainerStyle={[s.body, showDone && { paddingBottom: 24 + edges.bottom }]} keyboardShouldPersistTaps="handled">
         {error ? <Text style={s.error}>{error}</Text> : null}
         {showDone ? (
           <>
@@ -173,7 +175,7 @@ export function Tasks({ api, tasks, onBack }: { api: Client; tasks: TaskControls
         )}
       </ScrollView>
       {showDone ? null : (
-        <View style={s.add}>
+        <View style={[s.add, { paddingBottom: edges.bottom }]}>
           <TextInput style={s.input} value={draft} onChangeText={setDraft} placeholder="Add a task" placeholderTextColor={c.muted} maxLength={500} returnKeyType="done" onSubmitEditing={add} accessibilityLabel="A new task" />
           <Pressable style={[s.addBtn, (working || !draft.trim()) && s.dim]} disabled={working || !draft.trim()} onPress={add} accessibilityRole="button">
             <Text style={s.addText}>Add</Text>
@@ -185,7 +187,7 @@ export function Tasks({ api, tasks, onBack }: { api: Client; tasks: TaskControls
 }
 
 const s = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: c.bg, paddingTop: TOP },
+  screen: { flex: 1, backgroundColor: c.bg },
   bar: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 16, paddingBottom: 10, borderBottomColor: c.line, borderBottomWidth: StyleSheet.hairlineWidth },
   back: { color: c.gold, fontSize: 15, minWidth: 64 },
   title: { color: c.text, fontSize: 20, fontFamily: serif },
@@ -203,7 +205,7 @@ const s = StyleSheet.create({
   chipOn: { backgroundColor: c.gold, borderColor: c.gold },
   chipText: { color: c.text, fontSize: 13 },
   chipOnText: { color: '#1b1206', fontWeight: '600' },
-  add: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 12, paddingTop: 8, paddingBottom: Platform.OS === 'ios' ? 28 : 12, borderTopColor: c.line, borderTopWidth: StyleSheet.hairlineWidth },
+  add: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 12, paddingTop: 8, borderTopColor: c.line, borderTopWidth: StyleSheet.hairlineWidth },
   input: { flex: 1, backgroundColor: c.panel2, borderColor: c.line, borderWidth: 1, borderRadius: 20, paddingHorizontal: 14, paddingVertical: 10, color: c.text, fontSize: 16 },
   addBtn: { backgroundColor: c.gold, borderRadius: 999, paddingVertical: 11, paddingHorizontal: 18 },
   addText: { color: '#1b1206', fontWeight: '600' },
