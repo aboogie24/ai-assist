@@ -16,6 +16,11 @@
       },
       "config": {
         "usesNonExemptEncryption": false
+      },
+      "entitlements": {
+        "com.apple.security.application-groups": [
+          "group.dev.aiassist.nefertiti"
+        ]
       }
     },
     "android": {
@@ -40,7 +45,8 @@
         {
           "microphonePermission": "Nefertiti uses the microphone only while you hold the orb to talk."
         }
-      ]
+      ],
+      "@bacons/apple-targets"
     ],
     "owner": "alfred2424s-organization",
     "extra": {

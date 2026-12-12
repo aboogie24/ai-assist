@@ -198,6 +198,12 @@ To put it on an Android phone as an app of its own (no Expo Go, no computer need
 
 The app opens on **Presence**: the orb, one question, one answer. Swipe up (or tap "Your day") for the **Stream**, the same timeline as the web; tap the orb to go back. Both were run in the iOS simulator against the mock model. Spread two fingers apart on Presence (or tap "Atlas") for the **Atlas**: pinch to zoom, drag to move, tap a person or project to open it, then "Talk about this" to take it back to Presence, or "Review my week". The Atlas was run in the iOS simulator with sample data and the mock model. Hold the orb to talk; the reply is spoken if a voice is chosen. Voice was run in the simulator against the mock speech provider. Not done on mobile yet: choosing the voice (do it on the web under Me), adding files, "Talk into this", and the Me page. Android has not been run.
 
+**Widgets and the watch (iPhone only).** The iPhone build carries two home screen widgets and an Apple Watch app, all over the task list. *Next task* (small) shows the next thing due and how much else today holds; *Today* (medium) lists what is overdue or due today, and tapping a task's circle ticks it off without opening the app. The watch app lists today's tasks, a tap ticks one off, and "Later" holds the rest. A private task is named on the watch, as in the app, and shown only as "A private task" in a widget.
+
+They ask your server themselves. When you sign in on the iPhone (and each time the app opens signed in) the app puts the server address and session in a keychain group the widget can read, and sends them to the paired watch, which keeps them in its own keychain; signing out on the phone tells both to forget them. A widget keeps the last list it read, so away from a home-only server it shows that rather than nothing. The watch needs to reach the server itself: with the iPhone nearby it goes through the phone, on its own it needs the same network or an address on the internet.
+
+These are Swift, not React Native: `apps/mobile/targets/widget`, `apps/mobile/targets/watch` and the code they share in `targets/_shared`, added to the Xcode project at prebuild by `@bacons/apple-targets`; the phone's side is the small native module in `apps/mobile/modules/nef-bridge`. They are not in Expo Go. To run them: `npx expo prebuild -p ios` in `apps/mobile`, `pod install` in `apps/mobile/ios`, then build the `Nefertiti` scheme in Xcode for a simulator; the watch app's own scheme, `NefertitiWatch`, runs it on a watch simulator. A debug build of the watch app takes `NEF_URL` and `NEF_TOKEN` from its launch environment, for a simulator with no phone to hand them over. The widgets and the watch screens were run in the iOS and watchOS simulators against a scratch server with sample tasks. Not run: a real watch or phone, the hand-over between a real pair, and a signed build through EAS. Not built yet: lock-screen widgets, watch-face complications, asking her a question from the watch, and opening the app on the task list from a widget.
+
 
 ## Versions
 
@@ -227,6 +233,12 @@ workflow can also be started by hand from the Actions tab. It needs three things
   `apps/mobile` makes it; it lasts a year, and a new one is made the same way.
 - The App Store Connect API key kept by EAS for submitting: `eas credentials -p ios`, then "App Store Connect:
   Manage your API Key" and "Set up your project to use an API Key for EAS Submit".
+
+- Signing for the widget and the watch app, which are separate apps to Apple: `dev.aiassist.nefertiti.widget`
+  and `dev.aiassist.nefertiti.watch`, plus the App Group `group.dev.aiassist.nefertiti` the app and widget share.
+  The build from the Actions tab cannot make these. Run `eas build -p ios --profile production` once by hand in
+  `apps/mobile` and let it sign in to Apple: it registers the two identifiers and the group and makes a
+  provisioning profile for each, and later builds reuse them. Do the same again after adding another target.
 
 The build is started and left, so one that fails on EAS shows on expo.dev and not in the Actions tab. Android is
 not built here.
