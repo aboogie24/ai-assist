@@ -185,16 +185,17 @@ export async function mcpRoutes(app: FastifyInstance, ctx: Ctx) {
       if (found.usable.length === 0 && found.unreachable.length === 0) return null;
       const { tools, byId } = offered(found.usable);
       const log: { server: string; tool: string; ran: boolean }[] = [];
+      const maxCalls = opts.maxCalls ?? env.mcpMaxCalls;
       let proposal: ToolPayload | null = null;
       const reply: ReplyTools = {
         tools,
         prompt: tools.length
-          ? toolsBlock({ servers: found.servers, unreachable: found.unreachable, maxCalls: env.mcpMaxCalls, asks: found.usable.some((u) => u.level === 'ask') })
+          ? toolsBlock({ servers: found.servers, unreachable: found.unreachable, maxCalls, asks: found.usable.some((u) => u.level === 'ask') })
           : `Outside tools: ${found.unreachable.join(', ')} could not be reached just now, so you have no tools from there in this reply. Say so if they ask for something that needs it.`,
         async onTool(call) {
           const u = byId.get(call.name);
           if (!u) return { text: 'There is no such tool.', isError: true };
-          if (log.length >= env.mcpMaxCalls) return { text: `Not run: you have used all ${env.mcpMaxCalls} tool calls allowed in one reply. Answer with what you have.`, isError: true };
+          if (log.length >= maxCalls) return { text: `Not run: you have used all ${maxCalls} tool calls allowed in one reply. Answer with what you have.`, isError: true };
           const input = call.input && typeof call.input === 'object' && !Array.isArray(call.input) ? (call.input as Record<string, unknown>) : {};
           if (u.level === 'ask') {
             if (proposal) return { text: 'Not run: only one change can be put to the owner in a reply. Tell them about the first; they can ask for the next afterwards.', isError: true };

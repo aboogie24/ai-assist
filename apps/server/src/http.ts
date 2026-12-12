@@ -53,7 +53,7 @@ export interface ReplyTools {
 /** Outside (MCP) tools. Set up by the MCP module. */
 export interface Tools {
   /** Null when no tool is switched on, or none may be used in this reply. */
-  forReply(userId: string, opts: { privateIncluded: boolean; onStep?: (step: { server: string; tool: string; asks: boolean }) => void }): Promise<ReplyTools | null>;
+  forReply(userId: string, opts: { privateIncluded: boolean; onStep?: (step: { server: string; tool: string; asks: boolean }) => void; maxCalls?: number }): Promise<ReplyTools | null>;
   /** One line per server with a tool switched on, naming its tools: "travel: search_flights, search_hotels". For routing. Never throws. */
   summary(userId: string): Promise<string[]>;
   /** Runs a confirmed change. Called only from the confirm route. Throws a SourceError when it cannot or the tool reports failure. */
@@ -123,6 +123,26 @@ export interface Aloud {
   forReply(user: UserRow, tell: (part: { seq: number; id: string }) => void, signal: AbortSignal): Promise<ReplySpeech | null>;
 }
 
+/** One errand being worked on, as the chat route sees it. */
+export interface ErrandRun {
+  conversationId: string;
+  /** The owner's message that asked for it: the one to answer. */
+  requestMessageId: string;
+  /** Aborted when the owner stops it or its time is up. */
+  signal: AbortSignal;
+  /** Settles whether it reads the web, once that is decided. */
+  began(web: boolean): void;
+  /** Records one thing she did, for the owner to watch. */
+  step(text: string): void;
+}
+
+export interface Errands {
+  /** Hands a run to the chat route. Null unless the runner started exactly this errand for this owner and is waiting. */
+  claim(errandId: string, userId: string): ErrandRun | null;
+  /** Puts an offer on a reply: nothing runs until the owner accepts it. */
+  offer(input: { userId: string; conversationId: string; requestMessageId: string; messageId: string; webAsked: boolean | null }): Promise<void>;
+}
+
 /** What every route module gets. */
 export interface Ctx {
   db: Db;
@@ -149,6 +169,8 @@ export interface Ctx {
   skills: Skills | null;
   /** Null until the tasks module has started. */
   tasks: Tasks | null;
+  /** Null until the errands module has started. */
+  errands: Errands | null;
   push: PushSender;
   /** Null when push to phones is not set up (no Apple key in the settings). */
   apns: ApnsSender | null;

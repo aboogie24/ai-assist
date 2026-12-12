@@ -2,7 +2,8 @@ import type { Action, ChatMessage, Fact, MemoryChange } from '@ai-assist/core';
 import { costUsd, type TaskClass, type Usage } from '@ai-assist/router';
 import { and, asc, desc, eq, gte, inArray, isNull, sql as dsql } from 'drizzle-orm';
 import type { Db } from './db/index.ts';
-import { actions, factHistory, facts, files, inferenceRejections, messages, modelCalls } from './db/schema.ts';
+import { actions, errands, factHistory, facts, files, inferenceRejections, messages, modelCalls } from './db/schema.ts';
+import { toErrand } from './errands.ts';
 import { workOut } from './infer.ts';
 import { finalSensitivity, normalize, redact, type Extraction } from './memory.ts';
 
@@ -30,6 +31,7 @@ export async function toMessages(db: Db, userId: string, rows: MessageRow[]): Pr
     : [];
   const names = new Map(named.map((f) => [f.id, f.name]));
   const proposed = rows.length ? await db.select().from(actions).where(inArray(actions.messageId, rows.map((r) => r.id))).orderBy(asc(actions.createdAt)) : [];
+  const sent = new Map((rows.length ? await db.select().from(errands).where(inArray(errands.messageId, rows.map((r) => r.id))) : []).map((e) => [e.messageId, toErrand(e)]));
   return rows.map((m) => ({
     id: m.id,
     role: m.role,
@@ -42,6 +44,7 @@ export async function toMessages(db: Db, userId: string, rows: MessageRow[]): Pr
     files: m.fileIds.filter((id) => names.has(id)).map((id) => ({ id, name: names.get(id)! })),
     actions: proposed.filter((a) => a.messageId === m.id).map(toAction),
     web: m.web ?? null,
+    errand: sent.get(m.id) ?? null,
     createdAt: m.createdAt.toISOString(),
   }));
 }

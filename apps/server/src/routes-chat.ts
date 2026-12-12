@@ -1,11 +1,12 @@
 import { ChatInput, type ChatEvent } from '@ai-assist/core';
 import { decide, describeProviderError, type ChatTurn, type ImagePart, type TaskClass } from '@ai-assist/router';
 import { and, asc, desc, eq, gt, inArray, isNull, sql as dsql } from 'drizzle-orm';
+import { errandBlock, OFFER_TEXT, stepText } from './errands.ts';
 import type { FastifyInstance } from 'fastify';
 import { actionsPrompt, claimsCard, extractProposals, NO_CARD_NOTE, proposalNote, withoutProposal, type ActionKind, type ActionPayload } from './actions.ts';
 import { itemsBlock, namedPlaces, ROSTER_LIMIT, rosterBlock, searchTerms, SourceError } from './connectors.ts';
 import { guessKind, isAboutOwner, standingAllowance, topicsNamed, WEEK_INSTRUCTIONS } from './atlas.ts';
-import { actions, connectors, conversations, entities, factHistory, facts, items, messages, users } from './db/schema.ts';
+import { actions, connectors, conversations, entities, errands, factHistory, facts, items, messages, users } from './db/schema.ts';
 import { isTimezone } from './proactive.ts';
 import { createFileStore, fileBlock, imageBudget, MAX_PROMPT_FILE_TEXT, pickImages, picturesBlock } from './files.ts';
 import { HttpError, type Ctx, type ReplySpeech } from './http.ts';
@@ -56,12 +57,21 @@ export function chatRoutes(app: FastifyInstance, ctx: Ctx) {
       throw new HttpError(503, 'no_model', 'No model is connected yet. Add ANTHROPIC_API_KEY to .env and restart the server.');
     }
 
+    // ----- an errand: the server's own runner asking for the answer to a message the owner already sent -----
+    // The runner hands over each run exactly once, so a client that names an errand here gets nothing.
+    const run = input.errand ? (ctx.errands?.claim(input.errand, user.id) ?? null) : null;
+    if (input.errand && !run) throw new HttpError(403, 'not_allowed', 'Only the server itself starts an errand this way.');
+    // Nobody is there while an errand runs: no standing allowances, and nothing of hers is changed.
+    const unattended = Boolean(run);
+
     // ----- work out the conversation and the message being answered -----
-    let conversationId = input.conversationId;
+    let conversationId = run ? run.conversationId : input.conversationId;
     let userMessageId: string | null = null;
     const isRetry = Boolean(input.retryOf);
 
-    if (input.retryOf) {
+    if (run) {
+      // Nothing to store: the message is already in the conversation.
+    } else if (input.retryOf) {
       const [target] = await db
         .select({ m: messages })
         .from(messages)
@@ -72,6 +82,8 @@ export function chatRoutes(app: FastifyInstance, ctx: Ctx) {
       conversationId = target.m.conversationId;
       const [last] = await db.select().from(messages).where(eq(messages.conversationId, conversationId)).orderBy(desc(messages.createdAt)).limit(1);
       if (last?.id !== target.m.id) throw new HttpError(409, 'not_latest', 'Only the latest reply can be regenerated.');
+      const [working] = await db.select({ id: errands.id }).from(errands).where(and(eq(errands.messageId, target.m.id), inArray(errands.status, ['queued', 'running']))).limit(1);
+      if (working) throw new HttpError(409, 'errand_running', 'I am still working on that one. Stop it first if you want a different answer.');
       await db.delete(messages).where(eq(messages.id, target.m.id));
     } else {
       // The filter layer runs before anything is stored or sent to a model.
@@ -97,7 +109,9 @@ export function chatRoutes(app: FastifyInstance, ctx: Ctx) {
       userMessageId = saved!.id;
     }
 
-    const recent = (await db.select().from(messages).where(eq(messages.conversationId, conversationId!)).orderBy(desc(messages.createdAt)).limit(HISTORY_LIMIT)).reverse();
+    // An errand answers the message that asked for it, as the conversation stood then: whatever was said since is not part of it.
+    const upTo = run ? dsql`${messages.createdAt} <= (select created_at from messages where id = ${run.requestMessageId})` : undefined;
+    const recent = (await db.select().from(messages).where(and(eq(messages.conversationId, conversationId!), upTo)).orderBy(desc(messages.createdAt)).limit(HISTORY_LIMIT)).reverse();
     while (recent[0]?.role === 'assistant') recent.shift();
     const lastUser = recent[recent.length - 1];
     if (!lastUser || lastUser.role !== 'user') throw new HttpError(409, 'nothing_to_answer', 'There is no message to answer.');
@@ -113,6 +127,7 @@ export function chatRoutes(app: FastifyInstance, ctx: Ctx) {
     const pasted = hasUrl(lastUser.content);
     const askWeb = user.webAccess && input.web === undefined && !pasted && !scheduled && !input.allowPrivate;
     let suggested = false;
+    let big = false;
     if ((!forced || askWeb) && !budgetSpent) {
       try {
         const quick = env.models.quick;
@@ -129,6 +144,7 @@ export function chatRoutes(app: FastifyInstance, ctx: Ctx) {
         await logCall(db, { userId: user.id, purpose: 'classify', provider: provider.name, model: result.model, taskClass: 'quick', usage: result.usage });
         if (result.value && !forced) wanted = result.value.taskClass;
         if (result.value && askWeb) suggested = result.value.web;
+        big = Boolean(result.value?.big);
       } catch (err) {
         req.log.warn({ err }, 'classification failed; using the general model');
       }
@@ -136,6 +152,26 @@ export function chatRoutes(app: FastifyInstance, ctx: Ctx) {
     const decision = decide({ wanted, forced: Boolean(forced), spentUsd: spent, monthlyBudgetUsd: env.monthlyBudgetUsd });
     const choice = env.models[decision.taskClass];
     const web = webTurn({ enabled: user.webAccess, asked: input.web, suggested, hasUrl: pasted, allowPrivate: Boolean(input.allowPrivate), scheduled, budgetSpent });
+    run?.began(web.on);
+
+    // ----- a big job: offer to work on it in the background instead of answering thinly now -----
+    // Decided from the owner's own words alone, before any page or tool has been read, and it starts nothing:
+    // the reply is fixed text with a card. Not for a spoken question, one with files, or one they released private notes for.
+    if (big && ctx.errands && !run && !isRetry && !input.direct && !scheduled && !input.allowPrivate && !input.speak && !input.entityId && lastUser.fileIds.length === 0) {
+      const [offered] = await db.insert(messages).values({ conversationId: conversationId!, role: 'assistant', content: OFFER_TEXT }).returning();
+      await ctx.errands.offer({ userId: user.id, conversationId: conversationId!, requestMessageId: lastUser.id, messageId: offered!.id, webAsked: input.web ?? null });
+      await db.update(conversations).set({ updatedAt: new Date() }).where(eq(conversations.id, conversationId!));
+      const events: ChatEvent[] = [
+        { type: 'meta', conversationId: conversationId!, userMessageId, taskClass: decision.taskClass, model: choice.model, withheldPrivate: 0, withheldTopics: [], notice: null, web: false },
+        { type: 'delta', text: OFFER_TEXT },
+        { type: 'done', message: (await toMessages(db, user.id, [offered!]))[0]!, costUsd: 0 },
+      ];
+      reply.hijack();
+      reply.raw.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8', 'cache-control': 'no-cache, no-transform', 'x-accel-buffering': 'no', connection: 'keep-alive' });
+      for (const event of events) reply.raw.write(`data: ${JSON.stringify(event)}\n\n`);
+      reply.raw.end();
+      return;
+    }
 
     // ----- memory: choose what she is told, holding back private facts unless approved -----
     const all = await activeFacts(db, user.id);
@@ -145,7 +181,7 @@ export function chatRoutes(app: FastifyInstance, ctx: Ctx) {
     // learned a minute ago is covered. Not in a scheduled reply or one that reads the web: nothing private goes there.
     const loadTopics = () => db.select({ id: entities.id, name: entities.name, aliases: entities.aliases, alwaysAllow: entities.alwaysAllow }).from(entities).where(and(eq(entities.userId, user.id), eq(entities.hidden, false)));
     let topics = await loadTopics();
-    const standing = standingAllowance(topics, !scheduled && !web.on);
+    const standing = standingAllowance(topics, !scheduled && !web.on && !unattended);
     const once = Boolean(input.allowPrivate);
     const factText = (f: { subject: string; text: string }) => `${f.subject}\n${f.text}`;
     const itemText = (i: { title: string; place: string; text?: string }) => `${i.title}\n${i.place}\n${i.text ?? ''}`;
@@ -347,21 +383,22 @@ export function chatRoutes(app: FastifyInstance, ctx: Ctx) {
     const send = (event: ChatEvent) => {
       if (opened && !raw.writableEnded) raw.write(`data: ${JSON.stringify(event)}\n\n`);
       if (event.type === 'delta') aloud?.push(event.text);
+      if (run && (event.type === 'web' || event.type === 'tool')) run.step(stepText(event));
     };
 
     // Outside tools: not in a scheduled reply (nobody is there to confirm) and not in one that reads the web
     // (a page must not be able to steer a tool).
-    const outside = !scheduled && !web.on && ctx.tools ? await ctx.tools.forReply(user.id, { privateIncluded: once || privateSent + rosterPrivate > 0, onStep: (step) => send({ type: 'tool', ...step }) }) : null;
+    const outside = !scheduled && !web.on && ctx.tools ? await ctx.tools.forReply(user.id, { privateIncluded: once || privateSent + rosterPrivate > 0, onStep: (step) => send({ type: 'tool', ...step }), ...(run ? { maxCalls: env.errandToolCalls } : {}) }) : null;
 
     // Skills: the owner's own instructions, loaded on demand. Offered in every kind of reply, including ones that
     // read the web and scheduled ones, because loading one only reads text the owner wrote.
     // Saving one is different: it changes how she behaves from then on, so it is left out of a reply that reads
     // the web (a page must not be able to plant a skill) and of scheduled ones, and it always goes through a card.
-    const skillSet = ctx.skills ? await ctx.skills.forReply(user.id, input.text ?? '', { canSave: !scheduled && !web.on, onStep: (name) => send({ type: 'tool', server: 'skill', tool: name, asks: false }) }) : null;
+    const skillSet = ctx.skills ? await ctx.skills.forReply(user.id, run ? lastUser.content : (input.text ?? ''), { canSave: !scheduled && !web.on && !unattended, onStep: (name) => send({ type: 'tool', server: 'skill', tool: name, asks: false }) }) : null;
     // Her own task list. She sees it in every reply; she changes it only when the owner is there and no page is
     // being read (a page must not be able to plant a task or tick one off).
     const taskSet = ctx.tasks
-      ? await ctx.tasks.forReply(user.id, { zone, canChange: !scheduled && !web.on, privateOk: once, inHistory: new Set(recent.map((m) => m.id)), messageId: lastUser?.id ?? null, remindersOn: user.proactive, kind: input.brief ? 'brief' : input.review ? 'review' : undefined, onStep: (tool) => send({ type: 'tool', server: 'tasks', tool, asks: false }) })
+      ? await ctx.tasks.forReply(user.id, { zone, canChange: !scheduled && !web.on && !unattended, privateOk: once, inHistory: new Set(recent.map((m) => m.id)), messageId: lastUser?.id ?? null, remindersOn: user.proactive, kind: input.brief ? 'brief' : input.review ? 'review' : undefined, onStep: (tool) => send({ type: 'tool', server: 'tasks', tool, asks: false }) })
       : null;
     const ownTools = [...(outside?.tools ?? []), ...(skillSet?.tools ?? []), ...(taskSet?.tools ?? [])];
     const onOwnTool = async (call: { name: string; input: unknown }) =>
@@ -378,11 +415,12 @@ export function chatRoutes(app: FastifyInstance, ctx: Ctx) {
       sourcesBlock({ connected, block: sourceBlock, count: allowed.length, brief: Boolean(input.brief), review: Boolean(input.review) }),
       roster,
       can ? actionsPrompt({ allowed: can.kinds, now: localNow, timezone: zone, boards: can.boards, more: can.more }) : '',
-      web.on ? webBlock({ maxUses: env.webMaxUses, privateHeld: withheldAll > 0 }) : webIdleBlock({ enabled: user.webAccess, scheduled }),
+      web.on ? webBlock({ maxUses: run ? env.errandWebUses : env.webMaxUses, privateHeld: withheldAll > 0 }) : webIdleBlock({ enabled: user.webAccess, scheduled }),
       outside?.prompt ?? '',
       skillSet?.prompt ?? '',
       taskSet?.prompt ?? '',
       skillSet?.forced ? forcedSkillBlock(skillSet.forced.skill) : '',
+      run ? errandBlock({ web: web.on, maxMinutes: env.errandMaxMinutes }) : '',
     ]
       .filter(Boolean)
       .join('\n\n');
@@ -432,6 +470,9 @@ export function chatRoutes(app: FastifyInstance, ctx: Ctx) {
     raw.on('close', () => {
       if (!raw.writableFinished) abort.abort();
     });
+    // The owner stopped the errand, or its time is up.
+    if (run?.signal.aborted) abort.abort();
+    run?.signal.addEventListener('abort', () => abort.abort());
     if (input.speak && !scheduled && ctx.aloud) aloud = await ctx.aloud.forReply(user, (part) => send({ type: 'speech', ...part }), abort.signal);
 
     send({
@@ -455,8 +496,9 @@ export function chatRoutes(app: FastifyInstance, ctx: Ctx) {
         signal: abort.signal,
         // The proposal block, if she writes one, is held back from the screen and turned into a card below.
         onText: withoutProposal((text) => send({ type: 'delta', text })),
-        ...(web.on ? { web: { maxUses: env.webMaxUses, blockedDomains: blockedDomains(env.webBlockedDomains) }, onWeb: (step: { kind: 'search' | 'fetch'; text: string }) => send({ type: 'web', ...step }) } : {}),
+        ...(web.on ? { web: { maxUses: run ? env.errandWebUses : env.webMaxUses, blockedDomains: blockedDomains(env.webBlockedDomains) }, onWeb: (step: { kind: 'search' | 'fetch'; text: string }) => send({ type: 'web', ...step }) } : {}),
         ...(ownTools.length ? { tools: ownTools, onTool: onOwnTool } : {}),
+        ...(run ? { maxToolRounds: env.errandToolCalls } : {}),
       });
       const usedWeb = result.web && result.web.searches + result.web.fetches > 0 ? result.web : null;
 

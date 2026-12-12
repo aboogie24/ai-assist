@@ -1,8 +1,9 @@
 'use client';
 
-import type { Action, ChatInput, FileInfo, FileRef, MemoryChange, StreamItem, TaskClass, User, WebUse } from '@ai-assist/core';
+import { ERRAND_STARTED_TEXT, type Action, type ChatInput, type Errand, type FileInfo, type FileRef, type MemoryChange, type StreamItem, type TaskClass, type User, type WebUse } from '@ai-assist/core';
 import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState, type DragEvent, type FormEvent, type KeyboardEvent } from 'react';
 import { ActionCards } from './actions';
+import { ErrandCard } from './errands';
 import { Formatted } from './formatted';
 import { Nudges } from './proactive';
 import { api, errorText } from './api';
@@ -32,6 +33,8 @@ export interface MessageRow {
   actions: Action[];
   /** What this reply took from the web, once it is finished. */
   web: WebUse | null;
+  /** The errand this reply offered or started. */
+  errand: Errand | null;
   /** While it is being written: what she is searching for or reading right now. */
   webStep: string | null;
   /** Ids of changes the owner has undone from the chip. */
@@ -77,6 +80,7 @@ const blank = (role: MessageRow['role'], content = '', files: FileRef[] = []): M
   changes: [],
   actions: [],
   web: null,
+  errand: null,
   webStep: null,
   undone: [],
   pending: role === 'assistant',
@@ -97,6 +101,7 @@ const fromServer = (item: StreamItem): Row =>
         withheldTopics: item.message.withheldTopics ?? [],
         actions: item.message.actions ?? [],
         web: item.message.web ?? null,
+        errand: item.message.errand ?? null,
         pending: false,
       }
     : { ...item, key: `${item.kind}-${item.id}` };
@@ -195,6 +200,7 @@ export function Stream({
   /** Whether web access is on under Me, and the owner's choice for the next message. */
   const [webOn, setWebOn] = useState(false);
   const [webChoice, setWebChoice] = useState<'auto' | 'on' | 'off'>('auto');
+  const [background, setBackground] = useState(false);
   // "Speak replies": she reads each reply aloud while she writes it. Remembered in this browser only.
   const voice = useVoice(active);
   const [speakOn, setSpeakOn] = useState(false);
@@ -359,7 +365,7 @@ export function Stream({
           } else if (event.type === 'speech') {
             patch(replyKey, (r) => ({ ...r, speech: [...(r.speech ?? []), event.id] }));
           } else if (event.type === 'done') {
-            patch(replyKey, (r) => ({ ...r, id: event.message.id, at: event.message.createdAt, content: event.message.content, model: event.message.model, actions: event.message.actions, web: event.message.web ?? null, webStep: null, pending: false }));
+            patch(replyKey, (r) => ({ ...r, id: event.message.id, at: event.message.createdAt, content: event.message.content, model: event.message.model, actions: event.message.actions, errand: event.message.errand ?? null, web: event.message.web ?? null, webStep: null, pending: false }));
             activity.current?.();
           } else if (event.type === 'memory') {
             patch(replyKey, (r) => ({ ...r, changes: event.changes }));
@@ -455,9 +461,48 @@ export function Stream({
     if (say(ask.text)) lastAsk.current = ask.n;
   }, [ask, loaded, scope, say]);
 
+  /** Sends her off to work on it in the background. The reply comes back at once with the errand's card. */
+  async function sendOff(raw: string): Promise<boolean> {
+    const typed = raw.trim();
+    if (!typed || busy) return false;
+    setBusy(true);
+    setTopError(null);
+    stickRef.current = true;
+    try {
+      const made = await api.startErrand({ text: about ? `About this, from ${about.when}: "${about.excerpt}"\n\n${typed}` : typed, conversationId: convRef.current ?? undefined, ...(web === undefined ? {} : { web }) });
+      if (chatRef.current === null && convRef.current === null) started.current?.(made.conversationId);
+      convRef.current = made.conversationId;
+      setRows((all) => [...all, ...[made.userMessage, made.message].map((message) => fromServer({ kind: 'message', id: message.id, at: message.createdAt, conversationId: made.conversationId, message }))]);
+      return true;
+    } catch (err) {
+      setTopError(errorText(err));
+      return false;
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  /** Turns down an offered errand: the same question, answered now. */
+  function answerNow(row: MessageRow) {
+    if (!row.id || busy) return;
+    const reply = blank('assistant');
+    setRows((all) => all.map((r) => (r.key === row.key ? reply : r)));
+    if (presenceKey === row.key) setPresenceKey(reply.key);
+    void run({ retryOf: row.id, direct: true, taskClass }, reply.key, null);
+  }
+
   function submit(e?: FormEvent) {
     e?.preventDefault();
     if (uploading > 0) return;
+    if (background && attached.length === 0) {
+      void sendOff(draft).then((sent) => {
+        if (!sent) return;
+        setDraft('');
+        setAbout(null);
+        setBackground(false);
+      });
+      return;
+    }
     if (say(draft, { files: attached, about })) {
       setDraft('');
       setAttached([]);
@@ -712,6 +757,16 @@ export function Stream({
                         </div>
                       )}
                       <ActionCards actions={row.actions} onChange={(next) => patch(row.key, (r) => ({ ...r, actions: r.actions.map((a) => (a.id === next.id ? next : a)) }))} />
+                      {row.errand && (
+                        <ErrandCard
+                          errand={row.errand}
+                          busy={busy}
+                          // Accepting an offer changes what the reply says, here as on the server.
+                          onChange={(next) => patch(row.key, (r) => ({ ...r, errand: next, content: r.errand?.status === 'offered' && next.status !== 'offered' && next.status !== 'stopped' ? ERRAND_STARTED_TEXT : r.content }))}
+                          onAnswerNow={() => answerNow(row)}
+                          onFinished={() => void load()}
+                        />
+                      )}
                       {row.changes.map((change) => (
                         <div key={change.fact.id + change.action} className="memchip">
                           <span>
@@ -839,6 +894,16 @@ export function Stream({
           <input ref={pickerRef} type="file" multiple hidden onChange={(e) => { if (e.target.files) void upload(e.target.files); e.target.value = ''; }} />
           <button type="button" className="btn ghost sm" onClick={() => pickerRef.current?.click()} disabled={uploading > 0}>
             Add file
+          </button>
+          <button
+            type="button"
+            className={`chip${background && attached.length === 0 ? ' on' : ''}`}
+            aria-pressed={background && attached.length === 0}
+            disabled={attached.length > 0}
+            onClick={() => setBackground((on) => !on)}
+            title={attached.length > 0 ? 'Not with files attached yet.' : 'I work on it for a few minutes and notify you when it is done. Good for research, and for going through a lot of your own things.'}
+          >
+            In the background
           </button>
           <label className="inline">
             Model

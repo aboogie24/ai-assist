@@ -149,6 +149,10 @@ export const ChatInput = z
     web: z.boolean().optional(),
     /** The question was spoken: read the reply aloud as it is written, a sentence or two at a time. */
     speak: z.boolean().optional(),
+    /** Answer now, even if this looks big enough to offer as an errand. */
+    direct: z.boolean().optional(),
+    /** Set by the server's own errand runner; ignored from anyone else. */
+    errand: z.string().uuid().optional(),
   })
   .refine((v) => Boolean(v.text) !== Boolean(v.retryOf), { message: 'Send either text or retryOf.' });
 export type ChatInput = z.infer<typeof ChatInput>;
@@ -198,6 +202,47 @@ export const WebUse = z.object({
 });
 export type WebUse = z.infer<typeof WebUse>;
 
+/**
+ * An errand: something she works on in the background over many steps, while the owner does something else.
+ * It hangs on the reply that offered or started it; the finished result is a later reply of its own.
+ */
+export const ErrandStatus = z.enum(['offered', 'queued', 'running', 'done', 'failed', 'stopped']);
+export type ErrandStatus = z.infer<typeof ErrandStatus>;
+export const ERRAND_LIMITS = { text: 4000, waiting: 3, steps: 60 } as const;
+/** What the reply says when she offers one, and once one has started. Fixed words: no model writes these. */
+export const ERRAND_OFFER_TEXT = 'That needs a fair bit of looking into. I can work on it in the background and tell you when it is done, or answer now with what a quick look gives me.';
+export const ERRAND_STARTED_TEXT = 'I am working on this in the background. I will tell you when it is done.';
+export const Errand = z.object({
+  id: z.string(),
+  conversationId: z.string(),
+  /** The reply its card is shown on. */
+  messageId: z.string(),
+  status: ErrandStatus,
+  /** Whether it reads the web (and so sees nothing private). Null until it starts and that is settled. */
+  web: z.boolean().nullable(),
+  /** What she has done so far, oldest first: "Searched: roof repair reviews". */
+  steps: z.array(z.object({ at: z.string(), text: z.string() })).default([]),
+  /** Why it failed, in words for the owner. */
+  problem: z.string().nullable(),
+  /** The reply that holds the finished result. */
+  resultMessageId: z.string().nullable(),
+  startedAt: z.string().nullable(),
+  finishedAt: z.string().nullable(),
+  /** The most minutes it may run. */
+  maxMinutes: z.number(),
+});
+export type Errand = z.infer<typeof Errand>;
+export const ErrandInput = z.object({
+  text: z.string().trim().min(1).max(ERRAND_LIMITS.text),
+  conversationId: z.string().uuid().optional(),
+  /** The web for this errand: true to use it, false to stay off it. Left out, she decides. */
+  web: z.boolean().optional(),
+});
+export type ErrandInput = z.infer<typeof ErrandInput>;
+/** What starting an errand by hand answers with: the two new messages, the second carrying the errand. */
+export const ErrandStarted = z.object({ conversationId: z.string(), userMessage: z.lazy(() => ChatMessage), message: z.lazy(() => ChatMessage) });
+export type ErrandStarted = { conversationId: string; userMessage: ChatMessage; message: ChatMessage };
+
 export const ChatMessage = z.object({
   id: z.string(),
   role: z.enum(['user', 'assistant']),
@@ -213,6 +258,8 @@ export const ChatMessage = z.object({
   actions: z.array(Action).default([]),
   /** Set when this reply searched the web or read a page. */
   web: WebUse.nullable().default(null),
+  /** The errand this reply offered or started, if any. */
+  errand: Errand.nullable().default(null),
   createdAt: z.string(),
 });
 export type ChatMessage = z.infer<typeof ChatMessage>;
@@ -1177,6 +1224,12 @@ export function createClient(opts: ClientOptions) {
     setMcp: (name: string, patch: McpPatch) => call(McpPage, 'PUT', `/mcp/${encodeURIComponent(name)}`, patch),
     addMcp: (server: McpAdd) => call(McpPage, 'POST', '/mcp', server),
     removeMcp: (name: string) => call(McpPage, 'DELETE', `/mcp/${encodeURIComponent(name)}`),
+    /** Sends her off to work on something in the background. Answers at once; the result arrives later as a reply. */
+    startErrand: (input: ErrandInput) => call(ErrandStarted, 'POST', '/errands', input),
+    errand: (id: string) => call(Errand, 'GET', `/errands/${id}`),
+    /** Accepts an errand she offered. */
+    acceptErrand: (id: string) => call(Errand, 'POST', `/errands/${id}/start`),
+    stopErrand: (id: string) => call(Errand, 'POST', `/errands/${id}/stop`),
     tasks: (state: 'open' | 'done' | 'all' = 'open') => call(TasksPage, 'GET', `/tasks?state=${state}`),
     addTask: (input: TaskInput) => call(TasksPage, 'POST', '/tasks', input),
     setTask: (id: string, patch: TaskPatch) => call(TasksPage, 'PATCH', `/tasks/${id}`, patch),

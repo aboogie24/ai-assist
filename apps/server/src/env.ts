@@ -88,5 +88,9 @@ export const env = {
   // The most outside tool calls in one reply.
   mcpMaxCalls: Math.min(20, Math.max(1, Number(process.env.MCP_MAX_CALLS ?? 6))),
   monthlyBudgetUsd: Number(process.env.MONTHLY_BUDGET_USD ?? 250),
+  // Errands: work she does in the background. The most minutes one may run, and how much it may read and call.
+  errandMaxMinutes: Math.min(60, Math.max(1, Number(process.env.ERRAND_MAX_MINUTES ?? 10))),
+  errandWebUses: Math.min(40, Math.max(1, Number(process.env.ERRAND_WEB_USES ?? 15))),
+  errandToolCalls: Math.min(60, Math.max(1, Number(process.env.ERRAND_TOOL_CALLS ?? 30))),
 };
 export type Env = typeof env;
