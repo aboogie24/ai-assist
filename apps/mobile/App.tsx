@@ -10,6 +10,7 @@ import { COLUMN, GUTTER, MAX_WIDTH, Pane, useEdges, useWide } from './src/layout
 import { Presence, Stream, useDraft } from './src/screens';
 import { Skills } from './src/skills';
 import { useNudges } from './src/nudges';
+import { forgetSession, refreshWidgets, shareSession } from './src/share';
 import { KEEP, onNotificationTap, startNotifications, stopNotifications, TOKEN_KEY, URL_KEY } from './src/notify';
 import { Tasks, tasksSummary, useTasks } from './src/tasks';
 import { useTalk } from './src/talk';
@@ -62,6 +63,8 @@ function Root() {
           setUser(await createClient({ baseUrl: savedUrl, getToken: () => savedToken, fetch: streamingFetch }).me());
           // Saved again so the background check can read them while the phone is locked (older builds kept them unlocked-only).
           await Promise.all([SecureStore.setItemAsync(URL_KEY, savedUrl, KEEP), SecureStore.setItemAsync(TOKEN_KEY, savedToken, KEEP)]).catch(() => {});
+          // Each time it opens signed in, so a widget or watch added later still gets them.
+          shareSession(savedUrl, savedToken);
         } catch {
           token.current = null;
         }
@@ -109,6 +112,7 @@ function Root() {
       token.current = session.token;
       await SecureStore.setItemAsync(URL_KEY, base, KEEP);
       await SecureStore.setItemAsync(TOKEN_KEY, session.token, KEEP);
+      shareSession(base, session.token);
       setServerUrl(base);
       setPassword('');
       setUser(session.user);
@@ -125,6 +129,7 @@ function Root() {
     await api.logout().catch(() => {});
     token.current = null;
     await SecureStore.deleteItemAsync(TOKEN_KEY);
+    forgetSession();
     setUser(null);
   }
 
@@ -201,6 +206,11 @@ function Home({ api, getToken, user, onSignOut }: { api: Client; getToken: () =>
   useEffect(() => {
     if (!talking) reloadTasks();
   }, [talking, reloadTasks]);
+  // The widgets show the same list, so they read it again when it changes here.
+  const openTasks = tasks.open;
+  useEffect(() => {
+    if (openTasks) refreshWidgets();
+  }, [openTasks]);
   // Phone notifications for briefs and reminders: ask once, and open the day when one for a brief is tapped.
   useEffect(() => {
     void startNotifications(api);
