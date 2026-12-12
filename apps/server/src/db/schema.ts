@@ -381,6 +381,42 @@ export const pushDevices = pgTable('push_devices', {
   createdAt: createdAt(),
 });
 
+// Something she works on in the background. Its card sits on one reply; the finished result is a later reply.
+// What was asked is the owner's message itself, so it is not kept a second time here.
+export const errands = pgTable(
+  'errands',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    conversationId: uuid('conversation_id')
+      .notNull()
+      .references(() => conversations.id, { onDelete: 'cascade' }),
+    // The owner's message that asked for it.
+    requestMessageId: uuid('request_message_id')
+      .notNull()
+      .references(() => messages.id, { onDelete: 'cascade' }),
+    // The reply that offered it or said it had started.
+    messageId: uuid('message_id')
+      .notNull()
+      .unique()
+      .references(() => messages.id, { onDelete: 'cascade' }),
+    resultMessageId: uuid('result_message_id').references(() => messages.id, { onDelete: 'set null' }),
+    status: text('status', { enum: ['offered', 'queued', 'running', 'done', 'failed', 'stopped'] }).notNull(),
+    // The owner's own choice about the web for it; null leaves it to her.
+    webAsked: boolean('web_asked'),
+    // Whether it did read the web, settled when it starts.
+    web: boolean('web'),
+    steps: jsonb('steps').$type<{ at: string; text: string }[]>().notNull().default([]),
+    problem: text('problem'),
+    createdAt: createdAt(),
+    startedAt: timestamp('started_at', { withTimezone: true }),
+    finishedAt: timestamp('finished_at', { withTimezone: true }),
+  },
+  (t) => [index('errands_user_status').on(t.userId, t.status)],
+);
+
 // Something she proposed to do in the outside world. It does nothing until the owner confirms it.
 export const actions = pgTable(
   'actions',

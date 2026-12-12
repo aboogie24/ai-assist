@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Animated, Easing, FlatList, KeyboardAvoidingView, Linking, PanResponder, Platform, Pressable, ScrollView, StatusBar as RNStatusBar, StyleSheet, Text, TextInput, View } from 'react-native';
+import type { Errand } from '@ai-assist/core';
 import { Formatted } from './formatted';
 import type { NudgeControls } from './nudges';
 import type { MessageRow, Row, Talk } from './talk';
@@ -40,13 +41,30 @@ export function Orb({ size, thinking, listening = false }: { size: number; think
 }
 
 /** `talkButton`, when given, stands where Send does until something is typed: the thumb's place is for talking first. */
-export function Composer({ placeholder, busy, onSend, talkButton }: { placeholder: string; busy: boolean; onSend: (text: string) => boolean; talkButton?: ReactNode }) {
+export function Composer({ placeholder, busy, onSend, onSendOff, talkButton }: { placeholder: string; busy: boolean; onSend: (text: string) => boolean; onSendOff?: (text: string) => Promise<boolean>; talkButton?: ReactNode }) {
   const [draft, setDraft] = useState('');
+  // Where it is offered: send this one off as an errand, to be worked on while the owner does something else.
+  const [background, setBackground] = useState(false);
   const send = () => {
-    if (onSend(draft)) setDraft('');
+    if (background && onSendOff) {
+      void onSendOff(draft).then((sent) => {
+        if (!sent) return;
+        setDraft('');
+        setBackground(false);
+      });
+    } else if (onSend(draft)) setDraft('');
   };
   return (
-    <View style={s.composer}>
+    <>
+    {onSendOff ? (
+      <View style={s.sendOff}>
+        <Pressable style={[s.ghost, background && s.ghostOn]} onPress={() => setBackground((on) => !on)} accessibilityRole="switch" accessibilityState={{ checked: background }} accessibilityLabel="In the background">
+          <Text style={[s.ghostText, background && s.ghostOnText]}>In the background</Text>
+        </Pressable>
+        {background ? <Text style={[s.actionLabel, { flex: 1 }]}>I work on it and notify you when it is done.</Text> : null}
+      </View>
+    ) : null}
+    <View style={[s.composer, onSendOff ? { borderTopWidth: 0, paddingTop: 6 } : null]}>
       <TextInput
         style={s.input}
         value={draft}
@@ -63,6 +81,59 @@ export function Composer({ placeholder, busy, onSend, talkButton }: { placeholde
           <Text style={s.sendText}>{busy ? '…' : 'Send'}</Text>
         </Pressable>
       )}
+    </View>
+    </>
+  );
+}
+
+const elapsed = (errand: Errand) => {
+  if (!errand.startedAt) return '';
+  const minutes = Math.floor(((errand.finishedAt ? new Date(errand.finishedAt).getTime() : Date.now()) - new Date(errand.startedAt).getTime()) / 60_000);
+  return minutes < 1 ? 'under a minute' : `${minutes} min`;
+};
+
+/** The card on a reply that offered or started an errand: accept it, watch what she does, stop it. */
+function ErrandCard({ errand, busy, onStart, onStop, onAnswerNow }: { errand: Errand; busy: boolean; onStart: () => Promise<void>; onStop: () => Promise<void>; onAnswerNow: () => void }) {
+  const [working, setWorking] = useState(false);
+  const act = (work: () => Promise<void>) => {
+    setWorking(true);
+    void work().finally(() => setWorking(false));
+  };
+  const live = errand.status === 'queued' || errand.status === 'running';
+  const head =
+    errand.status === 'offered' ? 'Work on this in the background' : errand.status === 'queued' ? 'Waiting to start' : errand.status === 'running' ? `Working on it · ${elapsed(errand)}` : errand.status === 'done' ? `Finished in ${elapsed(errand)}` : errand.status === 'stopped' ? 'Stopped' : 'Not finished';
+  const steps = errand.steps.slice(-4);
+  return (
+    <View style={[s.action, !live && errand.status !== 'offered' && { borderColor: c.line }]} accessibilityLabel="An errand">
+      <View style={[s.actionRow, { justifyContent: 'space-between', marginTop: 0 }]}>
+        <Text style={[s.actionTitle, { flex: 1 }]}>{head}</Text>
+        {live ? (
+          <Pressable style={[s.ghost, working && s.dim]} disabled={working} onPress={() => act(onStop)} accessibilityRole="button" accessibilityLabel="Stop this errand">
+            <Text style={s.ghostText}>Stop</Text>
+          </Pressable>
+        ) : null}
+      </View>
+      {errand.status === 'offered' ? (
+        <>
+          <Text style={s.actionLabel}>
+            I take up to {errand.maxMinutes} {errand.maxMinutes === 1 ? 'minute' : 'minutes'} and notify you when it is done. I change nothing while I work, and private memories stay out.
+          </Text>
+          <View style={s.actionRow}>
+            <Pressable style={[s.chipGold, (working || busy) && s.dim]} disabled={working || busy} onPress={() => act(onStart)} accessibilityRole="button">
+              <Text style={s.chipGoldText}>{working ? 'Starting…' : 'Start'}</Text>
+            </Pressable>
+            <Pressable style={[s.ghost, (working || busy) && s.dim]} disabled={working || busy} onPress={onAnswerNow} accessibilityRole="button">
+              <Text style={s.ghostText}>Answer now instead</Text>
+            </Pressable>
+          </View>
+        </>
+      ) : null}
+      {live && errand.web !== null ? <Text style={s.actionLabel}>{errand.web ? 'Reading the web, so nothing private is in front of me.' : 'Working with your own things, off the web.'}</Text> : null}
+      {live ? steps.map((step, i) => <Text key={step.at + step.text} style={[s.actionLabel, i === steps.length - 1 && { color: c.text }]}>{step.text}</Text>) : null}
+      {errand.status === 'queued' ? <Text style={s.actionLabel}>This starts in a moment, or after the errand that is running now. They go one at a time.</Text> : null}
+      {errand.status === 'done' ? <Text style={s.actionLabel}>The result is the next reply from me below.</Text> : null}
+      {errand.status === 'failed' ? <Text style={s.actionLabel}>{errand.problem ?? 'Something went wrong while I was working on this.'}</Text> : null}
+      {errand.status === 'stopped' ? <Text style={s.actionLabel}>You stopped this. Ask again whenever you want it.</Text> : null}
     </View>
   );
 }
@@ -156,7 +227,7 @@ function ActionCard({ action, onDecide, locked = false }: { action: MessageRow['
   );
 }
 
-function ReplyExtras({ row, busy, canRetry, onAllowPrivate, onAllowTopic, onDecide }: { row: MessageRow; busy: boolean; canRetry: boolean; onAllowPrivate: (row: MessageRow) => void; onAllowTopic: (row: MessageRow, topic: { id: string; name: string }) => void; onDecide: (actionId: string, confirm: boolean) => Promise<void> }) {
+function ReplyExtras({ row, busy, canRetry, errands, onAllowPrivate, onAllowTopic, onDecide }: { row: MessageRow; busy: boolean; canRetry: boolean; errands?: Pick<Talk, 'errandAct' | 'answerNow'>; onAllowPrivate: (row: MessageRow) => void; onAllowTopic: (row: MessageRow, topic: { id: string; name: string }) => void; onDecide: (actionId: string, confirm: boolean) => Promise<void> }) {
   // With two or more waiting, one press decides them all, one after another. Sending mail keeps its own button.
   const [run, setRun] = useState<{ at: number; of: number } | null>(null);
   const waiting = row.actions.filter((a) => a.status === 'proposed' && a.kind !== 'send_email' && a.kind !== 'unknown');
@@ -189,6 +260,7 @@ function ReplyExtras({ row, busy, canRetry, onAllowPrivate, onAllowTopic, onDeci
       {row.actions.map((a) => (
         <ActionCard key={a.id + a.status} action={a} locked={Boolean(run)} onDecide={(confirm) => void onDecide(a.id, confirm)} />
       ))}
+      {row.errand && errands ? <ErrandCard errand={row.errand} busy={busy} onStart={() => errands.errandAct(row.errand!.id, 'start')} onStop={() => errands.errandAct(row.errand!.id, 'stop')} onAnswerNow={() => void errands.answerNow(row)} /> : null}
       {row.error ? <Text style={s.error}>{row.error}</Text> : null}
       {row.model && !row.pending ? (
         <Text style={s.meta}>
@@ -314,6 +386,14 @@ export function Presence({ talk, voice, nudges, userName, tasksLine, onOpenStrea
             row={reply}
             busy={talk.busy}
             canRetry
+            errands={{
+              errandAct: talk.errandAct,
+              answerNow: (row) => {
+                const key = talk.answerNow(row);
+                if (key) setReplyKey(key);
+                return key;
+              },
+            }}
             onDecide={(id, confirm) => talk.decide(reply.key, id, confirm)}
             onAllowPrivate={(row) => {
               const key = talk.allowPrivate(row);
@@ -462,7 +542,7 @@ export function Stream({ talk, onOpenPresence, onOpenSkills, onSignOut }: { talk
                         row.content ? <Formatted text={row.content} style={s.replySmall} /> : <Text style={s.replySmall}>{row.pending ? '…' : ''}</Text>
                       )}
                       {row.files.length > 0 ? <Text style={s.meta}>With {row.files.map((f) => f.name).join(', ')}</Text> : null}
-                      {row.role === 'assistant' ? <ReplyExtras row={row} busy={talk.busy} canRetry={row.key === lastMessageKey} onDecide={(id, confirm) => talk.decide(row.key, id, confirm)} onAllowPrivate={(r) => void talk.allowPrivate(r)} onAllowTopic={(r, t) => void talk.allowTopic(r, t)} /> : null}
+                      {row.role === 'assistant' ? <ReplyExtras row={row} busy={talk.busy} canRetry={row.key === lastMessageKey} errands={talk} onDecide={(id, confirm) => talk.decide(row.key, id, confirm)} onAllowPrivate={(r) => void talk.allowPrivate(r)} onAllowTopic={(r, t) => void talk.allowTopic(r, t)} /> : null}
                     </>
                   ) : row.kind === 'memory' ? (
                     <View style={s.memchip}>
@@ -488,7 +568,7 @@ export function Stream({ talk, onOpenPresence, onOpenSkills, onSignOut }: { talk
       />
       {talk.error ? <Text style={[s.error, s.center]}>{talk.error}</Text> : null}
       <ScopeChip talk={talk} />
-      <Composer placeholder={talk.scope ? `Ask about ${talk.scope.name}…` : 'Talk into now…'} busy={talk.busy} onSend={(text) => Boolean(talk.say(text))} />
+      <Composer placeholder={talk.scope ? `Ask about ${talk.scope.name}…` : 'Talk into now…'} busy={talk.busy} onSend={(text) => Boolean(talk.say(text))} onSendOff={talk.sendOff} />
     </KeyboardAvoidingView>
   );
 }
@@ -552,6 +632,9 @@ const s = StyleSheet.create({
   barTitle: { color: c.text, fontFamily: serif, fontSize: 20, flex: 1 },
   ghost: { borderColor: c.line, borderWidth: 1, borderRadius: 999, paddingVertical: 6, paddingHorizontal: 12 },
   ghostText: { color: c.muted, fontSize: 13 },
+  ghostOn: { backgroundColor: c.text, borderColor: c.text },
+  ghostOnText: { color: '#111', fontWeight: '600' },
+  sendOff: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 14, paddingTop: 8, borderTopColor: c.line, borderTopWidth: 1 },
   earlier: { alignSelf: 'center', borderColor: c.line, borderWidth: 1, borderRadius: 999, paddingVertical: 6, paddingHorizontal: 14, marginBottom: 6 },
   listBody: { paddingHorizontal: 12, paddingTop: 8, paddingBottom: 16 },
   day: { color: c.text, fontFamily: serif, fontSize: 21, marginTop: 14, marginBottom: 8 },

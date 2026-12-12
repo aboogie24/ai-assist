@@ -26,6 +26,7 @@ import { createMockTrello } from './connectors.ts';
 import { createGoogle, createMockGoogle } from './google.ts';
 import { atlasRoutes } from './routes-atlas.ts';
 import { proactiveRoutes } from './routes-proactive.ts';
+import { errandRoutes } from './routes-errands.ts';
 import { chatRoutes } from './routes-chat.ts';
 import { connectorRoutes } from './routes-connectors.ts';
 import { importRoutes } from './routes-import.ts';
@@ -212,6 +213,7 @@ export async function buildApp({ db, sql, env }: { db: Db; sql: Sql; env: Env })
     tools: null,
     skills: null,
     tasks: null,
+    errands: null,
     // Always there, even with no server named: the owner can add one under Me → Connections.
     mcp: env.mcpMode === 'mock' ? createMockMcp() : createMcp(named.servers, parseTokens(env.mcpTokens)),
     push,
@@ -272,6 +274,7 @@ export async function buildApp({ db, sql, env }: { db: Db; sql: Sql; env: Env })
   // Before the proactive module, which takes a copy of the context and raises reminders from the task list.
   taskRoutes(app, ctx);
   proactiveRoutes(app, { ...ctx, internalToken });
+  errandRoutes(app, ctx, internalToken);
   pushRoutes(app, ctx);
   actionRoutes(app, ctx);
   backupRoutes(app, ctx);

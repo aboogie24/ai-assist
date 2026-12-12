@@ -108,6 +108,15 @@ export function createMockProvider(): Provider {
         web = { searches: 1, fetches: urls.length, queries: [query], fetched: urls, sources: [{ url: 'https://example.com/mock-result', title: 'Mock search result' }, ...urls.map((url) => ({ url, title: url }))] };
         req.onWeb?.({ kind: 'search', text: query });
         for (const url of urls) req.onWeb?.({ kind: 'fetch', text: url });
+        // "slowly": a few more searches, seconds apart, so work that takes a while (an errand) can be watched and stopped.
+        if (/\bslowly\b/i.test(last)) {
+          for (let i = 2; i <= 6 && !req.signal?.aborted; i++) {
+            await new Promise((resolve) => setTimeout(resolve, 2500));
+            if (!req.signal?.aborted) req.onWeb?.({ kind: 'search', text: `${query} (${i})` });
+          }
+          // A real provider throws when it is cut off; so does this.
+          if (req.signal?.aborted) throw new Error('The request was aborted.');
+        }
         text = `[mock web] ${text}`;
       }
       if (seen.length) {
@@ -129,7 +138,8 @@ export function createMockProvider(): Provider {
       if (req.purpose === 'classify') {
         // A connected tool server named in the message stands in for "one of the tools can answer this".
         const toolFits = [...req.system.matchAll(/^([a-z0-9-]+): /gm)].some((m) => new RegExp(`\\b${m[1]}\\b`, 'i').test(req.prompt));
-        value = { taskClass: /think hard|step by step|plan/i.test(req.prompt) ? 'deep' : 'general', web: /\b(latest|news|look up|search|today's|price of|weather)\b/i.test(req.prompt) && !toolFits };
+        // "research" or "compare" stands in for a job big enough to offer as an errand.
+        value = { taskClass: /think hard|step by step|plan/i.test(req.prompt) ? 'deep' : 'general', web: /\b(latest|news|look up|search|today's|price of|weather|research)\b/i.test(req.prompt) && !toolFits, big: /\b(research|compare)\b/i.test(req.prompt) };
       } else if (req.purpose === 'nudge') {
         // Canned: one observation, so the daily look-over can be tested.
         const due = (req.prompt.match(/^- \[(?:card|event)\]/gm) ?? []).length;

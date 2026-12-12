@@ -1,4 +1,4 @@
-import type { Action, ChatInput, Client, MemoryChange, StreamItem, TaskClass } from '@ai-assist/core';
+import { ERRAND_STARTED_TEXT, type Action, type ChatInput, type Client, type Errand, type MemoryChange, type StreamItem, type TaskClass } from '@ai-assist/core';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 /** A message on the timeline, loaded from the server or being written right now. */
@@ -20,6 +20,8 @@ export interface MessageRow {
   changes: MemoryChange[];
   /** What this reply proposed to do. Nothing happens until one is confirmed. */
   actions: Action[];
+  /** The errand this reply offered or started: work she does in the background. */
+  errand: Errand | null;
   /** Stretches of this reply to play aloud, in order, when the question was spoken. */
   speech?: string[];
   pending: boolean;
@@ -46,6 +48,7 @@ const blank = (role: MessageRow['role'], content = ''): MessageRow => ({
   files: [],
   changes: [],
   actions: [],
+  errand: null,
   pending: role === 'assistant',
   error: null,
 });
@@ -64,6 +67,7 @@ const fromServer = (item: StreamItem): Row =>
         withheldTopics: item.message.withheldTopics ?? [],
         files: item.message.files,
         actions: item.message.actions ?? [],
+        errand: item.message.errand ?? null,
         pending: false,
       }
     : { ...item, key: `${item.kind}-${item.id}` };
@@ -130,7 +134,7 @@ export function useTalk(api: Client) {
           } else if (event.type === 'speech') {
             patch(replyKey, (r) => ({ ...r, speech: [...(r.speech ?? []), event.id] }));
           } else if (event.type === 'done') {
-            patch(replyKey, (r) => ({ ...r, id: event.message.id, at: event.message.createdAt, content: event.message.content, model: event.message.model, actions: event.message.actions ?? [], pending: false }));
+            patch(replyKey, (r) => ({ ...r, id: event.message.id, at: event.message.createdAt, content: event.message.content, model: event.message.model, actions: event.message.actions ?? [], errand: event.message.errand ?? null, pending: false }));
           } else if (event.type === 'memory') {
             patch(replyKey, (r) => ({ ...r, changes: event.changes }));
           } else if (event.type === 'error') {
@@ -186,6 +190,75 @@ export function useTalk(api: Client) {
     [api, patch],
   );
 
+  /** Sends her off to work on something in the background. The reply comes back at once, carrying the errand. */
+  const sendOff = useCallback(
+    async (raw: string): Promise<boolean> => {
+      const text = raw.trim();
+      if (!text || busy) return false;
+      setBusy(true);
+      setError(null);
+      try {
+        const made = await api.startErrand({ text, conversationId: conv.current ?? undefined });
+        conv.current = made.conversationId;
+        setRows((all) => [...all, ...[made.userMessage, made.message].map((message) => fromServer({ kind: 'message', id: message.id, at: message.createdAt, conversationId: made.conversationId, message }))]);
+        return true;
+      } catch (err) {
+        setError(errorText(err));
+        return false;
+      } finally {
+        setBusy(false);
+      }
+    },
+    [api, busy],
+  );
+
+  // Accepting an offer changes what the reply says, here as on the server.
+  const showErrand = useCallback(
+    (next: Errand) =>
+      setRows((all) => all.map((r) => (r.kind === 'message' && r.errand?.id === next.id ? { ...r, errand: next, content: r.errand.status === 'offered' && next.status !== 'offered' && next.status !== 'stopped' ? ERRAND_STARTED_TEXT : r.content } : r))),
+    [],
+  );
+  /** Starts an errand she offered, or stops one. */
+  const errandAct = useCallback(
+    async (id: string, what: 'start' | 'stop') => {
+      try {
+        showErrand(await (what === 'start' ? api.acceptErrand(id) : api.stopErrand(id)));
+      } catch (err) {
+        setError(errorText(err));
+      }
+    },
+    [api, showErrand],
+  );
+  /** Turns down an offered errand: the same question, answered now. Returns the new reply's key. */
+  const answerNow = useCallback(
+    (row: MessageRow): string | null => {
+      if (!row.id || busy) return null;
+      const reply = blank('assistant');
+      setRows((all) => all.map((r) => (r.key === row.key ? reply : r)));
+      void run({ retryOf: row.id, direct: true }, reply.key, null);
+      return reply.key;
+    },
+    [busy, run],
+  );
+
+  // While an errand is under way, ask how it is going every few seconds; when one ends, fetch its result.
+  const liveErrands = rows.flatMap((r) => (r.kind === 'message' && r.errand && (r.errand.status === 'queued' || r.errand.status === 'running') ? [r.errand.id] : [])).join(',');
+  useEffect(() => {
+    if (!liveErrands) return;
+    const timer = setInterval(() => {
+      for (const id of liveErrands.split(',')) {
+        api.errand(id).then(
+          (next) => {
+            showErrand(next);
+            if (next.status === 'done' || next.status === 'failed') void load();
+          },
+          () => {},
+        );
+      }
+    }, 3000);
+    return () => clearInterval(timer);
+  }, [api, liveErrands, showErrand, load]);
+
   const loadEarlier = useCallback(async () => {
     const first = rows[0];
     if (!first) return;
@@ -217,6 +290,6 @@ export function useTalk(api: Client) {
     [busy, run],
   );
 
-  return { rows, hasMore, loaded, busy, error, scope, setScope, say, allowPrivate, allowTopic, decide, loadEarlier, reload: load };
+  return { rows, hasMore, loaded, busy, error, scope, setScope, say, sendOff, errandAct, answerNow, allowPrivate, allowTopic, decide, loadEarlier, reload: load };
 }
 export type Talk = ReturnType<typeof useTalk>;

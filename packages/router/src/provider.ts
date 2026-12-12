@@ -102,6 +102,8 @@ export interface StreamRequest {
   tools?: ClientTool[];
   /** Runs one tool call and returns what to tell the model. It decides what is allowed; it must not throw. */
   onTool?: (call: { name: string; input: unknown }) => Promise<ToolAnswer>;
+  /** How many rounds of the caller's tools she may take before she must answer. Left out: the usual few. */
+  maxToolRounds?: number;
 }
 
 export interface StreamResult {

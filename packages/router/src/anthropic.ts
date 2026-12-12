@@ -113,6 +113,7 @@ export function createAnthropicProvider(opts: { apiKey?: string } = {}): Provide
       const said: unknown[] = [];
       let resumes = 0;
       let rounds = 0;
+      const maxRounds = Math.max(1, req.maxToolRounds ?? MAX_TOOL_ROUNDS);
       let final: { content: unknown[]; model: string; stop_reason: string | null; usage: { input_tokens: number; output_tokens: number; server_tool_use?: { web_search_requests: number; web_fetch_requests: number } | null } };
       for (;;) {
         const messages = partial.length ? [...convo, { role: 'assistant' as const, content: partial as Anthropic.ContentBlockParam[] }] : convo;
@@ -146,14 +147,14 @@ export function createAnthropicProvider(opts: { apiKey?: string } = {}): Provide
           continue;
         }
         // She asked for one of the caller's tools: run each, hand back the answers, and let her go on.
-        if (final.stop_reason === 'tool_use' && req.onTool && rounds <= MAX_TOOL_ROUNDS) {
+        if (final.stop_reason === 'tool_use' && req.onTool && rounds <= maxRounds) {
           const turn = [...partial, ...final.content];
           partial = [];
           const answers: Anthropic.ToolResultBlockParam[] = [];
           for (const block of final.content as { type?: string; id?: string; name?: string; input?: unknown }[]) {
             if (block.type !== 'tool_use' || !block.id || !block.name) continue;
             // Past the limit nothing more is run; she is told so and gets one last turn to answer with what she has.
-            const answer = rounds >= MAX_TOOL_ROUNDS ? { text: 'Not run: you have used all the tool calls allowed in one reply. Answer with what you have.', isError: true } : await req.onTool({ name: block.name, input: block.input ?? {} });
+            const answer = rounds >= maxRounds ? { text: 'Not run: you have used all the tool calls allowed in one reply. Answer with what you have.', isError: true } : await req.onTool({ name: block.name, input: block.input ?? {} });
             answers.push({ type: 'tool_result', tool_use_id: block.id, content: answer.text, ...(answer.isError ? { is_error: true } : {}) });
           }
           convo.push({ role: 'assistant', content: turn as Anthropic.ContentBlockParam[] }, { role: 'user', content: answers });

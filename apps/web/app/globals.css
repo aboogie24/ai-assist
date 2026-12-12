@@ -353,6 +353,10 @@ a.chip { text-decoration: none; }
 /* Proposed actions */
 .action { border: 1px solid var(--gold); border-radius: 12px; background: var(--panel); padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; margin-top: 6px; }
 .action.sending { border-color: var(--clay); }
+.errand.offered, .errand.queued, .errand.running { border-color: var(--gold); }
+.errand .action-head { justify-content: space-between; flex-wrap: wrap; }
+.errand-steps { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
+.errand-steps li:last-child { color: var(--text); }
 .action-all { border: 1px solid var(--gold); border-radius: 12px; background: var(--panel); padding: 10px 12px; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin-top: 6px; font-size: 14px; }
 .action.done, .action.cancelled, .action.failed { border-color: var(--line); }
 .action.cancelled dl { opacity: 0.55; }
