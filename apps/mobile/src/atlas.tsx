@@ -2,7 +2,8 @@ import { ApiError, atlasAgo, atlasNodeSize, atlasQuiet, atlasWithin, entityRevie
 import type React from 'react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Animated, Keyboard, Linking, PanResponder, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
-import { c, Orb, serif, TOP } from './screens';
+import { useEdges } from './layout';
+import { c, Orb, serif } from './screens';
 
 // The map is laid out on a fixed canvas, taller than wide for a phone, then moved and scaled with the fingers.
 const W = 560;
@@ -187,9 +188,21 @@ export function Atlas({
   const onFrame = useCallback(() => {
     frame.current?.measureInWindow((x: number, y: number, w: number, h: number) => {
       if (!w || !h) return;
-      const first = box.current.w === 0;
-      box.current = { x, y, w, h, fit: Math.min(w / W, h / H) };
-      if (first) view.current = { tx: (w - W) / 2, ty: (h - H) / 2, s: box.current.fit };
+      const was = box.current;
+      const first = was.w === 0;
+      const fit = Math.min(w / W, h / H);
+      box.current = { x, y, w, h, fit };
+      if (first) view.current = { tx: (w - W) / 2, ty: (h - H) / 2, s: fit };
+      else if (Math.abs(was.w - w) > 1 || Math.abs(was.h - h) > 1) {
+        // The frame changed size under the map (the phone was opened or closed): what was in the middle stays in
+        // the middle, as large against the new frame as it was against the old.
+        const v = view.current;
+        const cx = (was.w / 2 - v.tx - W / 2) / v.s;
+        const cy = (was.h / 2 - v.ty - H / 2) / v.s;
+        v.s = clamp((v.s * fit) / was.fit, fit * 0.5, MAX_ZOOM);
+        v.tx = w / 2 - W / 2 - cx * v.s;
+        v.ty = h / 2 - H / 2 - cy * v.s;
+      }
       apply();
       setPlaced(true);
     });
@@ -357,10 +370,11 @@ export function Atlas({
     }
   }
 
+  const edges = useEdges();
   const empty = data && data.nodes.length === 0;
 
   return (
-    <View style={s.screen}>
+    <View style={[s.screen, { paddingTop: edges.top, paddingLeft: edges.left, paddingRight: edges.right }]}>
       <View style={s.bar}>
         <Pressable onPress={onOpenPresence} style={s.barOrb} accessibilityRole="button" accessibilityLabel="Back to Presence">
           <Orb size={30} thinking={busy} />
@@ -814,7 +828,7 @@ export function Atlas({
 }
 
 const s = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: c.bg, paddingTop: TOP },
+  screen: { flex: 1, backgroundColor: c.bg },
   dim: { opacity: 0.5 },
   bar: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 14, paddingBottom: 10, borderBottomColor: c.line, borderBottomWidth: 1 },
   barOrb: { padding: 4 },
