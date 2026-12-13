@@ -14,7 +14,19 @@ export type ErrandRow = typeof errands.$inferSelect;
 export const OFFER_TEXT = ERRAND_OFFER_TEXT;
 export const STARTED_TEXT = ERRAND_STARTED_TEXT;
 
-export const RESTART_PROBLEM = 'The server restarted while I was working on this, so it was not finished. Ask me again to start over.';
+export const RESTART_PROBLEM = 'The server restarted twice while I was working on this, so I stopped trying. Ask me again to start over.';
+/** Steps the owner sees when something outside the errand got in its way. */
+export const RESTARTED_STEP = 'The server restarted, so I am starting this over.';
+export const RETRY_STEP = 'That did not go through. Trying once more.';
+
+/**
+ * True when a failure looks like the kind that passes on its own (the model provider is busy or unreachable),
+ * so one more try is worth it. A rejected key, a missing model or a refused request would fail the same way again.
+ */
+export function isTemporary(problem: string | null): boolean {
+  if (!problem) return false;
+  return /rate-limiting|Could not reach Anthropic|returned an error \((?:5\d\d|408|409|unknown)\)|^The model call failed\.$/.test(problem);
+}
 export const outOfTime = (minutes: number) => `I ran out of time (${minutes} ${minutes === 1 ? 'minute' : 'minutes'}) before I finished. Ask me again, perhaps for a smaller piece of it.`;
 
 /** The notification's title. Apple and the push relays can read it, so it never says what the errand was about. */

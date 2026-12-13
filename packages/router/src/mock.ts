@@ -5,6 +5,9 @@ import { estimateImageTokens, turnImages, turnText, type JsonRequest, type JsonR
  * It lets the whole chat and memory path be tested without an API key or any spend.
  * Replies are canned; it is not a model.
  */
+/** Messages the mock has already failed once on. */
+const flaked = new Set<string>();
+
 export function createMockProvider(): Provider {
   const usage = (input: string, output: string) => ({
     inputTokens: Math.ceil(input.length / 4),
@@ -23,6 +26,11 @@ export function createMockProvider(): Provider {
         .split('\n')
         .filter((l) => l.startsWith('- '))
         .map((l) => l.slice(2));
+      // "flaky": fails the first time it is asked and works the second, so a retry after a passing failure can be tested.
+      if (/\bflaky\b/i.test(last) && !flaked.has(last)) {
+        flaked.add(last);
+        throw new Error('mock: the provider is busy');
+      }
       let text =
         `[mock ${req.model}] You said: "${last}". ` +
         (remembered.length ? `I was given ${remembered.length} memories: ${remembered.join(' | ')}` : 'I was given no memories.');

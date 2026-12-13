@@ -1,0 +1,1 @@
+ALTER TABLE "errands" ADD COLUMN "attempts" integer DEFAULT 0 NOT NULL;

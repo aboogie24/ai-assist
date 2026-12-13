@@ -474,7 +474,7 @@ export function Stream({
     setTopError(null);
     stickRef.current = true;
     try {
-      const made = await api.startErrand({ text: about ? `About this, from ${about.when}: "${about.excerpt}"\n\n${typed}` : typed, conversationId: convRef.current ?? undefined, ...(web === undefined ? {} : { web }) });
+      const made = await api.startErrand({ text: about ? `About this, from ${about.when}: "${about.excerpt}"\n\n${typed}` : typed, conversationId: convRef.current ?? undefined, ...(attached.length ? { fileIds: attached.map((f) => f.id) } : {}), ...(web === undefined ? {} : { web }) });
       if (chatRef.current === null && convRef.current === null) started.current?.(made.conversationId);
       convRef.current = made.conversationId;
       setRows((all) => [...all, ...[made.userMessage, made.message].map((message) => fromServer({ kind: 'message', id: message.id, at: message.createdAt, conversationId: made.conversationId, message }))]);
@@ -499,10 +499,11 @@ export function Stream({
   function submit(e?: FormEvent) {
     e?.preventDefault();
     if (uploading > 0) return;
-    if (background && attached.length === 0) {
+    if (background) {
       void sendOff(draft).then((sent) => {
         if (!sent) return;
         setDraft('');
+        setAttached([]);
         setAbout(null);
         setBackground(false);
       });
@@ -911,11 +912,10 @@ export function Stream({
           </button>
           <button
             type="button"
-            className={`chip${background && attached.length === 0 ? ' on' : ''}`}
-            aria-pressed={background && attached.length === 0}
-            disabled={attached.length > 0}
+            className={`chip${background ? ' on' : ''}`}
+            aria-pressed={background}
             onClick={() => setBackground((on) => !on)}
-            title={attached.length > 0 ? 'Not with files attached yet.' : 'I work on it for a few minutes and notify you when it is done. Good for research, and for going through a lot of your own things.'}
+            title={'I work on it for a few minutes and notify you when it is done. Good for research, and for going through a lot of your own things.'}
           >
             In the background
           </button>

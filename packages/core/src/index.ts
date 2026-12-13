@@ -230,7 +230,8 @@ export type WebUse = z.infer<typeof WebUse>;
  */
 export const ErrandStatus = z.enum(['offered', 'queued', 'running', 'done', 'failed', 'stopped']);
 export type ErrandStatus = z.infer<typeof ErrandStatus>;
-export const ERRAND_LIMITS = { text: 4000, waiting: 3, steps: 60 } as const;
+/** `starts`: how many times one is started before it is given up on, counting the first; a restart of the server uses one. */
+export const ERRAND_LIMITS = { text: 4000, waiting: 3, steps: 60, starts: 2, files: 5 } as const;
 /** What the reply says when she offers one, and once one has started. Fixed words: no model writes these. */
 export const ERRAND_OFFER_TEXT = 'That needs a fair bit of looking into. I can work on it in the background and tell you when it is done, or answer now with what a quick look gives me.';
 export const ERRAND_STARTED_TEXT = 'I am working on this in the background. I will tell you when it is done.';
@@ -261,6 +262,8 @@ export const ErrandInput = z.object({
   conversationId: z.string().uuid().optional(),
   /** The web for this errand: true to use it, false to stay off it. Left out, she decides. */
   web: z.boolean().optional(),
+  /** Files already uploaded, to go with the request. */
+  fileIds: z.array(z.string().uuid()).max(ERRAND_LIMITS.files).optional(),
 });
 export type ErrandInput = z.infer<typeof ErrandInput>;
 /** What starting an errand by hand answers with: the two new messages, the second carrying the errand. */
