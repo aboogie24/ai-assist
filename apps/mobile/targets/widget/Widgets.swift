@@ -2,75 +2,9 @@ import AppIntents
 import SwiftUI
 import WidgetKit
 
-// Two home screen widgets over her task list: the next thing due (small) and today's list (medium).
-// The widget asks the owner's server itself, with the session the phone app leaves in the shared keychain,
-// and keeps the last answer so it still shows the list when the server cannot be reached (away from home, say).
-
-private let cacheKey = "nef_widget_tasks"
-
-struct TasksEntry: TimelineEntry {
-  enum State { case ready, signedOut, unreachable }
-  let date: Date
-  let state: State
-  let tasks: [NefTask]
-  var day: NefDay { NefDay(tasks, now: date) }
-}
-
-private enum Cache {
-  static var store: UserDefaults? { UserDefaults(suiteName: nefGroup) }
-  static func read() -> [NefTask]? {
-    guard let data = store?.data(forKey: cacheKey) else { return nil }
-    return try? JSONDecoder().decode([NefTask].self, from: data)
-  }
-  static func write(_ tasks: [NefTask]?) {
-    guard let tasks, let data = try? JSONEncoder().encode(tasks) else {
-      store?.removeObject(forKey: cacheKey)
-      return
-    }
-    store?.set(data, forKey: cacheKey)
-  }
-}
-
-private func currentEntry() async -> TasksEntry {
-  guard let session = NefKeychain.load(group: nefGroup) else {
-    Cache.write(nil)
-    return TasksEntry(date: Date(), state: .signedOut, tasks: [])
-  }
-  do {
-    let tasks = try await NefAPI.openTasks(session)
-    Cache.write(tasks)
-    return TasksEntry(date: Date(), state: .ready, tasks: tasks)
-  } catch NefError.signedOut {
-    Cache.write(nil)
-    return TasksEntry(date: Date(), state: .signedOut, tasks: [])
-  } catch {
-    if let kept = Cache.read() { return TasksEntry(date: Date(), state: .ready, tasks: kept) }
-    return TasksEntry(date: Date(), state: .unreachable, tasks: [])
-  }
-}
-
-struct TasksProvider: TimelineProvider {
-  private static let sample = [
-    NefTask(id: "1", text: "Call the dentist", sensitivity: "normal", dueAt: ISO8601DateFormatter().string(from: Date().addingTimeInterval(3600)), allDay: false, remindAt: nil),
-    NefTask(id: "2", text: "Water the ferns", sensitivity: "normal", dueAt: ISO8601DateFormatter().string(from: Date()), allDay: true, remindAt: nil),
-  ]
-
-  func placeholder(in context: Context) -> TasksEntry { TasksEntry(date: Date(), state: .ready, tasks: Self.sample) }
-
-  func getSnapshot(in context: Context, completion: @escaping (TasksEntry) -> Void) {
-    if context.isPreview { return completion(placeholder(in: context)) }
-    Task { completion(await currentEntry()) }
-  }
-
-  func getTimeline(in context: Context, completion: @escaping (Timeline<TasksEntry>) -> Void) {
-    Task {
-      let entry = await currentEntry()
-      // Asked again in half an hour, or sooner when a task's time passes and the wording has to change.
-      let again = min(entry.date.addingTimeInterval(30 * 60), entry.day.nextChange(after: entry.date))
-      completion(Timeline(entries: [entry], policy: .after(again)))
-    }
-  }
-}
+// The phone's widgets over her task list. On the home screen: the next thing due (small) and today's list
+// (medium). On the lock screen: a count, the next task, and a line above the clock. Tapping one opens the app on
+// the task list. What they share with the watch's complications is in _shared/NefWidgetShared.swift.
 
 /// Ticks a task off from the widget, without opening the app.
 struct FinishTaskIntent: AppIntent {
@@ -84,7 +18,7 @@ struct FinishTaskIntent: AppIntent {
 
   func perform() async throws -> some IntentResult {
     if let session = NefKeychain.load(group: nefGroup), let tasks = try? await NefAPI.finish(id, session) {
-      Cache.write(tasks)
+      NefCache.write(tasks)
     }
     // The system redraws the widget that was tapped; the other one shows the same list, so it is asked to as well.
     WidgetCenter.shared.reloadAllTimelines()
@@ -177,7 +111,7 @@ struct TodayView: View {
 struct NextTaskWidget: Widget {
   var body: some WidgetConfiguration {
     StaticConfiguration(kind: "NefNextTask", provider: TasksProvider()) { entry in
-      NextTaskView(entry: entry).containerBackground(Color.nefBg, for: .widget)
+      NextTaskView(entry: entry).widgetURL(nefTasksURL).containerBackground(Color.nefBg, for: .widget)
     }
     .configurationDisplayName("Next task")
     .description("The next thing due on your list.")
@@ -188,11 +122,22 @@ struct NextTaskWidget: Widget {
 struct TodayWidget: Widget {
   var body: some WidgetConfiguration {
     StaticConfiguration(kind: "NefToday", provider: TasksProvider()) { entry in
-      TodayView(entry: entry).containerBackground(Color.nefBg, for: .widget)
+      TodayView(entry: entry).widgetURL(nefTasksURL).containerBackground(Color.nefBg, for: .widget)
     }
     .configurationDisplayName("Today")
     .description("What is due today. Tap a circle to tick it off.")
     .supportedFamilies([.systemMedium])
+  }
+}
+
+struct LockTasksWidget: Widget {
+  var body: some WidgetConfiguration {
+    StaticConfiguration(kind: "NefLockTasks", provider: TasksProvider()) { entry in
+      AccessoryTasksView(entry: entry).widgetURL(nefTasksURL).containerBackground(.clear, for: .widget)
+    }
+    .configurationDisplayName("Tasks")
+    .description("How much is due today, and what comes next.")
+    .supportedFamilies([.accessoryCircular, .accessoryRectangular, .accessoryInline])
   }
 }
 
@@ -201,5 +146,6 @@ struct NefertitiWidgets: WidgetBundle {
   var body: some Widget {
     NextTaskWidget()
     TodayWidget()
+    LockTasksWidget()
   }
 }

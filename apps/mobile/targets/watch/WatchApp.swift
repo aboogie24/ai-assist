@@ -1,10 +1,12 @@
 import SwiftUI
 import WatchConnectivity
+import WidgetKit
 
-// The watch app: today's tasks, each ticked off with a tap, and the rest of the list one step away.
-// It talks to the owner's server itself. The address and session come from the signed-in iPhone app, which
-// hands them over when it opens; the watch keeps them in its own keychain, so it works with the phone out of reach
-// as long as the watch can reach the server.
+// The watch app: today's tasks, each ticked off with a tap, the rest of the list one step away, and a question
+// for her, dictated and answered on the wrist. It talks to the owner's server itself. The address and session come
+// from the signed-in iPhone app, which hands them over when it opens; the watch keeps them in its own keychain, in
+// the group its complications read too, so it works with the phone out of reach as long as the watch can reach
+// the server.
 
 final class Store: NSObject, ObservableObject, WCSessionDelegate {
   @Published var session: NefSession?
@@ -14,11 +16,20 @@ final class Store: NSObject, ObservableObject, WCSessionDelegate {
 
   override init() {
     super.init()
-    session = NefKeychain.load(group: nil)
+    session = NefKeychain.load(group: nefGroup)
+    // Before the complications there was no group, and the session sat in the app's own keychain: moved once.
+    if session == nil, let old = NefKeychain.load(group: nil) {
+      NefKeychain.save(old, group: nefGroup)
+      NefKeychain.clear(group: nil)
+      session = old
+    }
     #if DEBUG
     // For the simulator, where no phone is paired: `simctl launch` can pass a scratch server and session.
     let env = ProcessInfo.processInfo.environment
-    if let url = env["NEF_URL"], let token = env["NEF_TOKEN"] { session = NefSession(url: url, token: token) }
+    if let url = env["NEF_URL"], let token = env["NEF_TOKEN"] {
+      session = NefSession(url: url, token: token)
+      NefKeychain.save(session!, group: nefGroup)
+    }
     #endif
     if WCSession.isSupported() {
       WCSession.default.delegate = self
@@ -30,7 +41,7 @@ final class Store: NSObject, ObservableObject, WCSessionDelegate {
   private func take(_ context: [String: Any]) {
     if let url = context["url"] as? String, let token = context["token"] as? String, !url.isEmpty, !token.isEmpty {
       let next = NefSession(url: url, token: token)
-      NefKeychain.save(next, group: nil)
+      NefKeychain.save(next, group: nefGroup)
       DispatchQueue.main.async {
         guard self.session != next else { return }
         self.session = next
@@ -38,10 +49,11 @@ final class Store: NSObject, ObservableObject, WCSessionDelegate {
         Task { await self.reload() }
       }
     } else if context["signedOut"] != nil {
-      NefKeychain.clear(group: nil)
+      NefKeychain.clear(group: nefGroup)
       DispatchQueue.main.async {
         self.session = nil
         self.tasks = nil
+        self.show(nil)
       }
     }
   }
@@ -59,11 +71,18 @@ final class Store: NSObject, ObservableObject, WCSessionDelegate {
     if !context.isEmpty { take(context) }
   }
 
-  @MainActor private func fail(_ error: Error) {
+  /// The complications show the same list: they are handed it and asked to draw again.
+  private func show(_ tasks: [NefTask]?) {
+    NefCache.write(tasks)
+    WidgetCenter.shared.reloadAllTimelines()
+  }
+
+  @MainActor func fail(_ error: Error) {
     if case NefError.signedOut = error {
-      NefKeychain.clear(group: nil)
+      NefKeychain.clear(group: nefGroup)
       session = nil
       tasks = nil
+      show(nil)
     } else {
       problem = "Can’t reach your server"
     }
@@ -74,6 +93,7 @@ final class Store: NSObject, ObservableObject, WCSessionDelegate {
     do {
       tasks = try await NefAPI.openTasks(session)
       problem = nil
+      show(tasks)
     } catch { fail(error) }
   }
 
@@ -84,6 +104,7 @@ final class Store: NSObject, ObservableObject, WCSessionDelegate {
     do {
       tasks = try await NefAPI.finish(task.id, session)
       problem = nil
+      show(tasks)
     } catch { fail(error) }
   }
 }
@@ -113,6 +134,108 @@ struct TaskRow: View {
   }
 }
 
+/// One question for her and its answer. A second question carries on the same conversation.
+final class Asker: ObservableObject {
+  @Published var question: String?
+  @Published var answer: String?
+  @Published var waiting = false
+  @Published var problem: String?
+  @Published var busy = false
+  private var conversationId: String?
+
+  @MainActor func ask(_ raw: String, _ store: Store) async {
+    let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !text.isEmpty, !busy, let session = store.session else { return }
+    question = text
+    answer = nil
+    waiting = false
+    problem = nil
+    busy = true
+    defer { busy = false }
+    do {
+      let reply = try await NefAPI.ask(text, conversationId: conversationId, session)
+      conversationId = reply.conversationId
+      answer = reply.text
+      waiting = reply.waiting
+      // She may have added or finished a task while answering.
+      await store.reload()
+    } catch NefError.refused(let why) {
+      problem = why
+    } catch NefError.signedOut {
+      store.fail(NefError.signedOut)
+    } catch {
+      problem = "Can’t reach your server"
+    }
+  }
+
+  /// A new conversation the next time the screen is opened from the list.
+  @MainActor func startOver() {
+    guard !busy else { return }
+    question = nil
+    answer = nil
+    waiting = false
+    problem = nil
+    conversationId = nil
+  }
+}
+
+/// The dictation button. The system takes the words (voice, scribble or keys) and hands them back.
+struct AskButton: View {
+  let title: String
+  let send: (String) -> Void
+  var body: some View {
+    TextFieldLink(prompt: Text("Ask her")) {
+      Label(title, systemImage: "mic.fill").frame(maxWidth: .infinity)
+    } onSubmit: { text in
+      send(text)
+    }
+    .foregroundStyle(Color.nefGold)
+  }
+}
+
+struct AskView: View {
+  @EnvironmentObject var store: Store
+  @ObservedObject var asker: Asker
+
+  /// Her answers carry light formatting (bold, links); the watch shows it where it can and the plain words where not.
+  private func formatted(_ text: String) -> AttributedString {
+    (try? AttributedString(markdown: text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))) ?? AttributedString(text)
+  }
+
+  var body: some View {
+    ScrollView {
+      VStack(alignment: .leading, spacing: 8) {
+        if let question = asker.question {
+          Text(question).font(.footnote).foregroundStyle(Color.nefMuted)
+        }
+        if asker.busy {
+          HStack(spacing: 8) {
+            ProgressView().frame(width: 20, height: 20)
+            Text("Thinking").font(.footnote).foregroundStyle(Color.nefMuted)
+          }
+        }
+        if let answer = asker.answer {
+          Text(formatted(answer)).font(.body).foregroundStyle(Color.nefText)
+        }
+        if asker.waiting {
+          Text("She proposed something. Confirm it on your iPhone.").font(.footnote).foregroundStyle(Color.nefGold)
+        }
+        if let problem = asker.problem {
+          Text(problem).font(.footnote).foregroundStyle(Color.nefClay)
+        }
+        if !asker.busy {
+          AskButton(title: asker.question == nil ? "Ask" : "Ask again") { text in
+            Task { await asker.ask(text, store) }
+          }
+          .padding(.top, 4)
+        }
+      }
+      .frame(maxWidth: .infinity, alignment: .leading)
+    }
+    .navigationTitle("Ask")
+  }
+}
+
 struct LaterList: View {
   @EnvironmentObject var store: Store
   var body: some View {
@@ -126,6 +249,8 @@ struct LaterList: View {
 struct TodayList: View {
   @EnvironmentObject var store: Store
   @Environment(\.scenePhase) private var phase
+  @StateObject private var asker = Asker()
+  @State private var asking = false
 
   var body: some View {
     NavigationStack {
@@ -141,6 +266,11 @@ struct TodayList: View {
         } else if let tasks = store.tasks {
           let day = NefDay(tasks)
           List {
+            AskButton(title: "Ask") { text in
+              asker.startOver()
+              asking = true
+              Task { await asker.ask(text, store) }
+            }
             if let problem = store.problem {
               Text(problem).font(.footnote).foregroundStyle(Color.nefClay)
             }
@@ -166,6 +296,7 @@ struct TodayList: View {
         }
       }
       .navigationTitle(store.session == nil ? "Nefertiti" : "Today")
+      .navigationDestination(isPresented: $asking) { AskView(asker: asker) }
     }
     .tint(Color.nefGold)
     .task { await store.reload() }

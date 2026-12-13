@@ -3,7 +3,7 @@ import { fetch as expoFetch } from 'expo/fetch';
 import * as SecureStore from 'expo-secure-store';
 import { StatusBar } from 'expo-status-bar';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, KeyboardAvoidingView, Platform, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, KeyboardAvoidingView, Linking, Platform, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { Atlas } from './src/atlas';
 import { COLUMN, GUTTER, MAX_WIDTH, Pane, useEdges, useWide } from './src/layout';
@@ -212,6 +212,18 @@ function Home({ api, getToken, user, onSignOut }: { api: Client; getToken: () =>
   useEffect(() => {
     if (openTasks) refreshWidgets();
   }, [openTasks]);
+  // A widget that is tapped opens the app with this address: straight to the task list.
+  useEffect(() => {
+    const open = (url?: string | null) => {
+      if (url && /^[a-z0-9.+-]+:\/\/tasks\/?$/i.test(url)) {
+        reloadTasks();
+        setLens('tasks');
+      }
+    };
+    void Linking.getInitialURL().then(open).catch(() => {});
+    const sub = Linking.addEventListener('url', (event) => open(event.url));
+    return () => sub.remove();
+  }, [reloadTasks]);
   // Phone notifications for briefs and reminders: ask once, and open the day when one for a brief is tapped.
   useEffect(() => {
     void startNotifications(api);

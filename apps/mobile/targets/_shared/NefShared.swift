@@ -7,6 +7,8 @@ import SwiftUI
 
 /// The App Group the phone app and its widget share. Also the keychain group the session is kept in.
 let nefGroup = "group.dev.aiassist.nefertiti"
+/// Opens the phone app on the task list. The scheme is the app's own.
+let nefTasksURL = URL(string: "dev.aiassist.nefertiti://tasks")!
 
 struct NefSession: Equatable {
   let url: String
@@ -14,7 +16,8 @@ struct NefSession: Equatable {
 }
 
 /// The server address and session, kept in the keychain. On the phone they sit in the shared group, where the
-/// app puts them and the widget reads them. The watch has its own keychain, filled from the phone.
+/// app puts them and the widget reads them. The watch has its own keychain, filled from the phone, in the same
+/// group there, so the watch app and its complications read one session.
 enum NefKeychain {
   private static let service = "dev.aiassist.nefertiti.session"
 
@@ -91,12 +94,22 @@ enum NefError: Error {
   /// The server no longer accepts the session: signed out on the phone, or it ran out.
   case signedOut
   case unreachable
+  /// The server answered, with a reason it could not do it.
+  case refused(String)
+}
+
+/// Her answer to a question asked from the watch.
+struct NefAnswer {
+  let text: String
+  let conversationId: String?
+  /// She proposed something that waits for a yes, which the watch cannot give.
+  let waiting: Bool
 }
 
 enum NefAPI {
-  private static func send(_ method: String, _ path: String, body: [String: Any]? = nil, _ session: NefSession) async throws -> [NefTask] {
+  private static func request(_ method: String, _ path: String, body: [String: Any]? = nil, timeout: TimeInterval = 15, _ session: NefSession) async throws -> (Data, Int) {
     guard let url = URL(string: session.url + path) else { throw NefError.unreachable }
-    var req = URLRequest(url: url, timeoutInterval: 15)
+    var req = URLRequest(url: url, timeoutInterval: timeout)
     req.httpMethod = method
     req.setValue("Bearer \(session.token)", forHTTPHeaderField: "authorization")
     if let body {
@@ -112,7 +125,12 @@ enum NefAPI {
     }
     guard let http = response as? HTTPURLResponse else { throw NefError.unreachable }
     if http.statusCode == 401 { throw NefError.signedOut }
-    guard (200..<300).contains(http.statusCode), let page = try? JSONDecoder().decode(NefTasksPage.self, from: data) else { throw NefError.unreachable }
+    return (data, http.statusCode)
+  }
+
+  private static func send(_ method: String, _ path: String, body: [String: Any]? = nil, _ session: NefSession) async throws -> [NefTask] {
+    let (data, status) = try await request(method, path, body: body, session)
+    guard (200..<300).contains(status), let page = try? JSONDecoder().decode(NefTasksPage.self, from: data) else { throw NefError.unreachable }
     return page.tasks
   }
 
@@ -124,6 +142,40 @@ enum NefAPI {
   static func finish(_ id: String, _ session: NefSession) async throws -> [NefTask] {
     let safe = id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? id
     return try await send("PATCH", "/tasks/\(safe)", body: ["state": "done"], session)
+  }
+
+  /// Asks her a question and waits for the whole answer. The reply is written out as it is made; the watch
+  /// reads it once it is finished. `conversationId` keeps a second question in the same conversation.
+  static func ask(_ text: String, conversationId: String?, _ session: NefSession) async throws -> NefAnswer {
+    // "direct": answered now, never offered as work for the background, which the watch has no card for.
+    var body: [String: Any] = ["text": text, "direct": true, "timezone": TimeZone.current.identifier]
+    if let conversationId { body["conversationId"] = conversationId }
+    let (data, status) = try await request("POST", "/chat", body: body, timeout: 120, session)
+    let raw = String(data: data, encoding: .utf8) ?? ""
+    guard status == 200 else {
+      let said = ((try? JSONSerialization.jsonObject(with: data)) as? [String: Any])?["error"] as? [String: Any]
+      throw NefError.refused(said?["message"] as? String ?? "That did not go through.")
+    }
+    return try NefAPI.readAnswer(raw, conversationId: conversationId)
+  }
+
+  /// Reads the finished reply out of the stream the server writes: one JSON event to a `data:` line.
+  static func readAnswer(_ raw: String, conversationId: String?) throws -> NefAnswer {
+    var conversation = conversationId
+    var answer: String?
+    var waiting = false
+    var problem: String?
+    for line in raw.split(separator: "\n") where line.hasPrefix("data: ") {
+      guard let event = (try? JSONSerialization.jsonObject(with: Data(line.dropFirst(6).utf8))) as? [String: Any], let type = event["type"] as? String else { continue }
+      if type == "meta", let id = event["conversationId"] as? String { conversation = id }
+      if type == "error", let message = event["message"] as? String { problem = message }
+      if type == "done", let message = event["message"] as? [String: Any] {
+        answer = message["content"] as? String
+        waiting = ((message["actions"] as? [[String: Any]]) ?? []).contains { ($0["status"] as? String) == "proposed" }
+      }
+    }
+    guard let answer, !answer.isEmpty else { throw NefError.refused(problem ?? "She did not answer. Try again.") }
+    return NefAnswer(text: answer, conversationId: conversation, waiting: waiting)
   }
 }
 

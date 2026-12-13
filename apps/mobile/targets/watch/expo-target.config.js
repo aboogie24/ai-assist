@@ -7,6 +7,6 @@ module.exports = {
   icon: '../../assets/icon.png',
   colors: { $accent: '#dba94a' },
   deploymentTarget: '10.0',
-  // The watch keeps the session in its own keychain, so it takes no App Group.
-  entitlements: {},
+  // The group on the watch that the app and its complications share: the session, and the last list read.
+  entitlements: { 'com.apple.security.application-groups': ['group.dev.aiassist.nefertiti'] },
 };
