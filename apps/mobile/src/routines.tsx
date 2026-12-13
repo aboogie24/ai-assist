@@ -1,4 +1,4 @@
-import { ApiError, ROUTINE_LIMITS, routineKind, routineWhen, type Client, type Routine } from '@ai-assist/core';
+import { ApiError, ROUTINE_LIMITS, routineKind, routineWhen, type Allowance, type Client, type Routine } from '@ai-assist/core';
 import { useEffect, useState } from 'react';
 import { Alert, KeyboardAvoidingView, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useEdges } from './layout';
@@ -28,9 +28,21 @@ export function Routines({ api, onBack }: { api: Client; onBack: () => void }) {
   const [when, setWhen] = useState<When>({ cadence: 'daily', weekday: null, at: '08:00' });
   const [web, setWeb] = useState<boolean | null>(null);
 
+  // What she may do without asking: shown here because this is where the phone keeps what she does on her own.
+  const [allowed, setAllowed] = useState<Allowance[] | null>(null);
+
   useEffect(() => {
     api.routines().then(setList, (err) => setError(text(err)));
+    api.allowances().then(setAllowed, () => setAllowed([]));
   }, [api]);
+  const askAgain = (a: Allowance) => {
+    setBusy(a.id);
+    setError(null);
+    api
+      .deleteAllowance(a.id)
+      .then(() => setAllowed((all) => (all ?? []).filter((x) => x.id !== a.id)), (err) => setError(text(err)))
+      .finally(() => setBusy(null));
+  };
 
   const act = (id: string, work: Promise<Routine>, done?: string) => {
     setBusy(id);
@@ -143,6 +155,28 @@ export function Routines({ api, onBack }: { api: Client; onBack: () => void }) {
               <Text style={[s.chipText, s.goldText]}>{busy === 'new' ? 'Adding…' : 'Add routine'}</Text>
             </Pressable>
           </View>
+        )}
+        <Text style={s.head}>Without asking</Text>
+        <Text style={s.hint}>
+          What I may do straight away when you ask, with no card to confirm. Each one comes from a card where you pressed “and stop asking”. I always ask before sending mail, moving anything to Trash, archiving a card, saving a skill, or running a tool that can destroy something. None
+          of this applies to errands or routines, and one I have not used for 90 days lapses.
+        </Text>
+        {allowed === null ? null : allowed.length === 0 ? (
+          <Text style={s.hint}>Nothing yet: I ask before every change.</Text>
+        ) : (
+          allowed.map((a) => (
+            <View key={a.id} style={s.card}>
+              <Text style={s.name}>{a.label}</Text>
+              <Text style={s.hint}>
+                {a.uses === 0 ? 'Not used yet' : `Used ${a.uses} ${a.uses === 1 ? 'time' : 'times'}`} · lapses {new Date(a.lapsesAt).toLocaleDateString([], { month: 'short', day: 'numeric' })} if unused
+              </Text>
+              <View style={s.row}>
+                <Pressable style={[s.chip, s.small, busy === a.id && s.dim]} disabled={busy === a.id} onPress={() => askAgain(a)} accessibilityRole="button">
+                  <Text style={s.chipText}>Ask me again</Text>
+                </Pressable>
+              </View>
+            </View>
+          ))
         )}
       </ScrollView>
     </KeyboardAvoidingView>

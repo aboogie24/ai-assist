@@ -1,9 +1,10 @@
-import { ChatInput, type ChatEvent } from '@ai-assist/core';
+import { ALLOWANCE_LIMITS, ChatInput, type ChatEvent } from '@ai-assist/core';
 import { decide, describeProviderError, type ChatTurn, type ImagePart, type TaskClass } from '@ai-assist/router';
 import { and, asc, desc, eq, gt, inArray, isNull, sql as dsql } from 'drizzle-orm';
 import { errandBlock, OFFER_TEXT, stepText } from './errands.ts';
 import { OFFER_TEXT as ROUTINE_OFFER, type RoutineAsk } from './routines.ts';
 import type { FastifyInstance } from 'fastify';
+import { standingFor, type Standing } from './allowances.ts';
 import { actionsPrompt, claimsCard, extractProposals, NO_CARD_NOTE, proposalNote, withoutProposal, type ActionKind, type ActionPayload } from './actions.ts';
 import { itemsBlock, namedPlaces, ROSTER_LIMIT, rosterBlock, searchTerms, SourceError } from './connectors.ts';
 import { guessKind, isAboutOwner, standingAllowance, topicsNamed, WEEK_INSTRUCTIONS } from './atlas.ts';
@@ -409,6 +410,9 @@ export function chatRoutes(app: FastifyInstance, ctx: Ctx) {
     // A brief or review is not a request to do anything, and the scheduled ones have no owner at the keyboard.
     // Nor does a reply that can read the web get to propose anything: a page must never be able to talk her into an action.
     const can = !scheduled && !web.on && ctx.writer ? await ctx.writer.allowed(user.id) : null;
+    // Standing permissions count only while the owner is there: never in an errand, a scheduled reply or one that reads the web.
+    const grants = !scheduled && !web.on && !unattended && ctx.doer ? await ctx.doer.standing(user.id) : new Map<string, string>();
+    const grantOf = (kind: ActionKind, standing: Standing | null) => (standing ? grants.get(`${kind}|${standing.scope}`) : undefined);
     const localNow = new Intl.DateTimeFormat('en-GB', { timeZone: zone, weekday: 'long', year: 'numeric', month: 'long', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(new Date());
 
     const raw = reply.raw;
@@ -423,7 +427,7 @@ export function chatRoutes(app: FastifyInstance, ctx: Ctx) {
 
     // Outside tools: not in a scheduled reply (nobody is there to confirm) and not in one that reads the web
     // (a page must not be able to steer a tool).
-    const outside = !scheduled && !web.on && ctx.tools ? await ctx.tools.forReply(user.id, { privateIncluded: once || privateSent + rosterPrivate > 0, onStep: (step) => send({ type: 'tool', ...step }), ...(run ? { maxCalls: env.errandToolCalls } : {}) }) : null;
+    const outside = !scheduled && !web.on && ctx.tools ? await ctx.tools.forReply(user.id, { privateIncluded: once || privateSent + rosterPrivate > 0, onStep: (step) => send({ type: 'tool', ...step }), noAsk: new Set([...grants.keys()].filter((k) => k.startsWith('use_tool|tool:')).map((k) => k.slice('use_tool|tool:'.length))), ...(run ? { maxCalls: env.errandToolCalls } : {}) }) : null;
 
     // Skills: the owner's own instructions, loaded on demand. Offered in every kind of reply, including ones that
     // read the web and scheduled ones, because loading one only reads text the owner wrote.
@@ -449,7 +453,7 @@ export function chatRoutes(app: FastifyInstance, ctx: Ctx) {
       weekBlock,
       sourcesBlock({ connected, block: sourceBlock, count: allowed.length, brief: Boolean(input.brief), review: Boolean(input.review) }),
       roster,
-      can ? actionsPrompt({ allowed: can.kinds, now: localNow, timezone: zone, boards: can.boards, more: can.more }) : '',
+      can ? actionsPrompt({ allowed: can.kinds, now: localNow, timezone: zone, boards: can.boards, more: can.more, standing: grants.size > 0 }) : '',
       web.on ? webBlock({ maxUses: run ? env.errandWebUses : env.webMaxUses, privateHeld: withheldAll > 0 }) : webIdleBlock({ enabled: user.webAccess, scheduled }),
       outside?.prompt ?? '',
       skillSet?.prompt ?? '',
@@ -540,13 +544,13 @@ export function chatRoutes(app: FastifyInstance, ctx: Ctx) {
       const read = extractProposals(result.text, new Set<ActionKind>(can?.kinds ?? []));
       let content = read.text;
       // Every action this reply puts in front of the owner, each with where it would go.
-      const placed: { kind: ActionKind; payload: ActionPayload; target: string; targetId: string | null }[] = [];
+      const placed: { kind: ActionKind; payload: ActionPayload; target: string; targetId: string | null; standing: Standing | null }[] = [];
       const problems: string[] = read.problem ? [read.problem] : [];
       // A change she asked an outside tool for, or a skill she wants saved, becomes the reply's card, in the same place as any other action.
       const toolAsk = outside?.proposed() ?? null;
       const skillAsk = skillSet?.proposed() ?? null;
-      if (toolAsk) placed.push({ kind: 'use_tool', payload: toolAsk, target: `${toolAsk.server} · ${toolAsk.tool}`, targetId: null });
-      else if (skillAsk) placed.push({ kind: 'save_skill', payload: skillAsk, target: (await ctx.skills!.exists(user.id, skillAsk.name)) ? `/${skillAsk.name} (replaces the skill you have)` : `/${skillAsk.name} (new)`, targetId: null });
+      if (toolAsk) placed.push({ kind: 'use_tool', payload: toolAsk, target: `${toolAsk.server} · ${toolAsk.tool}`, targetId: null, standing: standingFor('use_tool', toolAsk, '', null, { destructive: outside!.proposedDestructive() }) });
+      else if (skillAsk) placed.push({ kind: 'save_skill', payload: skillAsk, target: (await ctx.skills!.exists(user.id, skillAsk.name)) ? `/${skillAsk.name} (replaces the skill you have)` : `/${skillAsk.name} (new)`, targetId: null, standing: null });
       if (placed.length && (read.proposals.length || (toolAsk && skillAsk))) problems.push('I proposed different kinds of things at once, so I have kept only the first. Ask me for the rest next.');
       if (!placed.length && ctx.writer) {
         const seen = new Set<string>();
@@ -557,15 +561,22 @@ export function chatRoutes(app: FastifyInstance, ctx: Ctx) {
             const key = `${p.kind}|${where.targetId ?? where.target}|${JSON.stringify(p.payload)}`;
             if (seen.has(key)) continue;
             seen.add(key);
-            placed.push({ ...p, ...where });
+            placed.push({ ...p, ...where, standing: standingFor(p.kind, p.payload, where.target, where.targetId) });
           } catch (err) {
             problems.push(err instanceof SourceError ? err.message : 'I could not work out where that would go.');
           }
         }
       }
       const place = placed.length > 0;
+      // The ones a standing permission covers are done as soon as the reply is saved, a few at most; the rest wait on their cards.
+      const unasked = new Map<number, string>();
+      placed.forEach((p, i) => {
+        const grant = grantOf(p.kind, p.standing);
+        if (grant && unasked.size < ALLOWANCE_LIMITS.perReply) unasked.set(i, grant);
+      });
       const problem = problems.length ? [...new Set(problems)].join(' ') : null;
-      if (place && !content.trim()) content = placed.length > 1 ? `Here are the ${placed.length} things I would do. Nothing happens until you confirm.` : 'Here is what I would do. Nothing happens until you confirm it.';
+      if (place && !content.trim() && unasked.size === placed.length) content = 'Doing that now. You said I need not ask for this.';
+      else if (place && !content.trim()) content = placed.length > 1 ? `Here are the ${placed.length} things I would do. Nothing happens until you confirm.` : 'Here is what I would do. Nothing happens until you confirm it.';
       if (problem) {
         const note = `${content.trim() ? '\n\n' : ''}(${place ? 'I could not set all of that up' : 'I could not set that up as an action'}: ${problem})`;
         content += note;
@@ -590,7 +601,17 @@ export function chatRoutes(app: FastifyInstance, ctx: Ctx) {
       await db.update(conversations).set({ updatedAt: new Date() }).where(eq(conversations.id, conversationId!));
       // Stamped a millisecond apart so the cards keep the order she wrote them in.
       const stamp = Date.now();
-      if (place) await db.insert(actions).values(placed.map((p, i) => ({ userId: user.id, messageId: saved!.id, kind: p.kind, payload: p.payload as Record<string, unknown>, target: p.target, targetId: p.targetId, createdAt: new Date(stamp + i) })));
+      const made = place
+        ? await db
+            .insert(actions)
+            .values(placed.map((p, i) => ({ userId: user.id, messageId: saved!.id, kind: p.kind, payload: p.payload as Record<string, unknown>, target: p.target, targetId: p.targetId, scope: p.standing?.scope ?? null, scopeLabel: p.standing?.label ?? null, createdAt: new Date(stamp + i) })))
+            .returning()
+        : [];
+      // One at a time and in her order. One that fails says so on its card and does not stop the rest.
+      for (const [i, allowanceId] of unasked) {
+        const row = made.find((m) => m.createdAt.getTime() === stamp + i);
+        if (row && ctx.doer) await ctx.doer.run(user, row, { allowanceId });
+      }
       const toolLog = [...(outside?.log() ?? []), ...(skillSet?.used() ?? []).map((name) => ({ server: 'skill', tool: name, ran: true })), ...(taskSet?.used() ?? []).map((name) => ({ server: 'tasks', tool: name, ran: true }))];
       const cost = await logCall(db, {
         userId: user.id,

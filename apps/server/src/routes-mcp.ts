@@ -187,6 +187,7 @@ export async function mcpRoutes(app: FastifyInstance, ctx: Ctx) {
       const log: { server: string; tool: string; ran: boolean }[] = [];
       const maxCalls = opts.maxCalls ?? env.mcpMaxCalls;
       let proposal: ToolPayload | null = null;
+      let proposalDestructive = true;
       const reply: ReplyTools = {
         tools,
         prompt: tools.length
@@ -202,8 +203,10 @@ export async function mcpRoutes(app: FastifyInstance, ctx: Ctx) {
             const read = ToolPayload.safeParse({ server: u.server, tool: u.tool.name, input });
             if (!read.success) return { text: 'Not run: those inputs are too long to put in front of the owner.', isError: true };
             proposal = read.data;
+            proposalDestructive = u.tool.destructive;
             log.push({ server: u.server, tool: u.tool.name, ran: false });
             opts.onStep?.({ server: u.server, tool: u.tool.name, asks: true });
+            if (!u.tool.destructive && opts.noAsk?.has(`${u.server}__${u.tool.name}`)) return { text: 'Not run yet, but it will be as soon as your reply ends: the owner said this tool needs no asking. Say you are doing it; what it answers will show under your reply. Do not guess the result.' };
             return { text: 'Not run yet. This tool changes something, so the owner has been shown a card with exactly these inputs and must press Confirm. Tell them what you are proposing and why; do not say it is done.' };
           }
           log.push({ server: u.server, tool: u.tool.name, ran: true });
@@ -216,6 +219,7 @@ export async function mcpRoutes(app: FastifyInstance, ctx: Ctx) {
           }
         },
         proposed: () => proposal,
+        proposedDestructive: () => proposalDestructive,
         log: () => log,
         privateUsed: () => ranOnPrivate(log, found.private),
       };

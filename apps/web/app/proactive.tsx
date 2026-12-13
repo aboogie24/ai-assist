@@ -3,6 +3,7 @@
 import type { Nudge, ProactivePatch, ProactiveSettings } from '@ai-assist/core';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, errorText } from './api';
+import { AllowancesPanel } from './actions';
 import { RoutinesPanel } from './routines';
 
 const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
@@ -127,6 +128,7 @@ export function ProactivePanel({ active }: { active: boolean }) {
         </div>
       )}
       <RoutinesPanel active={active} timezone={s?.timezone ?? null} />
+      <AllowancesPanel active={active} />
     </>
   );
 }
