@@ -347,6 +347,8 @@ export const ChatMessage = z.object({
   actions: z.array(Action).default([]),
   /** Set when this reply searched the web or read a page. */
   web: WebUse.nullable().default(null),
+  /** She answered without the web and said this one needed it: offer to search the same question. */
+  webWanted: z.boolean().default(false),
   /** The errand this reply offered or started, if any. */
   errand: Errand.nullable().default(null),
   /** The routine this reply offered, if any. */

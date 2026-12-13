@@ -128,6 +128,9 @@ export function createMockProvider(): Provider {
           if (req.signal?.aborted) throw new Error('The request was aborted.');
         }
         text = `[mock web] ${text}`;
+      } else if (/\bneedsweb\b/i.test(last)) {
+        // "needsweb": a reply without the web that says it needed it, ending with the marker the server takes out.
+        text = 'I did not search the web for this one.\n<<web>>';
       }
       if (seen.length) {
         const list = seen.map((i) => `${i.name ?? 'unnamed'} (${i.mediaType}, ${i.width ?? '?'}x${i.height ?? '?'}, ${Buffer.from(i.data, 'base64').length} bytes)`).join('; ');

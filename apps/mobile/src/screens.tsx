@@ -41,7 +41,7 @@ export function Orb({ size, thinking, listening = false }: { size: number; think
 }
 
 /** `talkButton`, when given, stands where Send does until something is typed: the thumb's place is for talking first. */
-export type Draft = { text: string; setText: (text: string) => void; /** Send this one off as an errand, where that is offered. */ background: boolean; setBackground: (on: boolean) => void };
+export type Draft = { text: string; setText: (text: string) => void; /** Send this one off as an errand, where that is offered. */ background: boolean; setBackground: (on: boolean) => void; /** Use the web for this one, where web access is on. */ web: boolean; setWeb: (on: boolean) => void };
 
 /**
  * What is being typed, kept above the screens: the same words are still in the box after the phone is opened or
@@ -50,32 +50,46 @@ export type Draft = { text: string; setText: (text: string) => void; /** Send th
 export function useDraft(): Draft {
   const [text, setText] = useState('');
   const [background, setBackground] = useState(false);
-  return useMemo(() => ({ text, setText, background, setBackground }), [text, background]);
+  const [web, setWeb] = useState(false);
+  return useMemo(() => ({ text, setText, background, setBackground, web, setWeb }), [text, background, web]);
 }
 
-export function Composer({ draft: held, placeholder, busy, onSend, onSendOff, talkButton }: { draft: Draft; placeholder: string; busy: boolean; onSend: (text: string) => boolean; onSendOff?: (text: string) => Promise<boolean>; talkButton?: ReactNode }) {
-  const { text: draft, setText: setDraft, background, setBackground } = held;
+export function Composer({ draft: held, placeholder, busy, webOk = false, onSend, onSendOff, talkButton }: { draft: Draft; placeholder: string; busy: boolean; /** Web access is on: offer the Web chip. */ webOk?: boolean; onSend: (text: string, web: boolean) => boolean; onSendOff?: (text: string, web?: boolean) => Promise<boolean>; talkButton?: ReactNode }) {
+  const { text: draft, setText: setDraft, background, setBackground, setWeb } = held;
+  const web = webOk && held.web;
+  const chips = Boolean(onSendOff) || webOk;
   const edges = useEdges();
   const send = () => {
     if (background && onSendOff) {
-      void onSendOff(draft).then((sent) => {
+      void onSendOff(draft, web).then((sent) => {
         if (!sent) return;
         setDraft('');
         setBackground(false);
+        setWeb(false);
       });
-    } else if (onSend(draft)) setDraft('');
+    } else if (onSend(draft, web)) {
+      setDraft('');
+      setWeb(false);
+    }
   };
   return (
     <>
-    {onSendOff ? (
+    {chips ? (
       <View style={s.sendOff}>
-        <Pressable style={[s.ghost, background && s.ghostOn]} onPress={() => setBackground(!background)} accessibilityRole="switch" accessibilityState={{ checked: background }} accessibilityLabel="In the background">
-          <Text style={[s.ghostText, background && s.ghostOnText]}>In the background</Text>
-        </Pressable>
-        {background ? <Text style={[s.actionLabel, { flex: 1 }]}>I work on it and notify you when it is done.</Text> : null}
+        {onSendOff ? (
+          <Pressable style={[s.ghost, background && s.ghostOn]} onPress={() => setBackground(!background)} accessibilityRole="switch" accessibilityState={{ checked: background }} accessibilityLabel="In the background">
+            <Text style={[s.ghostText, background && s.ghostOnText]}>In the background</Text>
+          </Pressable>
+        ) : null}
+        {webOk ? (
+          <Pressable style={[s.ghost, web && s.ghostOn]} onPress={() => setWeb(!web)} accessibilityRole="switch" accessibilityState={{ checked: web }} accessibilityLabel="Web" accessibilityHint="Searches the web for the next message you send.">
+            <Text style={[s.ghostText, web && s.ghostOnText]}>Web</Text>
+          </Pressable>
+        ) : null}
+        {background || web ? <Text style={[s.actionLabel, { flex: 1 }]}>{background ? (web ? 'I work on it with the web and notify you when it is done.' : 'I work on it and notify you when it is done.') : 'I search the web for this one. Private notes stay out.'}</Text> : null}
       </View>
     ) : null}
-    <View style={[s.composer, { paddingBottom: edges.bottom }, onSendOff ? { borderTopWidth: 0, paddingTop: 6 } : null]}>
+    <View style={[s.composer, { paddingBottom: edges.bottom }, chips ? { borderTopWidth: 0, paddingTop: 6 } : null]}>
       <TextInput
         style={s.input}
         value={draft}
@@ -404,7 +418,7 @@ function ActionCard({ action, onDecide, onAskAgain, locked = false }: { action: 
   );
 }
 
-function ReplyExtras({ row, busy, canRetry, errands, onAskAgain, onAllowPrivate, onAllowTopic, onDecide }: { row: MessageRow; busy: boolean; canRetry: boolean; errands?: Pick<Talk, 'errandAct' | 'answerNow' | 'saveRoutine' | 'repeatErrand'>; onAskAgain?: (actionId: string, allowanceId: string) => void; onAllowPrivate: (row: MessageRow) => void; onAllowTopic: (row: MessageRow, topic: { id: string; name: string }) => void; onDecide: (actionId: string, confirm: boolean, always?: boolean) => Promise<void> }) {
+function ReplyExtras({ row, busy, canRetry, errands, onAskAgain, onAllowPrivate, onAllowTopic, onSearchWeb, onDecide }: { row: MessageRow; busy: boolean; canRetry: boolean; /** Offered when she said this one needed the web. Left out where web access is off. */ onSearchWeb?: (row: MessageRow) => void; errands?: Pick<Talk, 'errandAct' | 'answerNow' | 'saveRoutine' | 'repeatErrand'>; onAskAgain?: (actionId: string, allowanceId: string) => void; onAllowPrivate: (row: MessageRow) => void; onAllowTopic: (row: MessageRow, topic: { id: string; name: string }) => void; onDecide: (actionId: string, confirm: boolean, always?: boolean) => Promise<void> }) {
   // With two or more waiting, one press decides them all, one after another. Sending mail keeps its own button.
   const [run, setRun] = useState<{ at: number; of: number } | null>(null);
   const waiting = row.actions.filter((a) => a.status === 'proposed' && a.kind !== 'send_email' && a.kind !== 'unknown');
@@ -440,6 +454,11 @@ function ReplyExtras({ row, busy, canRetry, errands, onAskAgain, onAllowPrivate,
       {row.errand && errands ? <ErrandCard errand={row.errand} busy={busy} onStart={() => errands.errandAct(row.errand!.id, 'start')} onStop={() => errands.errandAct(row.errand!.id, 'stop')} onAnswerNow={() => void errands.answerNow(row)} onRepeat={(when) => errands.repeatErrand(row.errand!, when)} /> : null}
       {row.routine && errands ? <RoutineCard routine={row.routine} busy={busy} onSave={(when) => errands.saveRoutine(row.routine!.id, when)} onJustOnce={() => void errands.answerNow(row)} /> : null}
       {row.error ? <Text style={s.error}>{row.error}</Text> : null}
+      {row.webWanted && onSearchWeb && canRetry && row.id && !row.pending ? (
+        <Pressable style={[s.chipGold, busy && s.dim]} disabled={busy} onPress={() => onSearchWeb(row)} accessibilityRole="button" accessibilityHint="Asks the same question again, this time searching the web.">
+          <Text style={s.chipGoldText}>Search the web</Text>
+        </Pressable>
+      ) : null}
       {row.model && !row.pending ? (
         <Text style={s.meta}>
           {shortModel(row.model)}
@@ -586,6 +605,14 @@ export function Presence({ talk, draft, beside = false, dayOpen = false, voice, 
                 if (key) setReplyKey(key);
               });
             }}
+            onSearchWeb={
+              talk.webOk
+                ? (row) => {
+                    const key = talk.searchWeb(row);
+                    if (key) setReplyKey(key);
+                  }
+                : undefined
+            }
           />
         </ScrollView>
       ) : (
@@ -645,6 +672,7 @@ export function Presence({ talk, draft, beside = false, dayOpen = false, voice, 
         placeholder={talk.scope ? `Ask about ${talk.scope.name}…` : asked ? 'Ask something else…' : 'Ask, or tell me something to keep…'}
         busy={talk.busy}
         onSendOff={beside ? talk.sendOff : undefined}
+        webOk={talk.webOk}
         talkButton={
           voice.available ? (
             <Pressable
@@ -660,8 +688,8 @@ export function Presence({ talk, draft, beside = false, dayOpen = false, voice, 
             </Pressable>
           ) : undefined
         }
-        onSend={(text) => {
-          const key = talk.say(text);
+        onSend={(text, web) => {
+          const key = talk.say(text, { web });
           if (!key) return false;
           setAsked(text.trim());
           setReplyKey(key);
@@ -776,7 +804,7 @@ export function Stream({ talk, draft, beside = false, onOpenPresence, onOpenSkil
                         row.content ? <Formatted text={row.content} style={s.replySmall} /> : <Text style={s.replySmall}>{row.pending ? '…' : ''}</Text>
                       )}
                       {row.files.length > 0 ? <Text style={s.meta}>With {row.files.map((f) => f.name).join(', ')}</Text> : null}
-                      {row.role === 'assistant' ? <ReplyExtras row={row} busy={talk.busy} canRetry={row.key === lastMessageKey} errands={talk} onDecide={(id, confirm, always) => talk.decide(row.key, id, confirm, always)} onAskAgain={(id, allowanceId) => void talk.askAgain(row.key, id, allowanceId)} onAllowPrivate={(r) => void talk.allowPrivate(r)} onAllowTopic={(r, t) => void talk.allowTopic(r, t)} /> : null}
+                      {row.role === 'assistant' ? <ReplyExtras row={row} busy={talk.busy} canRetry={row.key === lastMessageKey} errands={talk} onDecide={(id, confirm, always) => talk.decide(row.key, id, confirm, always)} onAskAgain={(id, allowanceId) => void talk.askAgain(row.key, id, allowanceId)} onAllowPrivate={(r) => void talk.allowPrivate(r)} onAllowTopic={(r, t) => void talk.allowTopic(r, t)} onSearchWeb={talk.webOk ? (r) => void talk.searchWeb(r) : undefined} /> : null}
                     </>
                   ) : row.kind === 'memory' ? (
                     <View style={s.memchip}>
@@ -806,7 +834,7 @@ export function Stream({ talk, draft, beside = false, onOpenPresence, onOpenSkil
         <>
           {talk.error ? <Text style={[s.error, s.center]}>{talk.error}</Text> : null}
           <ScopeChip talk={talk} />
-          <Composer draft={draft} placeholder={talk.scope ? `Ask about ${talk.scope.name}…` : 'Talk into now…'} busy={talk.busy} onSend={(text) => Boolean(talk.say(text))} onSendOff={talk.sendOff} />
+          <Composer draft={draft} placeholder={talk.scope ? `Ask about ${talk.scope.name}…` : 'Talk into now…'} busy={talk.busy} webOk={talk.webOk} onSend={(text, web) => Boolean(talk.say(text, { web }))} onSendOff={talk.sendOff} />
         </>
       )}
     </KeyboardAvoidingView>

@@ -24,6 +24,8 @@ export interface MessageRow {
   errand: Errand | null;
   /** The routine this reply offered. */
   routine: Routine | null;
+  /** She answered without the web and said this one needed it. */
+  webWanted: boolean;
   /** Stretches of this reply to play aloud, in order, when the question was spoken. */
   speech?: string[];
   pending: boolean;
@@ -52,6 +54,7 @@ const blank = (role: MessageRow['role'], content = ''): MessageRow => ({
   actions: [],
   errand: null,
   routine: null,
+  webWanted: false,
   pending: role === 'assistant',
   error: null,
 });
@@ -72,6 +75,7 @@ const fromServer = (item: StreamItem): Row =>
         actions: item.message.actions ?? [],
         errand: item.message.errand ?? null,
         routine: item.message.routine ?? null,
+        webWanted: item.message.webWanted ?? false,
         pending: false,
       }
     : { ...item, key: `${item.kind}-${item.id}` };
@@ -96,6 +100,8 @@ export function useTalk(api: Client) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const conv = useRef<string | null>(null);
+  /** Web access is switched on and the server can do it: the Web chip and the "Search the web" button are offered. */
+  const [webOk, setWebOk] = useState(false);
   /** The Atlas entity the conversation is about, if any. What mentions it comes first in what she is given. */
   const [scope, setScope] = useState<{ id: string; name: string } | null>(null);
 
@@ -118,6 +124,9 @@ export function useTalk(api: Client) {
   useEffect(() => {
     void load();
   }, [load]);
+  useEffect(() => {
+    api.webAccess().then((w) => setWebOk(w.enabled && w.available), () => setWebOk(false));
+  }, [api]);
 
   const patch = useCallback((key: string, change: (row: MessageRow) => MessageRow) => {
     setRows((all) => all.map((r) => (r.key === key && r.kind === 'message' ? change(r) : r)));
@@ -138,7 +147,7 @@ export function useTalk(api: Client) {
           } else if (event.type === 'speech') {
             patch(replyKey, (r) => ({ ...r, speech: [...(r.speech ?? []), event.id] }));
           } else if (event.type === 'done') {
-            patch(replyKey, (r) => ({ ...r, id: event.message.id, at: event.message.createdAt, content: event.message.content, model: event.message.model, actions: event.message.actions ?? [], errand: event.message.errand ?? null, routine: event.message.routine ?? null, pending: false }));
+            patch(replyKey, (r) => ({ ...r, id: event.message.id, at: event.message.createdAt, content: event.message.content, model: event.message.model, actions: event.message.actions ?? [], errand: event.message.errand ?? null, routine: event.message.routine ?? null, webWanted: event.message.webWanted ?? false, pending: false }));
           } else if (event.type === 'memory') {
             patch(replyKey, (r) => ({ ...r, changes: event.changes }));
           } else if (event.type === 'error') {
@@ -157,13 +166,13 @@ export function useTalk(api: Client) {
 
   /** Says something into now. Returns the key of the reply row, or null if nothing was sent. */
   const say = useCallback(
-    (raw: string, options: { review?: boolean; speak?: boolean; entity?: { id: string; name: string } } = {}): string | null => {
+    (raw: string, options: { review?: boolean; speak?: boolean; web?: boolean; entity?: { id: string; name: string } } = {}): string | null => {
       const text = raw.trim();
       if (!text || busy) return null;
       const mine = blank('user', text);
       const reply = blank('assistant');
       setRows((all) => [...all, mine, reply]);
-      void run({ conversationId: conv.current ?? undefined, text, timezone: deviceZone(), review: options.review || undefined, speak: options.speak || undefined, entityId: options.review ? undefined : (options.entity ?? scope)?.id }, reply.key, mine.key);
+      void run({ conversationId: conv.current ?? undefined, text, timezone: deviceZone(), review: options.review || undefined, speak: options.speak || undefined, web: options.web || undefined, entityId: options.review ? undefined : (options.entity ?? scope)?.id }, reply.key, mine.key);
       return reply.key;
     },
     [busy, run, scope],
@@ -209,13 +218,13 @@ export function useTalk(api: Client) {
 
   /** Sends her off to work on something in the background. The reply comes back at once, carrying the errand. */
   const sendOff = useCallback(
-    async (raw: string): Promise<boolean> => {
+    async (raw: string, web = false): Promise<boolean> => {
       const text = raw.trim();
       if (!text || busy) return false;
       setBusy(true);
       setError(null);
       try {
-        const made = await api.startErrand({ text, conversationId: conv.current ?? undefined });
+        const made = await api.startErrand({ text, conversationId: conv.current ?? undefined, web: web || undefined });
         conv.current = made.conversationId;
         setRows((all) => [...all, ...[made.userMessage, made.message].map((message) => fromServer({ kind: 'message', id: message.id, at: message.createdAt, conversationId: made.conversationId, message }))]);
         return true;
@@ -282,6 +291,18 @@ export function useTalk(api: Client) {
     [busy, run],
   );
 
+  /** The same question again, this time searched on the web. Returns the new reply's key. */
+  const searchWeb = useCallback(
+    (row: MessageRow): string | null => {
+      if (!row.id || busy) return null;
+      const reply = blank('assistant');
+      setRows((all) => all.map((r) => (r.key === row.key ? reply : r)));
+      void run({ retryOf: row.id, web: true, timezone: deviceZone() }, reply.key, null);
+      return reply.key;
+    },
+    [busy, run],
+  );
+
   // While an errand is under way, ask how it is going every few seconds; when one ends, fetch its result.
   const liveErrands = rows.flatMap((r) => (r.kind === 'message' && r.errand && (r.errand.status === 'queued' || r.errand.status === 'running') ? [r.errand.id] : [])).join(',');
   useEffect(() => {
@@ -331,6 +352,6 @@ export function useTalk(api: Client) {
     [busy, run],
   );
 
-  return { rows, hasMore, loaded, busy, error, scope, setScope, say, sendOff, errandAct, answerNow, saveRoutine, repeatErrand, allowPrivate, allowTopic, decide, askAgain, loadEarlier, reload: load };
+  return { rows, hasMore, loaded, busy, error, webOk, scope, setScope, say, sendOff, errandAct, answerNow, searchWeb, saveRoutine, repeatErrand, allowPrivate, allowTopic, decide, askAgain, loadEarlier, reload: load };
 }
 export type Talk = ReturnType<typeof useTalk>;

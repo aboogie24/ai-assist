@@ -21,7 +21,7 @@ import { blindTerms } from './atrest.ts';
 import { filesByIds } from './routes-stream.ts';
 import { activeFacts, applyExtraction, inferencesFor, logCall, monthSpendUsd, toMessages } from './store.ts';
 import { forcedSkillBlock } from './skills.ts';
-import { blockedDomains, hasUrl, webBlock, webIdleBlock, webTurn } from './web.ts';
+import { blockedDomains, hasUrl, readWebAsk, webBlock, webIdleBlock, webTurn, withoutWebAsk } from './web.ts';
 
 const HISTORY_LIMIT = 40;
 /** How many notes and cards can go with one ordinary message, and with a brief. */
@@ -534,7 +534,7 @@ export function chatRoutes(app: FastifyInstance, ctx: Ctx) {
         messages: modelMessages,
         signal: abort.signal,
         // The proposal block, if she writes one, is held back from the screen and turned into a card below.
-        onText: withoutProposal((text) => send({ type: 'delta', text })),
+        onText: withoutProposal(withoutWebAsk((text) => send({ type: 'delta', text }))),
         ...(web.on ? { web: { maxUses: run ? env.errandWebUses : env.webMaxUses, blockedDomains: blockedDomains(env.webBlockedDomains) }, onWeb: (step: { kind: 'search' | 'fetch'; text: string }) => send({ type: 'web', ...step }) } : {}),
         ...(ownTools.length ? { tools: ownTools, onTool: onOwnTool } : {}),
         ...(run ? { maxToolRounds: env.errandToolCalls } : {}),
@@ -542,7 +542,10 @@ export function chatRoutes(app: FastifyInstance, ctx: Ctx) {
       const usedWeb = result.web && result.web.searches + result.web.fetches > 0 ? result.web : null;
 
       const read = extractProposals(result.text, new Set<ActionKind>(can?.kinds ?? []));
-      let content = read.text;
+      // She ended with the marker: this one should have used the web. The owner gets a button to search it, where that can work.
+      const webAsk = readWebAsk(read.text);
+      const webWanted = webAsk.asked && !web.on && user.webAccess && !scheduled && !run && !budgetSpent;
+      let content = webAsk.text;
       // Every action this reply puts in front of the owner, each with where it would go.
       const placed: { kind: ActionKind; payload: ActionPayload; target: string; targetId: string | null; standing: Standing | null }[] = [];
       const problems: string[] = read.problem ? [read.problem] : [];
@@ -589,14 +592,14 @@ export function chatRoutes(app: FastifyInstance, ctx: Ctx) {
         send({ type: 'delta', text: note });
       }
       if (!content.trim()) {
-        content = result.refused ? "I can't help with that one." : 'I came up empty on that. Try asking again.';
+        content = result.refused ? "I can't help with that one." : webWanted ? 'I did not search the web for this one.' : 'I came up empty on that. Try asking again.';
         send({ type: 'delta', text: content });
       }
 
       aloud?.end();
       const [saved] = await db
         .insert(messages)
-        .values({ conversationId: conversationId!, role: 'assistant', content, model: result.model, taskClass: decision.taskClass, withheldPrivate: withheldAll, withheldTopics, web: usedWeb ? { searches: usedWeb.searches, fetches: usedWeb.fetches, sources: usedWeb.sources } : null })
+        .values({ conversationId: conversationId!, role: 'assistant', content, model: result.model, taskClass: decision.taskClass, withheldPrivate: withheldAll, withheldTopics, web: usedWeb ? { searches: usedWeb.searches, fetches: usedWeb.fetches, sources: usedWeb.sources } : null, webWanted })
         .returning();
       await db.update(conversations).set({ updatedAt: new Date() }).where(eq(conversations.id, conversationId!));
       // Stamped a millisecond apart so the cards keep the order she wrote them in.
