@@ -50,6 +50,7 @@ export async function toMessages(db: Db, userId: string, rows: MessageRow[]): Pr
     files: m.fileIds.filter((id) => names.has(id)).map((id) => ({ id, name: names.get(id)! })),
     actions: proposed.filter((a) => a.messageId === m.id).map(toAction),
     web: m.web ?? null,
+    webWanted: m.webWanted,
     errand: sent.get(m.id) ?? null,
     routine: kept.get(m.id) ?? null,
     createdAt: m.createdAt.toISOString(),

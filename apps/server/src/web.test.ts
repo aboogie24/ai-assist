@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { costUsd, createMockProvider, sourcesOf, webTools } from '@ai-assist/router';
-import { blockedDomains, hasUrl, webBlock, webIdleBlock, webTurn } from './web.ts';
+import { blockedDomains, hasUrl, readWebAsk, WEB_ASK, webBlock, webIdleBlock, webTurn, withoutWebAsk } from './web.ts';
 
 const base = { enabled: true, suggested: false, hasUrl: false, allowPrivate: false, scheduled: false, budgetSpent: false };
 
@@ -77,4 +77,15 @@ test('in a reply without the web she still knows whether the web is set up', () 
   assert.match(webIdleBlock({ enabled: false, scheduled: false }), /Me → Connections/);
   // A brief or review is about their own things; nothing is said.
   assert.equal(webIdleBlock({ enabled: true, scheduled: true }), '');
+});
+
+test('the marker for "this needed the web" is read and never shown', () => {
+  assert.match(webIdleBlock({ enabled: true, scheduled: false }), /<<web>>/);
+  assert.deepEqual(readWebAsk(`I did not search this time.\n${WEB_ASK}`), { text: 'I did not search this time.', asked: true });
+  assert.deepEqual(readWebAsk('Paris.'), { text: 'Paris.', asked: false });
+  // As it streams: the marker can arrive split across chunks, and text that only looks like its start still gets through.
+  let shown = '';
+  const pass = withoutWebAsk((t) => (shown += t));
+  for (const chunk of ['a < b and ', 'x <', '< y. I did not search.\n<', '<we', 'b>>']) pass(chunk);
+  assert.equal(shown, 'a < b and x << y. I did not search.\n');
 });

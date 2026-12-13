@@ -41,12 +41,43 @@ export function blockedDomains(raw: string): string[] {
  */
 export function webIdleBlock(input: { enabled: boolean; scheduled: boolean }): string {
   if (input.scheduled) return '';
-  if (!input.enabled) return 'The web: you cannot search the web or read pages. They have not turned web access on; if they ask, say it is under Me → Connections → The web.';
+  if (!input.enabled) return 'The web: you cannot search the web or read pages. They have not turned web access on; if they ask, say it is under Me → Connections → The web, in the web app.';
   return [
     'The web: they have turned web access on, but it is not active in this reply, because this message did not look like it needed current or outside information. It switches on by itself for a message that does, or that contains a web address.',
-    'So if they ask whether you can search the web, the answer is yes: tell them to ask the question itself and you will look it up, and that the Web menu beside the message box set to On makes any one message use it.',
-    'If answering this message properly needs the web after all, do not guess: say you did not search this time and ask them to send it again with Web set to On.',
+    'So if they ask whether you can search the web, the answer is yes: tell them to ask the question itself and you will look it up, and that the Web control by the message box, switched on, makes any one message use it.',
+    `If answering this message properly needs the web after all, do not guess and do not say you cannot search: say in one sentence that you did not search this time, and end your reply with a line holding only ${WEB_ASK}. That line is never shown; it lets them have this same question searched with one tap.`,
   ].join(' ');
+}
+
+/** The line she ends a reply with when it should have used the web. It is taken out of what the owner sees. */
+export const WEB_ASK = '<<web>>';
+
+/** Takes the marker out of a finished reply and says whether it was there. */
+export function readWebAsk(text: string): { text: string; asked: boolean } {
+  if (!text.includes(WEB_ASK)) return { text, asked: false };
+  return { text: text.split(WEB_ASK).join('').replace(/[ \t]+\n/g, '\n').trimEnd(), asked: true };
+}
+
+/**
+ * Passes her words through as they arrive but never the marker. A chunk can end partway through it, so a tail
+ * that could still become the marker is held until the next chunk; a tail that never does is dropped, and the
+ * finished reply the client gets at the end puts it right.
+ */
+export function withoutWebAsk(onText: (text: string) => void): (delta: string) => void {
+  let held = '';
+  return (delta) => {
+    held = (held + delta).split(WEB_ASK).join('');
+    let keep = 0;
+    for (let n = Math.min(WEB_ASK.length - 1, held.length); n > 0; n--) {
+      if (WEB_ASK.startsWith(held.slice(-n))) {
+        keep = n;
+        break;
+      }
+    }
+    const out = held.slice(0, held.length - keep);
+    held = held.slice(held.length - keep);
+    if (out) onText(out);
+  };
 }
 
 export function webBlock(input: { maxUses: number; privateHeld: boolean }): string {

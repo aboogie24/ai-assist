@@ -79,6 +79,8 @@ export const messages = pgTable(
     fileIds: jsonb('file_ids').$type<string[]>().notNull().default([]),
     // What this reply took from the web: how many searches and pages, and the pages it rests on. Null: it did not use the web.
     web: jsonb('web').$type<{ searches: number; fetches: number; sources: { url: string; title: string }[] }>(),
+    // She answered without the web and said this one needed it: the owner is offered the same question searched.
+    webWanted: boolean('web_wanted').notNull().default(false),
     createdAt: createdAt(),
   },
   (t) => [index('messages_conversation_idx').on(t.conversationId, t.createdAt)],

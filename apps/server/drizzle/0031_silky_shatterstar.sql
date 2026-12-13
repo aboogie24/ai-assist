@@ -1,0 +1,1 @@
+ALTER TABLE "messages" ADD COLUMN "web_wanted" boolean DEFAULT false NOT NULL;
