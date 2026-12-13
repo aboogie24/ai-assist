@@ -9,6 +9,7 @@ import { Atlas } from './src/atlas';
 import { COLUMN, GUTTER, MAX_WIDTH, Pane, useEdges, useWide } from './src/layout';
 import { Presence, Stream, useDraft } from './src/screens';
 import { Skills } from './src/skills';
+import { Routines } from './src/routines';
 import { useNudges } from './src/nudges';
 import { forgetSession, refreshWidgets, shareSession } from './src/share';
 import { KEEP, onNotificationTap, startNotifications, stopNotifications, TOKEN_KEY, URL_KEY } from './src/notify';
@@ -198,7 +199,7 @@ function Home({ api, getToken, user, onSignOut }: { api: Client; getToken: () =>
   const voice = useVoice(api, useCallback(() => getTokenRef.current(), []));
   const reload = talk.reload;
   const nudges = useNudges(api, useCallback(() => void reload(), [reload]));
-  const [lens, setLens] = useState<'presence' | 'stream' | 'atlas' | 'skills' | 'tasks'>('presence');
+  const [lens, setLens] = useState<'presence' | 'stream' | 'atlas' | 'skills' | 'routines' | 'tasks'>('presence');
   const tasks = useTasks(api);
   const reloadTasks = tasks.reload;
   // She may have added or finished a task in the reply that just ended, so the list is read again.
@@ -231,9 +232,11 @@ function Home({ api, getToken, user, onSignOut }: { api: Client; getToken: () =>
   );
   const other =
     side === 'stream' ? (
-      <Stream key="stream" talk={talk} draft={draft} beside={wide} onOpenPresence={() => setLens('presence')} onOpenSkills={() => setLens('skills')} onSignOut={onSignOut} />
+      <Stream key="stream" talk={talk} draft={draft} beside={wide} onOpenPresence={() => setLens('presence')} onOpenSkills={() => setLens('skills')} onOpenRoutines={() => setLens('routines')} onSignOut={onSignOut} />
     ) : side === 'skills' ? (
       <Skills key="skills" api={api} onBack={() => setLens('stream')} />
+    ) : side === 'routines' ? (
+      <Routines key="routines" api={api} onBack={() => setLens('stream')} />
     ) : side === 'tasks' ? (
       <Tasks key="tasks" api={api} tasks={tasks} onBack={() => setLens('presence')} />
     ) : (

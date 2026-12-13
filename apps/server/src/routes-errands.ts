@@ -29,6 +29,8 @@ export function errandRoutes(app: FastifyInstance, ctx: Ctx, internalToken: (use
     async offer(input) {
       await db.insert(errands).values({ ...input, status: 'offered' });
     },
+    // Set below, once the queue it needs is defined.
+    start: () => Promise.reject(new Error('errands have not started')),
   };
 
   const mine = async (userId: string, id: string): Promise<ErrandRow> => {
@@ -129,30 +131,36 @@ export function errandRoutes(app: FastifyInstance, ctx: Ctx, internalToken: (use
     for (const abort of live.values()) abort.abort();
   });
 
-  app.post('/errands', async (req): Promise<ErrandStarted> => {
-    const user = await ctx.requireUser(req);
-    const input = ErrandInput.parse(req.body);
+  async function start(userId: string, input: { text: string; conversationId?: string | null; web?: boolean | null; routineId?: string }) {
     if (!ctx.provider) throw new HttpError(503, 'no_model', 'No model is connected yet. Add ANTHROPIC_API_KEY to .env and restart the server.');
-    const open = await db.select({ id: errands.id }).from(errands).where(and(eq(errands.userId, user.id), inArray(errands.status, ['queued', 'running'])));
+    const open = await db.select({ id: errands.id }).from(errands).where(and(eq(errands.userId, userId), inArray(errands.status, ['queued', 'running'])));
     if (open.length >= ERRAND_LIMITS.waiting) throw new HttpError(409, 'too_many', `I am already working through ${open.length} things. Wait for one to finish, or stop one.`);
     // The same filter as any message: before anything is stored or sent to a model.
     const text = redact(input.text);
-    let conversationId = input.conversationId;
+    let conversationId = input.conversationId ?? null;
     if (conversationId) {
-      const [conv] = await db.select().from(conversations).where(and(eq(conversations.id, conversationId), eq(conversations.userId, user.id))).limit(1);
+      const [conv] = await db.select().from(conversations).where(and(eq(conversations.id, conversationId), eq(conversations.userId, userId))).limit(1);
       if (!conv) throw new HttpError(404, 'not_found', 'No such conversation.');
     } else {
-      const [conv] = await db.insert(conversations).values({ userId: user.id, title: text.replace(/\s+/g, ' ').slice(0, 60) }).returning();
+      const [conv] = await db.insert(conversations).values({ userId, title: text.replace(/\s+/g, ' ').slice(0, 60) }).returning();
       conversationId = conv!.id;
     }
     // Stamped a millisecond apart so the two keep their order.
     const now = Date.now();
     const [asked] = await db.insert(messages).values({ conversationId, role: 'user', content: text, createdAt: new Date(now) }).returning();
     const [said] = await db.insert(messages).values({ conversationId, role: 'assistant', content: STARTED_TEXT, createdAt: new Date(now + 1) }).returning();
-    await db.insert(errands).values({ userId: user.id, conversationId, requestMessageId: asked!.id, messageId: said!.id, status: 'queued', webAsked: input.web ?? null });
+    await db.insert(errands).values({ userId, conversationId, requestMessageId: asked!.id, messageId: said!.id, status: 'queued', webAsked: input.web ?? null, routineId: input.routineId ?? null });
     await db.update(conversations).set({ updatedAt: new Date() }).where(eq(conversations.id, conversationId));
     void pump();
-    const [userMessage, message] = await toMessages(db, user.id, [asked!, said!]);
+    return { conversationId, asked: asked!, said: said! };
+  }
+  ctx.errands.start = start;
+
+  app.post('/errands', async (req): Promise<ErrandStarted> => {
+    const user = await ctx.requireUser(req);
+    const input = ErrandInput.parse(req.body);
+    const { conversationId, asked, said } = await start(user.id, input);
+    const [userMessage, message] = await toMessages(db, user.id, [asked, said]);
     return { conversationId, userMessage: userMessage!, message: message! };
   });
 

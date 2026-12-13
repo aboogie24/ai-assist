@@ -3,6 +3,7 @@
 import type { Nudge, ProactivePatch, ProactiveSettings } from '@ai-assist/core';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, errorText } from './api';
+import { RoutinesPanel } from './routines';
 
 const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 const KIND: Record<Nudge['kind'], string> = { brief: 'Brief', review: 'Review', due: 'Due', event: 'Soon', notice: 'Noticed' };
@@ -125,6 +126,7 @@ export function ProactivePanel({ active }: { active: boolean }) {
           <BrowserPush active={active} />
         </div>
       )}
+      <RoutinesPanel active={active} timezone={s?.timezone ?? null} />
     </>
   );
 }

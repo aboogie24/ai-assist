@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Animated, Easing, FlatList, KeyboardAvoidingView, Linking, PanResponder, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View, type NativeScrollEvent, type NativeSyntheticEvent } from 'react-native';
-import type { Errand } from '@ai-assist/core';
+import { routineKind, routineWhen, type Errand, type Routine, type RoutineCadence } from '@ai-assist/core';
 import { Formatted } from './formatted';
 import { useEdges } from './layout';
 import type { NudgeControls } from './nudges';
@@ -103,8 +103,143 @@ const elapsed = (errand: Errand) => {
   return minutes < 1 ? 'under a minute' : `${minutes} min`;
 };
 
+export type When = Pick<Routine, 'cadence' | 'weekday' | 'at'>;
+const CADENCES: { value: RoutineCadence; label: string }[] = [
+  { value: 'daily', label: 'Every day' },
+  { value: 'weekdays', label: 'Weekdays' },
+  { value: 'weekly', label: 'Weekly' },
+];
+const DAY_LETTERS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+export const isClock = (text: string) => /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(text);
+
+/** How often and at what time. The time is typed as 24-hour HH:MM; `onChange` is given it only once it reads as one. */
+export function WhenPicker({ value, onChange, disabled = false }: { value: When; onChange: (next: When) => void; disabled?: boolean }) {
+  const [typed, setTyped] = useState(value.at);
+  return (
+    <View style={{ gap: 6 }}>
+      <View style={[s.actionRow, { flexWrap: 'wrap' }]}>
+        {CADENCES.map((k) => (
+          <Pressable key={k.value} style={[s.ghost, value.cadence === k.value && s.ghostOn, disabled && s.dim]} disabled={disabled} onPress={() => onChange({ ...value, cadence: k.value, weekday: k.value === 'weekly' ? (value.weekday ?? 1) : null })} accessibilityRole="radio" accessibilityState={{ checked: value.cadence === k.value }}>
+            <Text style={[s.ghostText, value.cadence === k.value && s.ghostOnText]}>{k.label}</Text>
+          </Pressable>
+        ))}
+      </View>
+      {value.cadence === 'weekly' ? (
+        <View style={[s.actionRow, { flexWrap: 'wrap', gap: 6 }]}>
+          {DAY_LETTERS.map((d, i) => (
+            <Pressable key={d} style={[s.ghost, { paddingHorizontal: 9 }, value.weekday === i && s.ghostOn, disabled && s.dim]} disabled={disabled} onPress={() => onChange({ ...value, weekday: i })} accessibilityRole="radio" accessibilityState={{ checked: value.weekday === i }}>
+              <Text style={[s.ghostText, value.weekday === i && s.ghostOnText]}>{d}</Text>
+            </Pressable>
+          ))}
+        </View>
+      ) : null}
+      <View style={s.actionRow}>
+        <Text style={s.actionLabel}>At</Text>
+        <TextInput
+          style={[s.clock, !isClock(typed) && { borderColor: c.clay }]}
+          value={typed}
+          editable={!disabled}
+          onChangeText={(t) => {
+            setTyped(t);
+            if (isClock(t)) onChange({ ...value, at: t });
+          }}
+          placeholder="08:00"
+          placeholderTextColor={c.muted}
+          keyboardType="numbers-and-punctuation"
+          maxLength={5}
+          accessibilityLabel="Time, as 24-hour hours and minutes"
+        />
+        <Text style={s.actionLabel}>{isClock(typed) ? '24-hour time' : 'Write it like 08:00 or 17:30'}</Text>
+      </View>
+    </View>
+  );
+}
+
+/** The card on a reply that offered a routine: nothing is kept until Save. */
+function RoutineCard({ routine, busy, onSave, onJustOnce }: { routine: Routine; busy: boolean; onSave: (when: When) => Promise<void>; onJustOnce: () => void }) {
+  const [working, setWorking] = useState(false);
+  const [editing, setEditing] = useState(false);
+  const [when, setWhen] = useState<When>({ cadence: routine.cadence, weekday: routine.weekday, at: routine.at });
+  if (routine.status === 'saved')
+    return (
+      <View style={[s.action, { borderColor: c.line }]} accessibilityLabel="A routine">
+        <Text style={s.actionTitle}>{routine.text}</Text>
+        <Text style={s.actionLabel}>
+          Routine · {routineWhen(routine)} · {routineKind(routine.web)}
+        </Text>
+      </View>
+    );
+  return (
+    <View style={s.action} accessibilityLabel="A routine she offered">
+      <Text style={s.actionTitle}>{routine.text}</Text>
+      <Text style={s.actionLabel}>
+        {routineWhen(when)} · {routineKind(routine.web)}. Each run is an errand: I change nothing, private memories stay out, and I notify you when it is done.
+      </Text>
+      {editing ? <WhenPicker value={when} onChange={setWhen} disabled={working} /> : null}
+      <View style={[s.actionRow, { flexWrap: 'wrap' }]}>
+        <Pressable
+          style={[s.chipGold, (working || busy) && s.dim]}
+          disabled={working || busy}
+          onPress={() => {
+            setWorking(true);
+            void onSave(when).finally(() => setWorking(false));
+          }}
+          accessibilityRole="button"
+        >
+          <Text style={s.chipGoldText}>{working ? 'Saving…' : 'Save routine'}</Text>
+        </Pressable>
+        {!editing ? (
+          <Pressable style={[s.ghost, (working || busy) && s.dim]} disabled={working || busy} onPress={() => setEditing(true)} accessibilityRole="button">
+            <Text style={s.ghostText}>Change time</Text>
+          </Pressable>
+        ) : null}
+        <Pressable style={[s.ghost, (working || busy) && s.dim]} disabled={working || busy} onPress={onJustOnce} accessibilityRole="button">
+          <Text style={s.ghostText}>Just once now</Text>
+        </Pressable>
+      </View>
+    </View>
+  );
+}
+
+/** On a finished errand: make it a routine. */
+function RepeatErrand({ errand, onRepeat }: { errand: Errand; onRepeat: (when: When) => Promise<void> }) {
+  const [open, setOpen] = useState(false);
+  const [working, setWorking] = useState(false);
+  const [when, setWhen] = useState<When>({ cadence: 'weekdays', weekday: null, at: '08:00' });
+  if (errand.routineId) return <Text style={s.actionLabel}>This is part of a routine.</Text>;
+  if (!open)
+    return (
+      <View style={s.actionRow}>
+        <Pressable style={s.ghost} onPress={() => setOpen(true)} accessibilityRole="button">
+          <Text style={s.ghostText}>Repeat this</Text>
+        </Pressable>
+      </View>
+    );
+  return (
+    <>
+      <WhenPicker value={when} onChange={setWhen} disabled={working} />
+      <View style={s.actionRow}>
+        <Pressable
+          style={[s.chipGold, working && s.dim]}
+          disabled={working}
+          onPress={() => {
+            setWorking(true);
+            void onRepeat(when).finally(() => setWorking(false));
+          }}
+          accessibilityRole="button"
+        >
+          <Text style={s.chipGoldText}>{working ? 'Saving…' : 'Save'}</Text>
+        </Pressable>
+        <Pressable style={[s.ghost, working && s.dim]} disabled={working} onPress={() => setOpen(false)} accessibilityRole="button">
+          <Text style={s.ghostText}>Cancel</Text>
+        </Pressable>
+      </View>
+    </>
+  );
+}
+
 /** The card on a reply that offered or started an errand: accept it, watch what she does, stop it. */
-function ErrandCard({ errand, busy, onStart, onStop, onAnswerNow }: { errand: Errand; busy: boolean; onStart: () => Promise<void>; onStop: () => Promise<void>; onAnswerNow: () => void }) {
+function ErrandCard({ errand, busy, onStart, onStop, onAnswerNow, onRepeat }: { errand: Errand; busy: boolean; onStart: () => Promise<void>; onStop: () => Promise<void>; onAnswerNow: () => void; onRepeat: (when: When) => Promise<void> }) {
   const [working, setWorking] = useState(false);
   const act = (work: () => Promise<void>) => {
     setWorking(true);
@@ -143,6 +278,7 @@ function ErrandCard({ errand, busy, onStart, onStop, onAnswerNow }: { errand: Er
       {live ? steps.map((step, i) => <Text key={step.at + step.text} style={[s.actionLabel, i === steps.length - 1 && { color: c.text }]}>{step.text}</Text>) : null}
       {errand.status === 'queued' ? <Text style={s.actionLabel}>This starts in a moment, or after the errand that is running now. They go one at a time.</Text> : null}
       {errand.status === 'done' ? <Text style={s.actionLabel}>The result is the next reply from me below.</Text> : null}
+      {errand.status === 'done' ? <RepeatErrand errand={errand} onRepeat={onRepeat} /> : null}
       {errand.status === 'failed' ? <Text style={s.actionLabel}>{errand.problem ?? 'Something went wrong while I was working on this.'}</Text> : null}
       {errand.status === 'stopped' ? <Text style={s.actionLabel}>You stopped this. Ask again whenever you want it.</Text> : null}
     </View>
@@ -238,7 +374,7 @@ function ActionCard({ action, onDecide, locked = false }: { action: MessageRow['
   );
 }
 
-function ReplyExtras({ row, busy, canRetry, errands, onAllowPrivate, onAllowTopic, onDecide }: { row: MessageRow; busy: boolean; canRetry: boolean; errands?: Pick<Talk, 'errandAct' | 'answerNow'>; onAllowPrivate: (row: MessageRow) => void; onAllowTopic: (row: MessageRow, topic: { id: string; name: string }) => void; onDecide: (actionId: string, confirm: boolean) => Promise<void> }) {
+function ReplyExtras({ row, busy, canRetry, errands, onAllowPrivate, onAllowTopic, onDecide }: { row: MessageRow; busy: boolean; canRetry: boolean; errands?: Pick<Talk, 'errandAct' | 'answerNow' | 'saveRoutine' | 'repeatErrand'>; onAllowPrivate: (row: MessageRow) => void; onAllowTopic: (row: MessageRow, topic: { id: string; name: string }) => void; onDecide: (actionId: string, confirm: boolean) => Promise<void> }) {
   // With two or more waiting, one press decides them all, one after another. Sending mail keeps its own button.
   const [run, setRun] = useState<{ at: number; of: number } | null>(null);
   const waiting = row.actions.filter((a) => a.status === 'proposed' && a.kind !== 'send_email' && a.kind !== 'unknown');
@@ -271,7 +407,8 @@ function ReplyExtras({ row, busy, canRetry, errands, onAllowPrivate, onAllowTopi
       {row.actions.map((a) => (
         <ActionCard key={a.id + a.status} action={a} locked={Boolean(run)} onDecide={(confirm) => void onDecide(a.id, confirm)} />
       ))}
-      {row.errand && errands ? <ErrandCard errand={row.errand} busy={busy} onStart={() => errands.errandAct(row.errand!.id, 'start')} onStop={() => errands.errandAct(row.errand!.id, 'stop')} onAnswerNow={() => void errands.answerNow(row)} /> : null}
+      {row.errand && errands ? <ErrandCard errand={row.errand} busy={busy} onStart={() => errands.errandAct(row.errand!.id, 'start')} onStop={() => errands.errandAct(row.errand!.id, 'stop')} onAnswerNow={() => void errands.answerNow(row)} onRepeat={(when) => errands.repeatErrand(row.errand!, when)} /> : null}
+      {row.routine && errands ? <RoutineCard routine={row.routine} busy={busy} onSave={(when) => errands.saveRoutine(row.routine!.id, when)} onJustOnce={() => void errands.answerNow(row)} /> : null}
       {row.error ? <Text style={s.error}>{row.error}</Text> : null}
       {row.model && !row.pending ? (
         <Text style={s.meta}>
@@ -400,6 +537,8 @@ export function Presence({ talk, draft, beside = false, dayOpen = false, voice, 
             canRetry
             errands={{
               errandAct: talk.errandAct,
+              saveRoutine: talk.saveRoutine,
+              repeatErrand: talk.repeatErrand,
               answerNow: (row) => {
                 const key = talk.answerNow(row);
                 if (key) setReplyKey(key);
@@ -503,7 +642,7 @@ export function Presence({ talk, draft, beside = false, dayOpen = false, voice, 
 }
 
 /** Stream: the day as a timeline, with the composer talking into now. */
-export function Stream({ talk, draft, beside = false, onOpenPresence, onOpenSkills, onSignOut }: { talk: Talk; draft: Draft; /** Presence is open in a pane beside this one: the way back to it and the composer are there. */ beside?: boolean; onOpenPresence: () => void; onOpenSkills: () => void; onSignOut: () => void }) {
+export function Stream({ talk, draft, beside = false, onOpenPresence, onOpenSkills, onOpenRoutines, onSignOut }: { talk: Talk; draft: Draft; /** Presence is open in a pane beside this one: the way back to it and the composer are there. */ beside?: boolean; onOpenPresence: () => void; onOpenSkills: () => void; onOpenRoutines: () => void; onSignOut: () => void }) {
   const list = useRef<FlatList<Row>>(null);
   const edges = useEdges();
   // The list follows what is newest only while the reader is at the end of it. Someone reading further back stays
@@ -534,6 +673,9 @@ export function Stream({ talk, draft, beside = false, onOpenPresence, onOpenSkil
         <Text style={s.barTitle} numberOfLines={1}>
           Your day
         </Text>
+        <Pressable onPress={onOpenRoutines} style={s.ghost} accessibilityRole="button" accessibilityHint="What I do again and again at a set time">
+          <Text style={s.ghostText}>Routines</Text>
+        </Pressable>
         <Pressable onPress={onOpenSkills} style={s.ghost} accessibilityRole="button" accessibilityHint="Your skills: switch them on and off, export and import">
           <Text style={s.ghostText}>Skills</Text>
         </Pressable>
@@ -700,6 +842,7 @@ const s = StyleSheet.create({
   ghost: { borderColor: c.line, borderWidth: 1, borderRadius: 999, paddingVertical: 6, paddingHorizontal: 12 },
   ghostText: { color: c.muted, fontSize: 13 },
   ghostOn: { backgroundColor: c.text, borderColor: c.text },
+  clock: { backgroundColor: c.panel2, borderColor: c.line, borderWidth: 1, borderRadius: 10, paddingVertical: 6, paddingHorizontal: 10, color: c.text, fontSize: 15, minWidth: 68, textAlign: 'center' },
   ghostOnText: { color: '#111', fontWeight: '600' },
   sendOff: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 14, paddingTop: 8, borderTopColor: c.line, borderTopWidth: 1 },
   earlier: { alignSelf: 'center', borderColor: c.line, borderWidth: 1, borderRadius: 999, paddingVertical: 6, paddingHorizontal: 14, marginBottom: 6 },

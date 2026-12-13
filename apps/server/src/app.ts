@@ -27,6 +27,7 @@ import { createGoogle, createMockGoogle } from './google.ts';
 import { atlasRoutes } from './routes-atlas.ts';
 import { proactiveRoutes } from './routes-proactive.ts';
 import { errandRoutes } from './routes-errands.ts';
+import { routineRoutes } from './routes-routines.ts';
 import { chatRoutes } from './routes-chat.ts';
 import { connectorRoutes } from './routes-connectors.ts';
 import { importRoutes } from './routes-import.ts';
@@ -275,6 +276,7 @@ export async function buildApp({ db, sql, env }: { db: Db; sql: Sql; env: Env })
   taskRoutes(app, ctx);
   proactiveRoutes(app, { ...ctx, internalToken });
   errandRoutes(app, ctx, internalToken);
+  routineRoutes(app, ctx);
   pushRoutes(app, ctx);
   actionRoutes(app, ctx);
   backupRoutes(app, ctx);
