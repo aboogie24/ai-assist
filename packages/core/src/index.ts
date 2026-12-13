@@ -190,9 +190,31 @@ export const Action = z.object({
   error: z.string().nullable(),
   /** What an outside tool answered when it ran. */
   result: z.string().nullable().default(null),
+  /** What "stop asking" would cover, in words: "Add cards to Home › To do". Null when this must always be asked. */
+  standing: z.string().nullable().default(null),
+  /** True when she did it without a card, under a standing permission. */
+  auto: z.boolean().default(false),
+  /** The standing permission it ran under or created, while that still exists. */
+  allowanceId: z.string().nullable().default(null),
   createdAt: z.string(),
 });
 export type Action = z.infer<typeof Action>;
+
+/** A standing permission: one narrow kind of change she may make without asking first. */
+export const Allowance = z.object({
+  id: z.string(),
+  kind: z.string(),
+  /** What it covers, in words: "Add cards to Home › To do". */
+  label: z.string(),
+  uses: z.number(),
+  lastUsedAt: z.string().nullable(),
+  createdAt: z.string(),
+  /** When it lapses if it is not used again. */
+  lapsesAt: z.string(),
+});
+export type Allowance = z.infer<typeof Allowance>;
+/** At most this many; one unused for `idleDays` lapses; at most `perReply` changes without asking in one reply. */
+export const ALLOWANCE_LIMITS = { count: 30, idleDays: 90, perReply: 5 } as const;
 
 /** What a reply took from the web. */
 export const WebUse = z.object({
@@ -1245,7 +1267,10 @@ export function createClient(opts: ClientOptions) {
     /** Starts Google sign-in for Calendar or Gmail. Send the browser to the returned address. */
     /** `write` asks Google for permission to change things too; it also upgrades a connection that is read-only. */
     startGoogle: (kind: 'gcal' | 'gmail', write = false) => call(z.object({ url: z.string() }), 'POST', '/connectors/google/start', { kind, write }),
-    confirmAction: (id: string) => call(Action, 'POST', `/actions/${id}/confirm`),
+    /** `always` also stops her asking for this kind of change, when the action says it can (`standing`). */
+    confirmAction: (id: string, always = false) => call(Action, 'POST', `/actions/${id}/confirm`, always ? { always: true } : undefined),
+    allowances: () => call(z.array(Allowance), 'GET', '/allowances'),
+    deleteAllowance: (id: string) => call(z.object({ ok: z.boolean() }), 'DELETE', `/allowances/${id}`),
     cancelAction: (id: string) => call(Action, 'POST', `/actions/${id}/cancel`),
     trelloBoards: (id: string) => call(z.array(TrelloBoardChoice), 'GET', `/connectors/${id}/boards`),
     items: (q?: string) => call(z.array(ItemInfo), 'GET', `/items${q ? `?q=${encodeURIComponent(q)}` : ''}`),

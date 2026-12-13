@@ -215,6 +215,7 @@ export async function buildApp({ db, sql, env }: { db: Db; sql: Sql; env: Env })
     skills: null,
     tasks: null,
     errands: null,
+    doer: null,
     // Always there, even with no server named: the owner can add one under Me → Connections.
     mcp: env.mcpMode === 'mock' ? createMockMcp() : createMcp(named.servers, parseTokens(env.mcpTokens)),
     push,

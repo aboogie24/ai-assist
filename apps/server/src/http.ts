@@ -1,7 +1,7 @@
 import type { Provider } from '@ai-assist/router';
 import type { FastifyRequest } from 'fastify';
 import type { Db, Sql } from './db/index.ts';
-import type { messages, users } from './db/schema.ts';
+import type { actions, messages, users } from './db/schema.ts';
 import type { Env } from './env.ts';
 import type { createTrello } from './connectors.ts';
 import type { GoogleClient } from './google.ts';
@@ -44,6 +44,8 @@ export interface ReplyTools {
   onTool(call: { name: string; input: unknown }): Promise<ToolAnswer>;
   /** The change she asked for, if any, to be put in front of the owner. */
   proposed(): ToolPayload | null;
+  /** Whether that change is one the tool's server marks as destroying something. True when it does not say. */
+  proposedDestructive(): boolean;
   /** Every call, in order, for the ledger. */
   log(): { server: string; tool: string; ran: boolean }[];
   /** True once a tool has run on a server the owner marked private, so the reply holds what it returned. */
@@ -53,7 +55,7 @@ export interface ReplyTools {
 /** Outside (MCP) tools. Set up by the MCP module. */
 export interface Tools {
   /** Null when no tool is switched on, or none may be used in this reply. */
-  forReply(userId: string, opts: { privateIncluded: boolean; onStep?: (step: { server: string; tool: string; asks: boolean }) => void; maxCalls?: number }): Promise<ReplyTools | null>;
+  forReply(userId: string, opts: { privateIncluded: boolean; onStep?: (step: { server: string; tool: string; asks: boolean }) => void; maxCalls?: number; /** Tools, as server__tool, the owner said need no asking: still put on a card, but run as the reply ends. */ noAsk?: ReadonlySet<string> }): Promise<ReplyTools | null>;
   /** One line per server with a tool switched on, naming its tools: "travel: search_flights, search_hotels". For routing. Never throws. */
   summary(userId: string): Promise<string[]>;
   /** Runs a confirmed change. Called only from the confirm route. Throws a SourceError when it cannot or the tool reports failure. */
@@ -145,6 +147,14 @@ export interface Errands {
   start(userId: string, input: { text: string; conversationId?: string | null; web?: boolean | null; routineId?: string }): Promise<{ conversationId: string; asked: typeof messages.$inferSelect; said: typeof messages.$inferSelect }>;
 }
 
+/** Carrying out what she proposed. Set up by the actions module; nothing else changes anything outside this server. */
+export interface Doer {
+  /** Runs a proposed action and returns it as it ended, done or failed. Null when it was no longer waiting. Never throws. */
+  run(user: UserRow, row: typeof actions.$inferSelect, under?: { allowanceId: string }): Promise<typeof actions.$inferSelect | null>;
+  /** The owner's standing permissions still in force, as "kind|scope" to the permission's id. */
+  standing(userId: string): Promise<Map<string, string>>;
+}
+
 /** What every route module gets. */
 export interface Ctx {
   db: Db;
@@ -173,6 +183,7 @@ export interface Ctx {
   tasks: Tasks | null;
   /** Null until the errands module has started. */
   errands: Errands | null;
+  doer: Doer | null;
   push: PushSender;
   /** Null when push to phones is not set up (no Apple key in the settings). */
   apns: ApnsSender | null;

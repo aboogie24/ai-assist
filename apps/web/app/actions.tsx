@@ -1,7 +1,7 @@
 'use client';
 
-import type { Action } from '@ai-assist/core';
-import { useState } from 'react';
+import type { Action, Allowance } from '@ai-assist/core';
+import { useEffect, useState } from 'react';
 import { api, errorText } from './api';
 
 const TITLE: Record<Action['kind'], string> = { create_event: 'Add to your calendar', update_event: 'Change a calendar event', create_card: 'Add a Trello card', update_card: 'Change a Trello card', update_email: 'File an email', draft_email: 'Save an email draft', send_email: 'Send an email', use_tool: 'Run an outside tool', save_skill: 'Save a skill', unknown: 'Something I proposed' };
@@ -69,11 +69,11 @@ export function ActionCard({ action, onChange, locked = false }: { action: Actio
   const [working, setWorking] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  async function decide(confirm: boolean) {
+  async function decide(confirm: boolean, always = false) {
     setWorking(true);
     setError(null);
     try {
-      onChange(await (confirm ? api.confirmAction(action.id) : api.cancelAction(action.id)));
+      onChange(await (confirm ? api.confirmAction(action.id, always) : api.cancelAction(action.id)));
     } catch (err) {
       setError(errorText(err));
     } finally {
@@ -101,12 +101,26 @@ export function ActionCard({ action, onChange, locked = false }: { action: Actio
 
   const sending = action.kind === 'send_email' || (action.kind === 'update_email' && action.payload.trash === true) || (action.kind === 'update_card' && action.payload.archive === true);
   const sends = action.kind === 'send_email';
+  // Taking the standing permission back: she asks again from the next time on. What was done stays done.
+  async function askAgain() {
+    if (!action.allowanceId) return;
+    setWorking(true);
+    setError(null);
+    try {
+      await api.deleteAllowance(action.allowanceId);
+      onChange({ ...action, allowanceId: null });
+    } catch (err) {
+      setError(errorText(err));
+    } finally {
+      setWorking(false);
+    }
+  }
   return (
     <div className={`action ${action.status}${sending ? ' sending' : ''}`} role="group" aria-label={TITLE[action.kind]}>
       <div className="action-head">
         <strong>{TITLE[action.kind]}</strong>
         {action.status === 'proposed' && <span className="tag">Not done yet</span>}
-        {action.status === 'done' && <span className="tag ok">Done</span>}
+        {action.status === 'done' && <span className="tag ok">{action.auto ? 'Done without asking' : 'Done'}</span>}
         {action.status === 'cancelled' && <span className="tag">Cancelled</span>}
         {action.status === 'failed' && <span className="tag private">Did not go through</span>}
         {action.status === 'running' && <span className="tag">Working…</span>}
@@ -131,8 +145,14 @@ export function ActionCard({ action, onChange, locked = false }: { action: Actio
             <button type="button" className="chip" disabled={working || locked} onClick={() => void decide(false)}>
               Cancel
             </button>
+            {action.standing && (
+              <button type="button" className="chip" disabled={working || locked} onClick={() => void decide(true, true)}>
+                {CONFIRM[action.kind]}, and stop asking
+              </button>
+            )}
             <span className="hint">To change it, tell me what to change.</span>
           </div>
+          {action.standing && <p className="hint">“Stop asking” covers only this: {action.standing}. You can take it back under Me, in On her own.</p>}
         </>
       )}
       {action.status === 'done' && (
@@ -145,6 +165,15 @@ export function ActionCard({ action, onChange, locked = false }: { action: Actio
           )}
         </p>
       )}
+      {action.status === 'done' && action.allowanceId && (
+        <div className="chips">
+          <span className="hint">{action.auto ? 'You said I need not ask for this' : 'I will not ask for this again'}{action.standing ? `: ${action.standing}.` : '.'}</span>
+          <button type="button" className="chip" disabled={working} onClick={() => void askAgain()}>
+            Ask me next time
+          </button>
+        </div>
+      )}
+      {action.status === 'done' && action.auto && !action.allowanceId && <p className="hint">I will ask next time.</p>}
       {action.status === 'done' && action.result && <pre className="action-result">{action.result}</pre>}
       {(action.status === 'failed' || action.status === 'cancelled') && action.error && <p className="hint">{action.error}</p>}
       {error && <p className="error" role="alert">{error}</p>}
@@ -201,6 +230,63 @@ export function ActionCards({ actions, onChange }: { actions: Action[]; onChange
       {actions.map((action) => (
         <ActionCard key={action.id} action={action} onChange={onChange} locked={Boolean(run)} />
       ))}
+    </>
+  );
+}
+
+
+const day = (iso: string) => new Date(iso).toLocaleDateString([], { month: 'short', day: 'numeric' });
+
+/** Me → On her own: what she may do without asking, each one given from a card, and a way to take it back. */
+export function AllowancesPanel({ active }: { active: boolean }) {
+  const [list, setList] = useState<Allowance[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!active) return;
+    api.allowances().then(setList, (err) => setError(errorText(err)));
+  }, [active]);
+
+  function remove(a: Allowance) {
+    setBusy(a.id);
+    setError(null);
+    api.deleteAllowance(a.id).then(() => setList((all) => (all ?? []).filter((x) => x.id !== a.id)), (err) => setError(errorText(err))).finally(() => setBusy(null));
+  }
+
+  return (
+    <>
+      <h2>Without asking</h2>
+      <p className="hint">
+        What I may do straight away when you ask, with no card to confirm. Each one comes from a card where you pressed “and stop asking”, and covers only what it says. I always ask before sending mail, moving anything to Trash, archiving a
+        card, saving a skill, or running a tool that can destroy something. None of this applies to errands, routines, briefs or replies that read the web. One I have not used for 90 days lapses.
+      </p>
+      {error && <p className="error" role="alert">{error}</p>}
+      <div className="card routines">
+        {list === null ? (
+          <p className="hint">…</p>
+        ) : list.length === 0 ? (
+          <p className="hint">Nothing yet: I ask before every change.</p>
+        ) : (
+          <ul className="routine-list">
+            {list.map((a) => (
+              <li key={a.id}>
+                <div className="routine-main">
+                  <strong>{a.label}</strong>
+                  <span className="hint">
+                    {a.uses === 0 ? 'Not used yet' : `Used ${a.uses} ${a.uses === 1 ? 'time' : 'times'}${a.lastUsedAt ? `, last on ${day(a.lastUsedAt)}` : ''}`} · lapses {day(a.lapsesAt)} if unused
+                  </span>
+                </div>
+                <div className="chips">
+                  <button type="button" className="chip" disabled={busy === a.id} onClick={() => remove(a)}>
+                    Ask me again
+                  </button>
+                </div>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
     </>
   );
 }

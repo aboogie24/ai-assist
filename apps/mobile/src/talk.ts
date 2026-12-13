@@ -183,10 +183,23 @@ export function useTalk(api: Client) {
 
   /** Confirms or cancels something she proposed. Confirming is the only thing that makes it happen. */
   const decide = useCallback(
-    async (rowKey: string, actionId: string, confirm: boolean) => {
+    async (rowKey: string, actionId: string, confirm: boolean, always = false) => {
       try {
-        const next = await (confirm ? api.confirmAction(actionId) : api.cancelAction(actionId));
+        const next = await (confirm ? api.confirmAction(actionId, always) : api.cancelAction(actionId));
         patch(rowKey, (r) => ({ ...r, actions: r.actions.map((a) => (a.id === next.id ? next : a)) }));
+      } catch (err) {
+        setError(errorText(err));
+      }
+    },
+    [api, patch],
+  );
+
+  /** Takes back the standing permission an action ran under or made: she asks again from the next time on. */
+  const askAgain = useCallback(
+    async (rowKey: string, actionId: string, allowanceId: string) => {
+      try {
+        await api.deleteAllowance(allowanceId);
+        patch(rowKey, (r) => ({ ...r, actions: r.actions.map((a) => (a.id === actionId ? { ...a, allowanceId: null } : a)) }));
       } catch (err) {
         setError(errorText(err));
       }
@@ -318,6 +331,6 @@ export function useTalk(api: Client) {
     [busy, run],
   );
 
-  return { rows, hasMore, loaded, busy, error, scope, setScope, say, sendOff, errandAct, answerNow, saveRoutine, repeatErrand, allowPrivate, allowTopic, decide, loadEarlier, reload: load };
+  return { rows, hasMore, loaded, busy, error, scope, setScope, say, sendOff, errandAct, answerNow, saveRoutine, repeatErrand, allowPrivate, allowTopic, decide, askAgain, loadEarlier, reload: load };
 }
 export type Talk = ReturnType<typeof useTalk>;

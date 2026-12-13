@@ -451,7 +451,29 @@ export const errands = pgTable(
   (t) => [index('errands_user_status').on(t.userId, t.status)],
 );
 
-// Something she proposed to do in the outside world. It does nothing until the owner confirms it.
+// A standing permission: one narrow kind of change the owner said she may make without asking first.
+// Made only from a card they confirmed, and never for anything that cannot be taken back.
+export const allowances = pgTable(
+  'allowances',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    kind: text('kind').notNull(),
+    // What exactly is covered, as a key: one Trello list, one outside tool, the calendar.
+    scope: text('scope').notNull(),
+    // The same in words, as it was shown on the button.
+    label: text('label').notNull(),
+    uses: integer('uses').notNull().default(0),
+    lastUsedAt: timestamp('last_used_at', { withTimezone: true }),
+    createdAt: createdAt(),
+  },
+  (t) => [uniqueIndex('allowances_user_scope').on(t.userId, t.kind, t.scope)],
+);
+
+// Something she proposed to do in the outside world. It does nothing until the owner confirms it,
+// unless a standing permission of theirs covers it.
 export const actions = pgTable(
   'actions',
   {
@@ -474,6 +496,13 @@ export const actions = pgTable(
     // What an outside tool answered when it was run, cut to a length worth keeping.
     result: text('result'),
     error: text('error'),
+    // What a standing permission for this would cover, worked out when it was proposed. Null: it must always be asked.
+    scope: text('scope'),
+    scopeLabel: text('scope_label'),
+    // True when it ran without a card, under a standing permission.
+    auto: boolean('auto').notNull().default(false),
+    // The standing permission it ran under, or that confirming it created.
+    allowanceId: uuid('allowance_id').references(() => allowances.id, { onDelete: 'set null' }),
     createdAt: createdAt(),
     decidedAt: timestamp('decided_at', { withTimezone: true }),
   },

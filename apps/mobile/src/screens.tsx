@@ -300,7 +300,7 @@ const ACTION_CONFIRM = { create_event: 'Add event', update_event: 'Change event'
 const ACTION_STATE = { proposed: 'Not done yet', running: 'Working…', done: 'Done', cancelled: 'Cancelled', failed: 'Did not go through' } as const;
 
 /** Something she proposed, with exactly what it will do. Nothing has happened until Confirm is pressed. */
-function ActionCard({ action, onDecide, locked = false }: { action: MessageRow['actions'][number]; onDecide: (confirm: boolean) => void; locked?: boolean }) {
+function ActionCard({ action, onDecide, onAskAgain, locked = false }: { action: MessageRow['actions'][number]; onDecide: (confirm: boolean, always?: boolean) => void; onAskAgain?: (allowanceId: string) => void; locked?: boolean }) {
   const [working, setWorking] = useState(false);
   const p = action.payload;
   const str = (v: unknown) => (typeof v === 'string' ? v : '');
@@ -333,7 +333,7 @@ function ActionCard({ action, onDecide, locked = false }: { action: MessageRow['
   return (
     <View style={[s.action, sending && action.status === 'proposed' && { borderColor: c.clay }, action.status !== 'proposed' && { borderColor: c.line }]} accessibilityLabel={ACTION_TITLE[action.kind]}>
       <Text style={s.actionTitle}>
-        {ACTION_TITLE[action.kind]} <Text style={s.meta}> {ACTION_STATE[action.status]}</Text>
+        {ACTION_TITLE[action.kind]} <Text style={s.meta}> {action.status === 'done' && action.auto ? 'Done without asking' : ACTION_STATE[action.status]}</Text>
       </Text>
       {[...lines, ['Goes to', action.target] as [string, string]]
         .filter(([, v]) => v)
@@ -362,8 +362,38 @@ function ActionCard({ action, onDecide, locked = false }: { action: MessageRow['
               <Text style={s.ghostText}>Cancel</Text>
             </Pressable>
           </View>
+          {action.standing ? (
+            <>
+              <Pressable
+                style={[s.ghost, { alignSelf: 'flex-start' }, (working || locked) && s.dim]}
+                disabled={working || locked}
+                accessibilityRole="button"
+                onPress={() => {
+                  setWorking(true);
+                  onDecide(true, true);
+                }}
+              >
+                <Text style={s.ghostText}>{ACTION_CONFIRM[action.kind]}, and stop asking</Text>
+              </Pressable>
+              <Text style={s.actionLabel}>“Stop asking” covers only this: {action.standing}. You can take it back under Routines.</Text>
+            </>
+          ) : null}
         </>
       ) : null}
+      {action.status === 'done' && action.allowanceId ? (
+        <>
+          <Text style={s.actionLabel}>
+            {action.auto ? 'You said I need not ask for this' : 'I will not ask for this again'}
+            {action.standing ? `: ${action.standing}.` : '.'}
+          </Text>
+          {onAskAgain ? (
+            <Pressable style={[s.ghost, { alignSelf: 'flex-start' }]} accessibilityRole="button" onPress={() => onAskAgain(action.allowanceId!)}>
+              <Text style={s.ghostText}>Ask me next time</Text>
+            </Pressable>
+          ) : null}
+        </>
+      ) : null}
+      {action.status === 'done' && action.auto && !action.allowanceId ? <Text style={s.actionLabel}>I will ask next time.</Text> : null}
       {action.status === 'done' && action.resultUrl ? (
         <Text style={[s.actionLine, { color: c.lapis }]} accessibilityRole="link" onPress={() => void Linking.openURL(action.resultUrl!)}>
           Open it
@@ -374,7 +404,7 @@ function ActionCard({ action, onDecide, locked = false }: { action: MessageRow['
   );
 }
 
-function ReplyExtras({ row, busy, canRetry, errands, onAllowPrivate, onAllowTopic, onDecide }: { row: MessageRow; busy: boolean; canRetry: boolean; errands?: Pick<Talk, 'errandAct' | 'answerNow' | 'saveRoutine' | 'repeatErrand'>; onAllowPrivate: (row: MessageRow) => void; onAllowTopic: (row: MessageRow, topic: { id: string; name: string }) => void; onDecide: (actionId: string, confirm: boolean) => Promise<void> }) {
+function ReplyExtras({ row, busy, canRetry, errands, onAskAgain, onAllowPrivate, onAllowTopic, onDecide }: { row: MessageRow; busy: boolean; canRetry: boolean; errands?: Pick<Talk, 'errandAct' | 'answerNow' | 'saveRoutine' | 'repeatErrand'>; onAskAgain?: (actionId: string, allowanceId: string) => void; onAllowPrivate: (row: MessageRow) => void; onAllowTopic: (row: MessageRow, topic: { id: string; name: string }) => void; onDecide: (actionId: string, confirm: boolean, always?: boolean) => Promise<void> }) {
   // With two or more waiting, one press decides them all, one after another. Sending mail keeps its own button.
   const [run, setRun] = useState<{ at: number; of: number } | null>(null);
   const waiting = row.actions.filter((a) => a.status === 'proposed' && a.kind !== 'send_email' && a.kind !== 'unknown');
@@ -405,7 +435,7 @@ function ReplyExtras({ row, busy, canRetry, errands, onAllowPrivate, onAllowTopi
         </View>
       ) : null}
       {row.actions.map((a) => (
-        <ActionCard key={a.id + a.status} action={a} locked={Boolean(run)} onDecide={(confirm) => void onDecide(a.id, confirm)} />
+        <ActionCard key={a.id + a.status} action={a} locked={Boolean(run)} onDecide={(confirm, always) => void onDecide(a.id, confirm, always)} onAskAgain={onAskAgain ? (allowanceId) => onAskAgain(a.id, allowanceId) : undefined} />
       ))}
       {row.errand && errands ? <ErrandCard errand={row.errand} busy={busy} onStart={() => errands.errandAct(row.errand!.id, 'start')} onStop={() => errands.errandAct(row.errand!.id, 'stop')} onAnswerNow={() => void errands.answerNow(row)} onRepeat={(when) => errands.repeatErrand(row.errand!, when)} /> : null}
       {row.routine && errands ? <RoutineCard routine={row.routine} busy={busy} onSave={(when) => errands.saveRoutine(row.routine!.id, when)} onJustOnce={() => void errands.answerNow(row)} /> : null}
@@ -545,7 +575,8 @@ export function Presence({ talk, draft, beside = false, dayOpen = false, voice, 
                 return key;
               },
             }}
-            onDecide={(id, confirm) => talk.decide(reply.key, id, confirm)}
+            onDecide={(id, confirm, always) => talk.decide(reply.key, id, confirm, always)}
+            onAskAgain={(id, allowanceId) => void talk.askAgain(reply.key, id, allowanceId)}
             onAllowPrivate={(row) => {
               const key = talk.allowPrivate(row);
               if (key) setReplyKey(key);
@@ -745,7 +776,7 @@ export function Stream({ talk, draft, beside = false, onOpenPresence, onOpenSkil
                         row.content ? <Formatted text={row.content} style={s.replySmall} /> : <Text style={s.replySmall}>{row.pending ? '…' : ''}</Text>
                       )}
                       {row.files.length > 0 ? <Text style={s.meta}>With {row.files.map((f) => f.name).join(', ')}</Text> : null}
-                      {row.role === 'assistant' ? <ReplyExtras row={row} busy={talk.busy} canRetry={row.key === lastMessageKey} errands={talk} onDecide={(id, confirm) => talk.decide(row.key, id, confirm)} onAllowPrivate={(r) => void talk.allowPrivate(r)} onAllowTopic={(r, t) => void talk.allowTopic(r, t)} /> : null}
+                      {row.role === 'assistant' ? <ReplyExtras row={row} busy={talk.busy} canRetry={row.key === lastMessageKey} errands={talk} onDecide={(id, confirm, always) => talk.decide(row.key, id, confirm, always)} onAskAgain={(id, allowanceId) => void talk.askAgain(row.key, id, allowanceId)} onAllowPrivate={(r) => void talk.allowPrivate(r)} onAllowTopic={(r, t) => void talk.allowTopic(r, t)} /> : null}
                     </>
                   ) : row.kind === 'memory' ? (
                     <View style={s.memchip}>

@@ -21,6 +21,9 @@ export const toAction = (a: typeof actions.$inferSelect): Action => ({
   resultUrl: a.resultUrl?.startsWith('https://') ? a.resultUrl : null,
   error: a.error,
   result: a.result,
+  standing: a.scope ? a.scopeLabel : null,
+  auto: a.auto,
+  allowanceId: a.allowanceId,
   createdAt: a.createdAt.toISOString(),
 });
 
