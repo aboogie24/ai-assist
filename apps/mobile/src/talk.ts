@@ -1,4 +1,4 @@
-import { ERRAND_STARTED_TEXT, type Action, type ChatInput, type Client, type Errand, type MemoryChange, type StreamItem, type TaskClass } from '@ai-assist/core';
+import { ERRAND_STARTED_TEXT, ROUTINE_SAVED_TEXT, type Routine, type RoutinePatch, type Action, type ChatInput, type Client, type Errand, type MemoryChange, type StreamItem, type TaskClass } from '@ai-assist/core';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 /** A message on the timeline, loaded from the server or being written right now. */
@@ -22,6 +22,8 @@ export interface MessageRow {
   actions: Action[];
   /** The errand this reply offered or started: work she does in the background. */
   errand: Errand | null;
+  /** The routine this reply offered. */
+  routine: Routine | null;
   /** Stretches of this reply to play aloud, in order, when the question was spoken. */
   speech?: string[];
   pending: boolean;
@@ -49,6 +51,7 @@ const blank = (role: MessageRow['role'], content = ''): MessageRow => ({
   changes: [],
   actions: [],
   errand: null,
+  routine: null,
   pending: role === 'assistant',
   error: null,
 });
@@ -68,6 +71,7 @@ const fromServer = (item: StreamItem): Row =>
         files: item.message.files,
         actions: item.message.actions ?? [],
         errand: item.message.errand ?? null,
+        routine: item.message.routine ?? null,
         pending: false,
       }
     : { ...item, key: `${item.kind}-${item.id}` };
@@ -134,7 +138,7 @@ export function useTalk(api: Client) {
           } else if (event.type === 'speech') {
             patch(replyKey, (r) => ({ ...r, speech: [...(r.speech ?? []), event.id] }));
           } else if (event.type === 'done') {
-            patch(replyKey, (r) => ({ ...r, id: event.message.id, at: event.message.createdAt, content: event.message.content, model: event.message.model, actions: event.message.actions ?? [], errand: event.message.errand ?? null, pending: false }));
+            patch(replyKey, (r) => ({ ...r, id: event.message.id, at: event.message.createdAt, content: event.message.content, model: event.message.model, actions: event.message.actions ?? [], errand: event.message.errand ?? null, routine: event.message.routine ?? null, pending: false }));
           } else if (event.type === 'memory') {
             patch(replyKey, (r) => ({ ...r, changes: event.changes }));
           } else if (event.type === 'error') {
@@ -229,6 +233,30 @@ export function useTalk(api: Client) {
     },
     [api, showErrand],
   );
+  /** Saves a routine she offered, with the time as it stands on the card. */
+  const saveRoutine = useCallback(
+    async (id: string, when: RoutinePatch) => {
+      try {
+        const saved = await api.saveRoutine(id, when);
+        setRows((all) => all.map((r) => (r.kind === 'message' && r.routine?.id === id ? { ...r, routine: saved, content: ROUTINE_SAVED_TEXT } : r)));
+      } catch (err) {
+        setError(errorText(err));
+      }
+    },
+    [api],
+  );
+  /** Makes a finished errand a routine, so it runs again at a set time. */
+  const repeatErrand = useCallback(
+    async (errand: Errand, when: Pick<Routine, 'cadence' | 'weekday' | 'at'>) => {
+      try {
+        const made = await api.addRoutine({ fromErrand: errand.id, ...when });
+        showErrand({ ...errand, routineId: made.id });
+      } catch (err) {
+        setError(errorText(err));
+      }
+    },
+    [api, showErrand],
+  );
   /** Turns down an offered errand: the same question, answered now. Returns the new reply's key. */
   const answerNow = useCallback(
     (row: MessageRow): string | null => {
@@ -290,6 +318,6 @@ export function useTalk(api: Client) {
     [busy, run],
   );
 
-  return { rows, hasMore, loaded, busy, error, scope, setScope, say, sendOff, errandAct, answerNow, allowPrivate, allowTopic, decide, loadEarlier, reload: load };
+  return { rows, hasMore, loaded, busy, error, scope, setScope, say, sendOff, errandAct, answerNow, saveRoutine, repeatErrand, allowPrivate, allowTopic, decide, loadEarlier, reload: load };
 }
 export type Talk = ReturnType<typeof useTalk>;

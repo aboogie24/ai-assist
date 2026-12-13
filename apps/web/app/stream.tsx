@@ -1,9 +1,10 @@
 'use client';
 
-import { ERRAND_STARTED_TEXT, type Action, type ChatInput, type Errand, type FileInfo, type FileRef, type MemoryChange, type StreamItem, type TaskClass, type User, type WebUse } from '@ai-assist/core';
+import { ERRAND_STARTED_TEXT, ROUTINE_SAVED_TEXT, type Routine, type Action, type ChatInput, type Errand, type FileInfo, type FileRef, type MemoryChange, type StreamItem, type TaskClass, type User, type WebUse } from '@ai-assist/core';
 import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState, type DragEvent, type FormEvent, type KeyboardEvent } from 'react';
 import { ActionCards } from './actions';
 import { ErrandCard } from './errands';
+import { RoutineCard } from './routines';
 import { Formatted } from './formatted';
 import { Nudges } from './proactive';
 import { api, errorText } from './api';
@@ -35,6 +36,8 @@ export interface MessageRow {
   web: WebUse | null;
   /** The errand this reply offered or started. */
   errand: Errand | null;
+  /** The routine this reply offered. */
+  routine: Routine | null;
   /** While it is being written: what she is searching for or reading right now. */
   webStep: string | null;
   /** Ids of changes the owner has undone from the chip. */
@@ -81,6 +84,7 @@ const blank = (role: MessageRow['role'], content = '', files: FileRef[] = []): M
   actions: [],
   web: null,
   errand: null,
+  routine: null,
   webStep: null,
   undone: [],
   pending: role === 'assistant',
@@ -102,6 +106,7 @@ const fromServer = (item: StreamItem): Row =>
         actions: item.message.actions ?? [],
         web: item.message.web ?? null,
         errand: item.message.errand ?? null,
+        routine: item.message.routine ?? null,
         pending: false,
       }
     : { ...item, key: `${item.kind}-${item.id}` };
@@ -365,7 +370,7 @@ export function Stream({
           } else if (event.type === 'speech') {
             patch(replyKey, (r) => ({ ...r, speech: [...(r.speech ?? []), event.id] }));
           } else if (event.type === 'done') {
-            patch(replyKey, (r) => ({ ...r, id: event.message.id, at: event.message.createdAt, content: event.message.content, model: event.message.model, actions: event.message.actions, errand: event.message.errand ?? null, web: event.message.web ?? null, webStep: null, pending: false }));
+            patch(replyKey, (r) => ({ ...r, id: event.message.id, at: event.message.createdAt, content: event.message.content, model: event.message.model, actions: event.message.actions, errand: event.message.errand ?? null, routine: event.message.routine ?? null, web: event.message.web ?? null, webStep: null, pending: false }));
             activity.current?.();
           } else if (event.type === 'memory') {
             patch(replyKey, (r) => ({ ...r, changes: event.changes }));
@@ -765,6 +770,15 @@ export function Stream({
                           onChange={(next) => patch(row.key, (r) => ({ ...r, errand: next, content: r.errand?.status === 'offered' && next.status !== 'offered' && next.status !== 'stopped' ? ERRAND_STARTED_TEXT : r.content }))}
                           onAnswerNow={() => answerNow(row)}
                           onFinished={() => void load()}
+                        />
+                      )}
+                      {row.routine && (
+                        <RoutineCard
+                          routine={row.routine}
+                          busy={busy}
+                          // Saving changes what the reply says, here as on the server.
+                          onChange={(next) => patch(row.key, (r) => ({ ...r, routine: next, content: next.status === 'saved' ? ROUTINE_SAVED_TEXT : r.content }))}
+                          onJustOnce={() => answerNow(row)}
                         />
                       )}
                       {row.changes.map((change) => (

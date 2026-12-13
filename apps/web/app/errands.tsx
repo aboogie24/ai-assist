@@ -3,6 +3,7 @@
 import type { Errand } from '@ai-assist/core';
 import { useEffect, useRef, useState } from 'react';
 import { api, errorText } from './api';
+import { RepeatErrand } from './routines';
 
 const LIVE = new Set<Errand['status']>(['queued', 'running']);
 const SHOWN_STEPS = 4;
@@ -88,6 +89,7 @@ export function ErrandCard({ errand, busy, onChange, onAnswerNow, onFinished }: 
       )}
       {errand.status === 'queued' && <p className="hint">This starts in a moment, or after the errand that is running now. They go one at a time.</p>}
       {errand.status === 'done' && <p className="hint">{errand.steps.length > 0 ? `${errand.steps.length} ${errand.steps.length === 1 ? 'step' : 'steps'}. ` : ''}The result is the next reply from me below.</p>}
+      {errand.status === 'done' && <RepeatErrand errand={errand} onChange={onChange} />}
       {errand.status === 'failed' && <p className="hint">{errand.problem ?? 'Something went wrong while I was working on this.'}</p>}
       {errand.status === 'stopped' && <p className="hint">You stopped this. Ask again whenever you want it.</p>}
       {error && <p className="error" role="alert">{error}</p>}

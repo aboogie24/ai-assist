@@ -34,7 +34,7 @@ test('the notification titles never say what the errand was about', () => {
 test('an errand is shown with its steps and without the owner\'s own choice about the web', () => {
   const row: ErrandRow = {
     id: 'e1', userId: 'u1', conversationId: 'c1', requestMessageId: 'm1', messageId: 'm2', resultMessageId: null, status: 'running', webAsked: true, web: true,
-    steps: [{ at: '2026-12-12T10:00:00.000Z', text: 'Searched: roofers' }], problem: null, createdAt: new Date('2026-12-12T09:59:00Z'), startedAt: new Date('2026-12-12T10:00:00Z'), finishedAt: null,
+    steps: [{ at: '2026-12-12T10:00:00.000Z', text: 'Searched: roofers' }], problem: null, routineId: null, createdAt: new Date('2026-12-12T09:59:00Z'), startedAt: new Date('2026-12-12T10:00:00Z'), finishedAt: null,
   };
   const shown = toErrand(row);
   assert.equal(shown.status, 'running');

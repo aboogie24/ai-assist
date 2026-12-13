@@ -230,6 +230,8 @@ export const Errand = z.object({
   finishedAt: z.string().nullable(),
   /** The most minutes it may run. */
   maxMinutes: z.number(),
+  /** The routine it is a run of, or that now repeats it. */
+  routineId: z.string().nullable().default(null),
 });
 export type Errand = z.infer<typeof Errand>;
 export const ErrandInput = z.object({
@@ -242,6 +244,68 @@ export type ErrandInput = z.infer<typeof ErrandInput>;
 /** What starting an errand by hand answers with: the two new messages, the second carrying the errand. */
 export const ErrandStarted = z.object({ conversationId: z.string(), userMessage: z.lazy(() => ChatMessage), message: z.lazy(() => ChatMessage) });
 export type ErrandStarted = { conversationId: string; userMessage: ChatMessage; message: ChatMessage };
+
+/**
+ * A routine: something she does again and again at a set time, without being asked each time. Each run is an
+ * errand, with an errand's limits; the results collect in the routine's own conversation.
+ */
+export const RoutineCadence = z.enum(['daily', 'weekdays', 'weekly']);
+export type RoutineCadence = z.infer<typeof RoutineCadence>;
+export const ROUTINE_LIMITS = { text: 2000, count: 10 } as const;
+/** What the reply says when she offers one, and once it is saved. Fixed words: no model writes these. */
+export const ROUTINE_OFFER_TEXT = 'I can do that on a schedule. Nothing is saved until you say so.';
+export const ROUTINE_SAVED_TEXT = 'Saved as a routine. You can pause or change it with your other routines.';
+const TimeOfDay = z.string().regex(/^(?:[01]\d|2[0-3]):[0-5]\d$/);
+export const Routine = z.object({
+  id: z.string(),
+  /** What she does each time, in the owner's words. */
+  text: z.string(),
+  cadence: RoutineCadence,
+  /** For a weekly one: 0 is Sunday. */
+  weekday: z.number().int().min(0).max(6).nullable(),
+  /** "HH:MM" where the owner is. */
+  at: z.string(),
+  /** True reads the web, false works with the owner's own things; null leaves it to her each time. */
+  web: z.boolean().nullable(),
+  /** Offered on a reply and not yet saved, or saved. */
+  status: z.enum(['offered', 'saved']),
+  enabled: z.boolean(),
+  /** Where its results collect, once it has run. */
+  conversationId: z.string().nullable(),
+  lastRunAt: z.string().nullable(),
+  /** Why the last run did not happen, in words for the owner. */
+  problem: z.string().nullable(),
+  createdAt: z.string(),
+});
+export type Routine = z.infer<typeof Routine>;
+export const RoutineInput = z.object({
+  text: z.string().trim().min(1).max(ROUTINE_LIMITS.text).optional(),
+  /** Repeat this finished errand: what was asked, and whether it read the web, are taken from it. */
+  fromErrand: z.string().uuid().optional(),
+  cadence: RoutineCadence,
+  weekday: z.number().int().min(0).max(6).nullable().optional(),
+  at: TimeOfDay,
+  web: z.boolean().nullable().optional(),
+});
+export type RoutineInput = z.infer<typeof RoutineInput>;
+export const RoutinePatch = z.object({
+  text: z.string().trim().min(1).max(ROUTINE_LIMITS.text).optional(),
+  cadence: RoutineCadence.optional(),
+  weekday: z.number().int().min(0).max(6).nullable().optional(),
+  at: TimeOfDay.optional(),
+  web: z.boolean().nullable().optional(),
+  enabled: z.boolean().optional(),
+});
+export type RoutinePatch = z.infer<typeof RoutinePatch>;
+
+const ROUTINE_DAYS = ['Sundays', 'Mondays', 'Tuesdays', 'Wednesdays', 'Thursdays', 'Fridays', 'Saturdays'];
+/** "Weekdays at 8:00", for a card or a list. */
+export function routineWhen(r: { cadence: RoutineCadence; weekday: number | null; at: string }): string {
+  const day = r.cadence === 'daily' ? 'Every day' : r.cadence === 'weekdays' ? 'Weekdays' : (ROUTINE_DAYS[r.weekday ?? 1] ?? 'Weekly');
+  return `${day} at ${Number(r.at.slice(0, 2))}:${r.at.slice(3, 5)}`;
+}
+/** "searches the web", "works with your things", or neither when she decides each time. */
+export const routineKind = (web: boolean | null): string => (web === true ? 'searches the web' : web === false ? 'works with your things' : 'web or your things, as it needs');
 
 export const ChatMessage = z.object({
   id: z.string(),
@@ -260,6 +324,8 @@ export const ChatMessage = z.object({
   web: WebUse.nullable().default(null),
   /** The errand this reply offered or started, if any. */
   errand: Errand.nullable().default(null),
+  /** The routine this reply offered, if any. */
+  routine: Routine.nullable().default(null),
   createdAt: z.string(),
 });
 export type ChatMessage = z.infer<typeof ChatMessage>;
@@ -1230,6 +1296,13 @@ export function createClient(opts: ClientOptions) {
     /** Accepts an errand she offered. */
     acceptErrand: (id: string) => call(Errand, 'POST', `/errands/${id}/start`),
     stopErrand: (id: string) => call(Errand, 'POST', `/errands/${id}/stop`),
+    routines: () => call(z.array(Routine), 'GET', '/routines'),
+    addRoutine: (input: RoutineInput) => call(Routine, 'POST', '/routines', input),
+    setRoutine: (id: string, patch: RoutinePatch) => call(Routine, 'PATCH', `/routines/${id}`, patch),
+    /** Saves a routine she offered, with any change to its time made on the card. */
+    saveRoutine: (id: string, patch: RoutinePatch = {}) => call(Routine, 'POST', `/routines/${id}/save`, patch),
+    runRoutine: (id: string) => call(Routine, 'POST', `/routines/${id}/run`),
+    deleteRoutine: (id: string) => call(z.object({ ok: z.boolean() }), 'DELETE', `/routines/${id}`),
     tasks: (state: 'open' | 'done' | 'all' = 'open') => call(TasksPage, 'GET', `/tasks?state=${state}`),
     addTask: (input: TaskInput) => call(TasksPage, 'POST', '/tasks', input),
     setTask: (id: string, patch: TaskPatch) => call(TasksPage, 'PATCH', `/tasks/${id}`, patch),

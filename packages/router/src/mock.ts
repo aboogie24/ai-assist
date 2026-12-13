@@ -140,6 +140,13 @@ export function createMockProvider(): Provider {
         const toolFits = [...req.system.matchAll(/^([a-z0-9-]+): /gm)].some((m) => new RegExp(`\\b${m[1]}\\b`, 'i').test(req.prompt));
         // "research" or "compare" stands in for a job big enough to offer as an errand.
         value = { taskClass: /think hard|step by step|plan/i.test(req.prompt) ? 'deep' : 'general', web: /\b(latest|news|look up|search|today's|price of|weather|research)\b/i.test(req.prompt) && !toolFits, big: /\b(research|compare)\b/i.test(req.prompt) };
+        // "every weekday/day/<day> at HH:MM, <task>" stands in for a request to do something on a schedule.
+        const sched = /^every\s+(weekday|day|sunday|monday|tuesday|wednesday|thursday|friday|saturday)\s+at\s+(\d{1,2}):(\d{2}),?\s+(.+)$/is.exec(req.prompt.trim());
+        if (sched) {
+          const day = sched[1]!.toLowerCase();
+          const weekday = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'].indexOf(day);
+          (value as Record<string, unknown>).routine = { task: sched[4]!.trim(), cadence: day === 'day' ? 'daily' : day === 'weekday' ? 'weekdays' : 'weekly', weekday: weekday < 0 ? null : weekday, at: `${sched[2]!.padStart(2, '0')}:${sched[3]}` };
+        }
       } else if (req.purpose === 'nudge') {
         // Canned: one observation, so the daily look-over can be tested.
         const due = (req.prompt.match(/^- \[(?:card|event)\]/gm) ?? []).length;

@@ -1,7 +1,7 @@
 import type { Provider } from '@ai-assist/router';
 import type { FastifyRequest } from 'fastify';
 import type { Db, Sql } from './db/index.ts';
-import type { users } from './db/schema.ts';
+import type { messages, users } from './db/schema.ts';
 import type { Env } from './env.ts';
 import type { createTrello } from './connectors.ts';
 import type { GoogleClient } from './google.ts';
@@ -141,6 +141,8 @@ export interface Errands {
   claim(errandId: string, userId: string): ErrandRun | null;
   /** Puts an offer on a reply: nothing runs until the owner accepts it. */
   offer(input: { userId: string; conversationId: string; requestMessageId: string; messageId: string; webAsked: boolean | null }): Promise<void>;
+  /** Starts one as if the owner had sent it off: their message, her note that she is working on it, and the errand. */
+  start(userId: string, input: { text: string; conversationId?: string | null; web?: boolean | null; routineId?: string }): Promise<{ conversationId: string; asked: typeof messages.$inferSelect; said: typeof messages.$inferSelect }>;
 }
 
 /** What every route module gets. */

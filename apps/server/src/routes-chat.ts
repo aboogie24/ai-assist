@@ -2,11 +2,12 @@ import { ChatInput, type ChatEvent } from '@ai-assist/core';
 import { decide, describeProviderError, type ChatTurn, type ImagePart, type TaskClass } from '@ai-assist/router';
 import { and, asc, desc, eq, gt, inArray, isNull, sql as dsql } from 'drizzle-orm';
 import { errandBlock, OFFER_TEXT, stepText } from './errands.ts';
+import { OFFER_TEXT as ROUTINE_OFFER, type RoutineAsk } from './routines.ts';
 import type { FastifyInstance } from 'fastify';
 import { actionsPrompt, claimsCard, extractProposals, NO_CARD_NOTE, proposalNote, withoutProposal, type ActionKind, type ActionPayload } from './actions.ts';
 import { itemsBlock, namedPlaces, ROSTER_LIMIT, rosterBlock, searchTerms, SourceError } from './connectors.ts';
 import { guessKind, isAboutOwner, standingAllowance, topicsNamed, WEEK_INSTRUCTIONS } from './atlas.ts';
-import { actions, connectors, conversations, entities, errands, factHistory, facts, items, messages, users } from './db/schema.ts';
+import { actions, connectors, conversations, entities, errands, factHistory, facts, items, messages, routines, users } from './db/schema.ts';
 import { isTimezone } from './proactive.ts';
 import { createFileStore, fileBlock, imageBudget, MAX_PROMPT_FILE_TEXT, pickImages, picturesBlock } from './files.ts';
 import { HttpError, type Ctx, type ReplySpeech } from './http.ts';
@@ -84,6 +85,8 @@ export function chatRoutes(app: FastifyInstance, ctx: Ctx) {
       if (last?.id !== target.m.id) throw new HttpError(409, 'not_latest', 'Only the latest reply can be regenerated.');
       const [working] = await db.select({ id: errands.id }).from(errands).where(and(eq(errands.messageId, target.m.id), inArray(errands.status, ['queued', 'running']))).limit(1);
       if (working) throw new HttpError(409, 'errand_running', 'I am still working on that one. Stop it first if you want a different answer.');
+      // A routine that reply offered and the owner did not save goes with it.
+      await db.delete(routines).where(and(eq(routines.messageId, target.m.id), eq(routines.status, 'offered')));
       await db.delete(messages).where(eq(messages.id, target.m.id));
     } else {
       // The filter layer runs before anything is stored or sent to a model.
@@ -128,6 +131,7 @@ export function chatRoutes(app: FastifyInstance, ctx: Ctx) {
     const askWeb = user.webAccess && input.web === undefined && !pasted && !scheduled && !input.allowPrivate;
     let suggested = false;
     let big = false;
+    let routine: RoutineAsk | null = null;
     if ((!forced || askWeb) && !budgetSpent) {
       try {
         const quick = env.models.quick;
@@ -145,6 +149,7 @@ export function chatRoutes(app: FastifyInstance, ctx: Ctx) {
         if (result.value && !forced) wanted = result.value.taskClass;
         if (result.value && askWeb) suggested = result.value.web;
         big = Boolean(result.value?.big);
+        routine = result.value?.routine ?? null;
       } catch (err) {
         req.log.warn({ err }, 'classification failed; using the general model');
       }
@@ -153,6 +158,36 @@ export function chatRoutes(app: FastifyInstance, ctx: Ctx) {
     const choice = env.models[decision.taskClass];
     const web = webTurn({ enabled: user.webAccess, asked: input.web, suggested, hasUrl: pasted, allowPrivate: Boolean(input.allowPrivate), scheduled, budgetSpent });
     run?.began(web.on);
+
+    // ----- something to do on a schedule: offer to keep it as a routine -----
+    // Decided from the owner's own words alone, and it saves nothing: the reply is fixed text with a card, and the
+    // routine exists only once they press Save. The same exclusions as an offered errand.
+    const offerable = !run && !isRetry && !input.direct && !scheduled && !input.allowPrivate && !input.speak && !input.entityId && lastUser.fileIds.length === 0;
+    if (routine && ctx.errands && offerable) {
+      const [offered] = await db.insert(messages).values({ conversationId: conversationId!, role: 'assistant', content: ROUTINE_OFFER }).returning();
+      await db.insert(routines).values({
+        userId: user.id,
+        text: redact(routine.task.trim().replace(/^./, (c) => c.toUpperCase())),
+        cadence: routine.cadence,
+        weekday: routine.cadence === 'weekly' ? (routine.weekday ?? 1) : null,
+        at: routine.at,
+        // Their own choice about the web if they made one, else what the router thought this needs.
+        web: input.web ?? (askWeb ? suggested : null),
+        status: 'offered',
+        messageId: offered!.id,
+      });
+      await db.update(conversations).set({ updatedAt: new Date() }).where(eq(conversations.id, conversationId!));
+      const events: ChatEvent[] = [
+        { type: 'meta', conversationId: conversationId!, userMessageId, taskClass: decision.taskClass, model: choice.model, withheldPrivate: 0, withheldTopics: [], notice: null, web: false },
+        { type: 'delta', text: ROUTINE_OFFER },
+        { type: 'done', message: (await toMessages(db, user.id, [offered!]))[0]!, costUsd: 0 },
+      ];
+      reply.hijack();
+      reply.raw.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8', 'cache-control': 'no-cache, no-transform', 'x-accel-buffering': 'no', connection: 'keep-alive' });
+      for (const event of events) reply.raw.write(`data: ${JSON.stringify(event)}\n\n`);
+      reply.raw.end();
+      return;
+    }
 
     // ----- a big job: offer to work on it in the background instead of answering thinly now -----
     // Decided from the owner's own words alone, before any page or tool has been read, and it starts nothing:

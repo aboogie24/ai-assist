@@ -381,6 +381,38 @@ export const pushDevices = pgTable('push_devices', {
   createdAt: createdAt(),
 });
 
+// Something she does again and again at a set time. Each run is an errand; the results collect in one conversation.
+export const routines = pgTable(
+  'routines',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    text: text('text').notNull(),
+    cadence: text('cadence', { enum: ['daily', 'weekdays', 'weekly'] }).notNull(),
+    // For a weekly one: 0 is Sunday.
+    weekday: integer('weekday'),
+    // "HH:MM" where the owner is.
+    at: text('at').notNull(),
+    // True reads the web, false works with the owner's own things; null leaves it to her each time.
+    web: boolean('web'),
+    // Offered on a reply and not yet saved, or saved.
+    status: text('status', { enum: ['offered', 'saved'] }).notNull(),
+    enabled: boolean('enabled').notNull().default(true),
+    // The reply that offered it.
+    messageId: uuid('message_id').references(() => messages.id, { onDelete: 'set null' }),
+    // Where its results collect. A deleted conversation is replaced at the next run.
+    conversationId: uuid('conversation_id').references(() => conversations.id, { onDelete: 'set null' }),
+    // The owner's date it last ran or was skipped on, so it happens once a day.
+    lastRunDay: text('last_run_day'),
+    lastRunAt: timestamp('last_run_at', { withTimezone: true }),
+    problem: text('problem'),
+    createdAt: createdAt(),
+  },
+  (t) => [index('routines_user').on(t.userId, t.status)],
+);
+
 // Something she works on in the background. Its card sits on one reply; the finished result is a later reply.
 // What was asked is the owner's message itself, so it is not kept a second time here.
 export const errands = pgTable(
@@ -410,6 +442,8 @@ export const errands = pgTable(
     web: boolean('web'),
     steps: jsonb('steps').$type<{ at: string; text: string }[]>().notNull().default([]),
     problem: text('problem'),
+    // The routine it is a run of, or that now repeats it.
+    routineId: uuid('routine_id').references(() => routines.id, { onDelete: 'set null' }),
     createdAt: createdAt(),
     startedAt: timestamp('started_at', { withTimezone: true }),
     finishedAt: timestamp('finished_at', { withTimezone: true }),

@@ -33,6 +33,7 @@ export const toErrand = (e: ErrandRow): Errand => ({
   startedAt: e.startedAt?.toISOString() ?? null,
   finishedAt: e.finishedAt?.toISOString() ?? null,
   maxMinutes: env.errandMaxMinutes,
+  routineId: e.routineId,
 });
 
 /** What she is told when a reply is an errand. */
