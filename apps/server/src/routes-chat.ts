@@ -192,8 +192,8 @@ export function chatRoutes(app: FastifyInstance, ctx: Ctx) {
 
     // ----- a big job: offer to work on it in the background instead of answering thinly now -----
     // Decided from the owner's own words alone, before any page or tool has been read, and it starts nothing:
-    // the reply is fixed text with a card. Not for a spoken question, one with files, or one they released private notes for.
-    if (big && ctx.errands && !run && !isRetry && !input.direct && !scheduled && !input.allowPrivate && !input.speak && !input.entityId && lastUser.fileIds.length === 0) {
+    // the reply is fixed text with a card. Not for a spoken question or one they released private notes for. Files that came with the question go with the errand.
+    if (big && ctx.errands && !run && !isRetry && !input.direct && !scheduled && !input.allowPrivate && !input.speak && !input.entityId) {
       const [offered] = await db.insert(messages).values({ conversationId: conversationId!, role: 'assistant', content: OFFER_TEXT }).returning();
       await ctx.errands.offer({ userId: user.id, conversationId: conversationId!, requestMessageId: lastUser.id, messageId: offered!.id, webAsked: input.web ?? null });
       await db.update(conversations).set({ updatedAt: new Date() }).where(eq(conversations.id, conversationId!));

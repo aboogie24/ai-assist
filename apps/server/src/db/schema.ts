@@ -442,6 +442,8 @@ export const errands = pgTable(
     web: boolean('web'),
     steps: jsonb('steps').$type<{ at: string; text: string }[]>().notNull().default([]),
     problem: text('problem'),
+    // How many times it has been started. One cut off by a restart is started over, once.
+    attempts: integer('attempts').notNull().default(0),
     // The routine it is a run of, or that now repeats it.
     routineId: uuid('routine_id').references(() => routines.id, { onDelete: 'set null' }),
     createdAt: createdAt(),

@@ -144,7 +144,7 @@ export interface Errands {
   /** Puts an offer on a reply: nothing runs until the owner accepts it. */
   offer(input: { userId: string; conversationId: string; requestMessageId: string; messageId: string; webAsked: boolean | null }): Promise<void>;
   /** Starts one as if the owner had sent it off: their message, her note that she is working on it, and the errand. */
-  start(userId: string, input: { text: string; conversationId?: string | null; web?: boolean | null; routineId?: string }): Promise<{ conversationId: string; asked: typeof messages.$inferSelect; said: typeof messages.$inferSelect }>;
+  start(userId: string, input: { text: string; conversationId?: string | null; web?: boolean | null; routineId?: string; fileIds?: string[] }): Promise<{ conversationId: string; asked: typeof messages.$inferSelect; said: typeof messages.$inferSelect }>;
 }
 
 /** Carrying out what she proposed. Set up by the actions module; nothing else changes anything outside this server. */
