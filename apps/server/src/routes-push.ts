@@ -66,7 +66,7 @@ export function pushRoutes(app: FastifyInstance, ctx: Ctx) {
   app.post('/push/test', async (req) => {
     const user = await ctx.requireUser(req);
     const sent = await ctx.notify(user.id, { title: 'This is how I will reach you.', tag: 'test' });
-    if (sent === 0) throw new HttpError(409, 'not_delivered', 'No browser or phone accepted it. Turn notifications on in this browser and try again.');
+    if (sent === 0) throw new HttpError(409, 'not_delivered', 'No browser or phone accepted it. Turn notifications on here and try again.');
     return { sent };
   });
 }

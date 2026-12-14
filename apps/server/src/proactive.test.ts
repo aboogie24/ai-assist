@@ -53,3 +53,17 @@ test('excerpt and readChatStream', () => {
   assert.deepEqual(readChatStream(body), { messageId: 'm1', content: 'Hello there', error: null });
   assert.equal(readChatStream('data: {"type":"error","message":"Over budget."}').error, 'Over budget.');
 });
+
+test('mail picks become nudges that name the sender and never the subject in the title', async () => {
+  const { mailNudges, mailPrompt } = await import('./proactive.ts');
+  const mails = [
+    { id: 'a', from: 'Sam Avery', subject: 'Can you send the form?', text: 'Hi, can you send it by Friday' },
+    { id: 'b', from: 'Shop News', subject: 'Winter sale', text: 'Everything must go' },
+  ];
+  assert.match(mailPrompt(mails), /^New mail:\n- \[1\] From Sam Avery · Can you send the form\? · Hi/);
+  const made = mailNudges(mails, [{ n: 1, why: 'She is waiting on a form.' }, { n: 1, why: 'again' }, { n: 9, why: 'no such mail' }]);
+  assert.equal(made.length, 1);
+  assert.equal(made[0]!.title, 'Mail from Sam Avery');
+  assert.equal(made[0]!.dedupeKey, 'mail:a');
+  assert.match(made[0]!.text, /Can you send the form\? · She is waiting/);
+});

@@ -5,9 +5,10 @@ import type { FastifyInstance } from 'fastify';
 import { ownerBlock } from './persona.ts';
 import { facts, items, nudges, users } from './db/schema.ts';
 import { HttpError, type Ctx, type UserRow } from './http.ts';
-import { DUE_LEAD_MIN, dueNudges, excerpt, isQuiet, isTime, isTimeOfDay, isTimezone, localTime, MAX_NUDGES_PER_DAY, NOTICE_SYSTEM, noticePrompt, readChatStream } from './proactive.ts';
+import { DUE_LEAD_MIN, dueNudges, excerpt, isQuiet, isTime, isTimeOfDay, isTimezone, localTime, MAIL_BATCH, MAIL_SYSTEM, mailNudges, mailPrompt, MAX_NUDGES_PER_DAY, NOTICE_SYSTEM, noticePrompt, readChatStream } from './proactive.ts';
 import { logCall, monthSpendUsd } from './store.ts';
 
+const Picked = z.object({ need: z.array(z.object({ n: z.number().int(), why: z.string() })) });
 const Noticed = z.object({ nudges: z.array(z.object({ title: z.string(), text: z.string() })) });
 
 const TICK_MS = 60_000;
@@ -29,6 +30,7 @@ export function proactiveRoutes(app: FastifyInstance, ctx: Ctx & { internalToken
     quietStart: u.quietStart,
     quietEnd: u.quietEnd,
     noticeAt: u.noticeAt,
+    mailAlerts: u.mailAlerts,
     maxPerDay: MAX_NUDGES_PER_DAY,
     modelReady: Boolean(ctx.provider),
   });
@@ -112,6 +114,48 @@ export function proactiveRoutes(app: FastifyInstance, ctx: Ctx & { internalToken
     return added;
   }
 
+  /**
+   * Mail stored since the last look: one quick model call picks out what needs the owner. Private mail is never
+   * sent. The first look after it is turned on only marks the moment, so mail already there is not raised.
+   */
+  async function mail(user: UserRow, day: string, room: number, now: Date): Promise<number> {
+    const since = user.mailSeenAt;
+    if (!since) {
+      await db.update(users).set({ mailSeenAt: now }).where(eq(users.id, user.id));
+      return 0;
+    }
+    const fresh = await db
+      .select({ id: items.id, from: items.place, subject: items.title, text: items.text, syncedAt: items.syncedAt })
+      .from(items)
+      .where(and(eq(items.userId, user.id), eq(items.kind, 'email'), eq(items.sensitivity, 'normal'), gt(items.syncedAt, since), gt(items.sourceUpdatedAt, new Date(since.getTime() - 86_400_000))))
+      .orderBy(items.syncedAt)
+      .limit(MAIL_BATCH);
+    if (!fresh.length) return 0;
+    if (!ctx.provider || room <= 0) return 0;
+    if (env.monthlyBudgetUsd > 0 && (await monthSpendUsd(db, user.id)) >= env.monthlyBudgetUsd) return 0;
+    // Marked first, so a failure is never tried again on the same mail.
+    await db.update(users).set({ mailSeenAt: fresh[fresh.length - 1]!.syncedAt }).where(eq(users.id, user.id));
+    let picks: z.infer<typeof Picked>['need'] = [];
+    try {
+      const model = env.models.quick;
+      const result = await ctx.provider.json({ purpose: 'nudge', model: model.model, effort: model.effort, system: MAIL_SYSTEM, prompt: mailPrompt(fresh), schema: Picked });
+      await logCall(db, { userId: user.id, purpose: 'nudge', provider: ctx.provider.name, model: result.model, taskClass: 'quick', usage: result.usage, factIds: [], itemsSent: fresh.length });
+      picks = result.value?.need ?? [];
+    } catch (err) {
+      app.log.warn({ err }, 'her look at new mail failed');
+      return 0;
+    }
+    let added = 0;
+    for (const draft of mailNudges(fresh, picks).slice(0, room)) {
+      const made = await db.insert(nudges).values({ userId: user.id, day, ...draft }).onConflictDoNothing().returning({ id: nudges.id });
+      if (made.length) {
+        await ctx.notify(user.id, { title: draft.title, tag: draft.dedupeKey });
+        added += 1;
+      }
+    }
+    return added;
+  }
+
   /** One look at what is worth raising for one owner. Returns how many nudges it added. */
   async function check(user: UserRow, now = new Date()): Promise<number> {
     const local = localTime(now, user.timezone);
@@ -153,6 +197,11 @@ export function proactiveRoutes(app: FastifyInstance, ctx: Ctx & { internalToken
         room -= 1;
       }
     }
+    if (user.mailAlerts) {
+      const raised = await mail(user, local.date, room, now);
+      added += raised;
+      room -= raised;
+    }
     // Last, so she knows what the rules already raised and does not say it again.
     if (user.noticeAt && user.lastNoticeDay !== local.date && isTime(local.minutes, user.noticeAt)) added += await notice(user, local.date, room, now);
     return added;
@@ -174,6 +223,11 @@ export function proactiveRoutes(app: FastifyInstance, ctx: Ctx & { internalToken
     if (patch.quietStart !== undefined) set.quietStart = patch.quietStart;
     if (patch.quietEnd !== undefined) set.quietEnd = patch.quietEnd;
     if (patch.noticeAt !== undefined) set.noticeAt = patch.noticeAt;
+    // Turned on afresh, the look starts from now.
+    if (patch.mailAlerts !== undefined) {
+      set.mailAlerts = patch.mailAlerts;
+      if (patch.mailAlerts && !user.mailAlerts) set.mailSeenAt = new Date();
+    }
     if (!Object.keys(set).length) return settings(user);
     const [fresh] = await db.update(users).set(set).where(eq(users.id, user.id)).returning();
     return settings(fresh!);

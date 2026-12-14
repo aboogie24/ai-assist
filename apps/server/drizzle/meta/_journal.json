@@ -225,6 +225,13 @@
       "when": 1797193522307,
       "tag": "0031_silky_shatterstar",
       "breakpoints": true
+    },
+    {
+      "idx": 32,
+      "version": "7",
+      "when": 1797291317711,
+      "tag": "0032_slow_sway",
+      "breakpoints": true
     }
   ]
 }

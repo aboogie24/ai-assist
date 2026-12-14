@@ -840,6 +840,8 @@ export const ProactiveSettings = z.object({
   quietEnd: z.string(),
   /** When she looks over the day herself and raises what she noticed. Null: she does not. */
   noticeAt: z.string().nullable(),
+  /** Whether new mail that needs the owner is raised. An older server says nothing, which means no. */
+  mailAlerts: z.boolean().default(false),
   maxPerDay: z.number(),
   /** False when no model is set up, so briefs and reviews cannot be written. */
   modelReady: z.boolean(),
@@ -855,6 +857,7 @@ export const ProactivePatch = z.object({
   quietStart: z.string().optional(),
   quietEnd: z.string().optional(),
   noticeAt: z.string().nullable().optional(),
+  mailAlerts: z.boolean().optional(),
 });
 export type ProactivePatch = z.infer<typeof ProactivePatch>;
 
