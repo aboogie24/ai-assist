@@ -16,6 +16,7 @@ import { backupRoutes } from './routes-backup.ts';
 import { profileRoutes } from './routes-profile.ts';
 import { mcpRoutes } from './routes-mcp.ts';
 import { skillRoutes } from './routes-skills.ts';
+import { giveStarters, giveStartersToAll } from './starters.ts';
 import { taskRoutes } from './routes-tasks.ts';
 import { createMcp, createMockMcp, parseServers, parseTokens, withExtraServers } from './mcp.ts';
 import { webRoutes } from './routes-web.ts';
@@ -174,6 +175,7 @@ export async function buildApp({ db, sql, env }: { db: Db; sql: Sql; env: Env })
       const existing = await tx.select({ id: users.id }).from(users).limit(1);
       if (existing.length > 0) throw new HttpError(409, 'already_set_up', 'This server already has an owner. Sign in instead.');
       const [created] = await tx.insert(users).values({ name: input.name, passwordHash }).returning();
+      await giveStarters(tx, created!.id);
       return created!;
     });
     return startSession(req, reply, user);
@@ -284,6 +286,8 @@ export async function buildApp({ db, sql, env }: { db: Db; sql: Sql; env: Env })
   webRoutes(app, ctx);
   profileRoutes(app, ctx);
   skillRoutes(app, ctx);
+  // Accounts that were here before a starter skill shipped get it now, once.
+  await giveStartersToAll(db, { info: (msg) => app.log.info(msg) });
 
   return app;
 }
