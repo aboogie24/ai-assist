@@ -12,6 +12,7 @@ import { Skills } from './src/skills';
 import { Routines } from './src/routines';
 import { useNudges } from './src/nudges';
 import { forgetSession, refreshWidgets, shareSession } from './src/share';
+import { Alerts } from './src/alerts';
 import { KEEP, onNotificationTap, startNotifications, stopNotifications, TOKEN_KEY, URL_KEY } from './src/notify';
 import { Tasks, tasksSummary, useTasks } from './src/tasks';
 import { useTalk } from './src/talk';
@@ -199,7 +200,7 @@ function Home({ api, getToken, user, onSignOut }: { api: Client; getToken: () =>
   const voice = useVoice(api, useCallback(() => getTokenRef.current(), []));
   const reload = talk.reload;
   const nudges = useNudges(api, useCallback(() => void reload(), [reload]));
-  const [lens, setLens] = useState<'presence' | 'stream' | 'atlas' | 'skills' | 'routines' | 'tasks'>('presence');
+  const [lens, setLens] = useState<'presence' | 'stream' | 'atlas' | 'skills' | 'routines' | 'alerts' | 'tasks'>('presence');
   const tasks = useTasks(api);
   const reloadTasks = tasks.reload;
   // She may have added or finished a task in the reply that just ended, so the list is read again.
@@ -240,7 +241,7 @@ function Home({ api, getToken, user, onSignOut }: { api: Client; getToken: () =>
   // Beside Presence, the day is what shows until something else is opened there.
   const side = lens === 'presence' ? 'stream' : lens;
   const presence = (
-    <Presence talk={talk} draft={draft} beside={wide} dayOpen={wide && side === 'stream'} voice={voice} nudges={nudges} userName={user.name} tasksLine={tasks.open ? tasksSummary(tasks.open) : null} onOpenStream={() => setLens('stream')} onOpenAtlas={() => setLens('atlas')} onOpenTasks={() => setLens('tasks')} />
+    <Presence talk={talk} draft={draft} beside={wide} dayOpen={wide && side === 'stream'} voice={voice} nudges={nudges} userName={user.name} tasksLine={tasks.open ? tasksSummary(tasks.open) : null} onOpenStream={() => setLens('stream')} onOpenAtlas={() => setLens('atlas')} onOpenTasks={() => setLens('tasks')} onOpenAlerts={() => setLens('alerts')} />
   );
   const other =
     side === 'stream' ? (
@@ -249,6 +250,8 @@ function Home({ api, getToken, user, onSignOut }: { api: Client; getToken: () =>
       <Skills key="skills" api={api} onBack={() => setLens('stream')} />
     ) : side === 'routines' ? (
       <Routines key="routines" api={api} onBack={() => setLens('stream')} />
+    ) : side === 'alerts' ? (
+      <Alerts key="alerts" api={api} onBack={() => setLens('presence')} />
     ) : side === 'tasks' ? (
       <Tasks key="tasks" api={api} tasks={tasks} onBack={() => setLens('presence')} />
     ) : (

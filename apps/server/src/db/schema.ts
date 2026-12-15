@@ -27,6 +27,10 @@ export const users = pgTable('users', {
   noticeAt: text('notice_at').default('15:00'),
   // The owner's local date she last did that, so it happens once a day even across restarts.
   lastNoticeDay: text('last_notice_day'),
+  // Whether new mail that needs the owner is raised as a nudge. Off until they turn it on: each look sends the new mail to the model.
+  mailAlerts: boolean('mail_alerts').notNull().default(false),
+  // Mail stored up to this moment has been looked at. Null until the first look, which raises nothing.
+  mailSeenAt: timestamp('mail_seen_at', { withTimezone: true }),
   // The last local day memory was looked over for duplicates. Marked before the look, so a failure never loops.
   lastTidyDay: text('last_tidy_day'),
   // Whether she may search the web and read pages. Off until the owner turns it on: queries leave the server.

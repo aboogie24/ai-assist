@@ -160,6 +160,9 @@ export function createMockProvider(): Provider {
           const weekday = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'].indexOf(day);
           (value as Record<string, unknown>).routine = { task: sched[4]!.trim(), cadence: day === 'day' ? 'daily' : day === 'weekday' ? 'weekdays' : 'weekly', weekday: weekday < 0 ? null : weekday, at: `${sched[2]!.padStart(2, '0')}:${sched[3]}` };
         }
+      } else if (req.purpose === 'nudge' && req.prompt.startsWith('New mail:')) {
+        // Canned: mail whose line says "invoice" or "can you" needs the owner.
+        value = { need: [...req.prompt.matchAll(/^- \[(\d+)\] .*\b(?:invoice|can you)\b/gim)].map((m) => ({ n: Number(m[1]), why: 'Mock reason: it asks something of you.' })) };
       } else if (req.purpose === 'nudge') {
         // Canned: one observation, so the daily look-over can be tested.
         const due = (req.prompt.match(/^- \[(?:card|event)\]/gm) ?? []).length;

@@ -499,7 +499,7 @@ function ReplyExtras({ row, busy, canRetry, errands, onAskAgain, onAllowPrivate,
 }
 
 /** Presence: where the phone opens. One question, one answer; swipe up for the day. */
-export function Presence({ talk, draft, beside = false, dayOpen = false, voice, nudges, userName, tasksLine, onOpenStream, onOpenAtlas, onOpenTasks }: { talk: Talk; draft: Draft; /** Another screen is open in a pane beside this one, so this composer is the only one. */ beside?: boolean; /** The day is what that pane is showing now. */ dayOpen?: boolean; voice: VoiceControls; nudges: NudgeControls; userName: string; /** Her task list in one line. Null until it has been read. */ tasksLine: { title: string; detail: string; late: boolean } | null; onOpenStream: () => void; onOpenAtlas: () => void; onOpenTasks: () => void }) {
+export function Presence({ talk, draft, beside = false, dayOpen = false, voice, nudges, userName, tasksLine, onOpenStream, onOpenAtlas, onOpenTasks, onOpenAlerts }: { onOpenAlerts: () => void; talk: Talk; draft: Draft; /** Another screen is open in a pane beside this one, so this composer is the only one. */ beside?: boolean; /** The day is what that pane is showing now. */ dayOpen?: boolean; voice: VoiceControls; nudges: NudgeControls; userName: string; /** Her task list in one line. Null until it has been read. */ tasksLine: { title: string; detail: string; late: boolean } | null; onOpenStream: () => void; onOpenAtlas: () => void; onOpenTasks: () => void }) {
   const edges = useEdges();
   const [asked, setAsked] = useState<string | null>(null);
   const [replyKey, setReplyKey] = useState<string | null>(null);
@@ -664,6 +664,9 @@ export function Presence({ talk, draft, beside = false, dayOpen = false, voice, 
         )}
         <Pressable style={s.dayLink} onPress={onOpenAtlas} accessibilityRole="button">
           <Text style={s.dayLinkText}>◎ Atlas</Text>
+        </Pressable>
+        <Pressable style={s.dayLink} onPress={onOpenAlerts} accessibilityRole="button" accessibilityHint="Whether I can notify you on this phone, and what about">
+          <Text style={s.dayLinkText}>◔ Alerts</Text>
         </Pressable>
       </View>
       <ScopeChip talk={talk} />

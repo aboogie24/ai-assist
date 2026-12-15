@@ -22,6 +22,8 @@ const SEEN_KEY = 'nef_nudges_seen';
 const PUSHED_KEY = 'nef_push_device';
 const TASK = 'nefertiti-nudges';
 const CHANNEL = 'nudges';
+/** What the server's test notification says. */
+const TEST_TITLE = 'This is how I will reach you.';
 
 /**
  * The server address and session are read by the background check, which runs while the phone is locked.
@@ -31,8 +33,9 @@ export const KEEP: SecureStore.SecureStoreOptions = { keychainAccessible: Secure
 
 // With the app in front the cards are already on screen, so no banner on top of them.
 Notifications.setNotificationHandler({
-  handleNotification: async () => {
-    const front = AppState.currentState === 'active';
+  handleNotification: async (notification) => {
+    // The test asked for on the Notifications screen is the one thing shown over the app itself.
+    const front = AppState.currentState === 'active' && notification.request.content.title !== TEST_TITLE;
     return { shouldShowBanner: !front, shouldShowList: !front, shouldPlaySound: false, shouldSetBadge: false };
   },
 });
@@ -147,4 +150,11 @@ export function onNotificationTap(open: (messageId: string | null) => void): () 
     open(typeof id === 'string' ? id : null);
   });
   return () => sub.remove();
+}
+
+/** Where notifications stand on this phone, for the Notifications screen. */
+export async function notificationState(): Promise<{ allowed: boolean; canAsk: boolean; registered: boolean }> {
+  const now = await Notifications.getPermissionsAsync().catch(() => null);
+  const registered = Boolean(await SecureStore.getItemAsync(PUSHED_KEY, KEEP).catch(() => null));
+  return { allowed: Boolean(now?.granted), canAsk: Boolean(now?.canAskAgain), registered };
 }
