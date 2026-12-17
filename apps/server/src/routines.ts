@@ -14,6 +14,9 @@ export const SAVED_TEXT = ROUTINE_SAVED_TEXT;
 
 export const BUDGET_PROBLEM = 'Skipped the last run: the monthly budget is used up.';
 export const NO_MODEL_PROBLEM = 'Skipped the last run: no model is connected.';
+export const START_PROBLEM = 'The last run could not be started.';
+/** Sent when a run did not happen. Why is on the routine itself; Apple can read a title. */
+export const SKIPPED_TITLE = 'One of your routines did not run. Open Routines to see why.';
 
 export const toRoutine = (r: RoutineRow): Routine => ({
   id: r.id,

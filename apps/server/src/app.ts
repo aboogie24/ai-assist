@@ -9,7 +9,7 @@ import { ZodError } from 'zod';
 import { createLimiter, hashPassword, hashToken, newSessionToken, verifyPassword } from './auth.ts';
 import type { Db, Sql } from './db/index.ts';
 import { pushDevices, pushSubscriptions, sessions, users } from './db/schema.ts';
-import { apnsConfig, createApns, createMockApns } from './apns.ts';
+import { apnsConfig, apnsProblem, createApns, createMockApns } from './apns.ts';
 import { createMockPush, createPush, loadVapidKeys } from './push.ts';
 import { actionRoutes } from './routes-actions.ts';
 import { backupRoutes } from './routes-backup.ts';
@@ -207,6 +207,8 @@ export async function buildApp({ db, sql, env }: { db: Db; sql: Sql; env: Env })
   // Push to phones: off without an Apple key. A key that cannot be read stops the start, so it is noticed.
   const apnsSet = env.pushMode === 'mock' ? null : apnsConfig(env);
   const apns = env.pushMode === 'mock' ? createMockApns((line) => app.log.info(line)) : apnsSet ? createApns(apnsSet) : null;
+  // Said once at each start, so the log answers "is push to phones on?" without anyone reading the settings.
+  app.log.info(env.pushMode === 'mock' ? 'Push to phones: mock, nothing is sent to Apple.' : apnsSet ? `Push to phones: on, for the app ${apnsSet.topic}.` : 'Push to phones: off. APNS_KEY, APNS_KEY_ID and APNS_TEAM_ID are not set.');
 
   const named = parseServers(withExtraServers(env.mcpServers, env.mcpServersExtra));
   for (const problem of named.problems) app.log.warn(problem);
@@ -223,11 +225,18 @@ export async function buildApp({ db, sql, env }: { db: Db; sql: Sql; env: Env })
     push,
     apns,
     async notify(userId, message) {
-      let accepted = 0;
+      const sent = await ctx.deliver(userId, message);
+      return sent.browsers + sent.phones;
+    },
+    async deliver(userId, message) {
+      const sent = { browsers: 0, phones: 0, problems: [] as string[] };
+      const problem = (line: string) => {
+        if (!sent.problems.includes(line)) sent.problems.push(line);
+      };
       try {
         for (const sub of await db.select().from(pushSubscriptions).where(eq(pushSubscriptions.userId, userId))) {
           const result = await push.send(sub, message);
-          if (result.ok) accepted += 1;
+          if (result.ok) sent.browsers += 1;
           // The browser dropped it (notifications turned off there, or site data cleared): stop trying.
           else if (result.gone) await db.delete(pushSubscriptions).where(eq(pushSubscriptions.id, sub.id));
           else app.log.warn({ status: result.status }, 'a push notification was not accepted');
@@ -235,16 +244,19 @@ export async function buildApp({ db, sql, env }: { db: Db; sql: Sql; env: Env })
         if (apns) {
           for (const device of await db.select().from(pushDevices).where(eq(pushDevices.userId, userId))) {
             const result = await apns.send(device, message);
-            if (result.ok) accepted += 1;
-            // The app was removed from that phone, or notifications were reset there: stop trying.
-            else if (result.gone) await db.delete(pushDevices).where(eq(pushDevices.id, device.id));
-            else app.log.warn({ status: result.status, reason: result.reason }, 'a push notification to a phone was not accepted');
+            if (result.ok) sent.phones += 1;
+            else {
+              problem(apnsProblem(result.status, result.reason));
+              // The app was removed from that phone, or notifications were reset there: stop trying.
+              if (result.gone) await db.delete(pushDevices).where(eq(pushDevices.id, device.id));
+              app.log.warn({ status: result.status, reason: result.reason, forgotten: result.gone }, 'a push notification to a phone was not accepted');
+            }
           }
         }
       } catch (err) {
         app.log.warn({ err }, 'push notifications could not be sent');
       }
-      return accepted;
+      return sent;
     },
     db,
     sql,

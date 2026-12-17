@@ -51,6 +51,21 @@ export function apnsConfig(env: { apnsKey: string; apnsKeyId: string; apnsTeamId
   return { key, keyId: env.apnsKeyId.trim(), teamId: env.apnsTeamId.trim(), topic: env.apnsTopic.trim() };
 }
 
+/**
+ * Why Apple did not take a notification, in words the owner can act on. Apple answers with a status and a short
+ * reason; status 0 means the request never got an answer.
+ */
+export function apnsProblem(status: number, reason?: string): string {
+  if (status === 0) return 'This server could not reach Apple. Check that it can make outgoing connections to api.push.apple.com on port 443.';
+  if (status === 410 || reason === 'BadDeviceToken' || reason === 'Unregistered') return 'Apple no longer knows that phone. Open the app on it once and it registers again.';
+  if (reason === 'DeviceTokenNotForTopic' || reason === 'TopicDisallowed' || reason === 'BadTopic' || reason === 'MissingTopic') return 'The app on that phone does not match APNS_TOPIC on this server. It must be the app\'s bundle identifier.';
+  if (reason === 'BadEnvironmentKeyInToken') return 'The Apple key on this server is for the other environment. A TestFlight or App Store app needs a key that covers Production.';
+  if (reason === 'InvalidProviderToken' || reason === 'ExpiredProviderToken' || reason === 'MissingProviderToken') return 'Apple did not accept this server\'s key. Check that APNS_KEY, APNS_KEY_ID and APNS_TEAM_ID belong together and the key has not been revoked.';
+  if (status === 429 || reason === 'TooManyRequests' || reason === 'TooManyProviderTokenUpdates') return 'Apple is turning this server away for sending too often. Try again in a while.';
+  if (status >= 500) return 'Apple had a problem of its own. Try again in a while.';
+  return `Apple refused it${reason ? ` (${reason})` : ''}.`;
+}
+
 const b64 = (value: string | Buffer) => Buffer.from(value).toString('base64url');
 
 /** The signed pass Apple asks for with each request: who is sending (team, key) and when it was made. */

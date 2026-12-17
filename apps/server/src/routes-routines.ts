@@ -5,7 +5,7 @@ import { errands, messages, routines, users } from './db/schema.ts';
 import { HttpError, type Ctx, type UserRow } from './http.ts';
 import { redact } from './memory.ts';
 import { localTime } from './proactive.ts';
-import { BUDGET_PROBLEM, isDue, NO_MODEL_PROBLEM, SAVED_TEXT, settled, toRoutine, type RoutineRow } from './routines.ts';
+import { BUDGET_PROBLEM, isDue, NO_MODEL_PROBLEM, SAVED_TEXT, settled, toRoutine, type RoutineRow, SKIPPED_TITLE, START_PROBLEM } from './routines.ts';
 import { monthSpendUsd } from './store.ts';
 
 const TICK_MS = 60_000;
@@ -53,7 +53,12 @@ export function routineRoutes(app: FastifyInstance, ctx: Ctx) {
     const rows = await db.select().from(routines).where(and(eq(routines.userId, user.id), eq(routines.status, 'saved'), eq(routines.enabled, true))).orderBy(asc(routines.createdAt));
     for (const row of rows) {
       if (!isDue(row, local)) continue;
-      const skip = (problem: string) => db.update(routines).set({ lastRunDay: local.date, problem }).where(eq(routines.id, row.id));
+      // A run that did not happen is told to the owner once: the day is marked, so this is not repeated every minute.
+      const told = () => ctx.notify(user.id, { title: SKIPPED_TITLE, tag: `routine-skipped:${row.id}:${local.date}` });
+      const skip = async (problem: string) => {
+        await db.update(routines).set({ lastRunDay: local.date, problem }).where(eq(routines.id, row.id));
+        await told();
+      };
       // On her own she stops spending at the cap, and says so on the routine rather than in the conversation.
       if (!ctx.provider) {
         await skip(NO_MODEL_PROBLEM);
@@ -75,7 +80,8 @@ export function routineRoutes(app: FastifyInstance, ctx: Ctx) {
           break;
         }
         app.log.warn({ err }, 'a routine could not be started');
-        await db.update(routines).set({ problem: 'The last run could not be started.' }).where(eq(routines.id, row.id));
+        await db.update(routines).set({ problem: START_PROBLEM }).where(eq(routines.id, row.id));
+        await told();
       }
     }
     return started;

@@ -2,7 +2,7 @@ import { ERRAND_LIMITS, ErrandInput, type Errand, type ErrandStarted } from '@ai
 import { and, asc, eq, inArray, sql as dsql } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
 import { conversations, errands, messages } from './db/schema.ts';
-import { DONE_TITLE, FAILED_TITLE, isTemporary, outOfTime, RESTART_PROBLEM, RESTARTED_STEP, RETRY_STEP, STARTED_TEXT, toErrand, type ErrandRow } from './errands.ts';
+import { endedTitle, isTemporary, outOfTime, RESTART_PROBLEM, RESTARTED_STEP, RETRY_STEP, STARTED_TEXT, toErrand, type ErrandRow } from './errands.ts';
 import { HttpError, type Ctx, type ErrandRun } from './http.ts';
 import { redact } from './memory.ts';
 import { readChatStream } from './proactive.ts';
@@ -130,7 +130,7 @@ export function errandRoutes(app: FastifyInstance, ctx: Ctx, internalToken: (use
       ? await finish(row.id, { status: 'done', resultMessageId: outcome.messageId })
       : await finish(row.id, { status: 'failed', problem: timedOut ? outOfTime(env.errandMaxMinutes) : outcome.error });
     // Nothing is sent for one the owner stopped: they already know.
-    if (ended.length) await ctx.notify(row.userId, { title: outcome.messageId ? DONE_TITLE : FAILED_TITLE, tag: `errand:${row.id}`, ...(outcome.messageId ? { messageId: outcome.messageId } : {}) });
+    if (ended.length) await ctx.notify(row.userId, { title: endedTitle(row, Boolean(outcome.messageId)), tag: `errand:${row.id}`, ...(outcome.messageId ? { messageId: outcome.messageId } : {}) });
   }
 
   /** Works through what is waiting, oldest first, one at a time. Safe to call at any moment. */
@@ -162,7 +162,7 @@ export function errandRoutes(app: FastifyInstance, ctx: Ctx, internalToken: (use
           .where(and(eq(errands.id, row.id), eq(errands.status, 'running')));
       } else {
         const ended = await finish(row.id, { status: 'failed', problem: RESTART_PROBLEM });
-        if (ended.length) await ctx.notify(row.userId, { title: FAILED_TITLE, tag: `errand:${row.id}` });
+        if (ended.length) await ctx.notify(row.userId, { title: endedTitle(row, false), tag: `errand:${row.id}` });
       }
     }
     void pump();

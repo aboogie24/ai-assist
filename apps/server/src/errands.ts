@@ -32,6 +32,11 @@ export const outOfTime = (minutes: number) => `I ran out of time (${minutes} ${m
 /** The notification's title. Apple and the push relays can read it, so it never says what the errand was about. */
 export const DONE_TITLE = 'I finished what you asked me to look into.';
 export const FAILED_TITLE = 'I could not finish what you asked me to look into.';
+/** A routine's run was started by the clock, not asked for just now, so its notification says so. Never what it was about: Apple can read a title. */
+export const ROUTINE_DONE_TITLE = 'One of your routines finished.';
+export const ROUTINE_FAILED_TITLE = 'One of your routines could not finish.';
+/** The one line sent when background work ends. */
+export const endedTitle = (work: { routineId: string | null }, done: boolean) => (work.routineId ? (done ? ROUTINE_DONE_TITLE : ROUTINE_FAILED_TITLE) : done ? DONE_TITLE : FAILED_TITLE);
 
 export const toErrand = (e: ErrandRow): Errand => ({
   id: e.id,
