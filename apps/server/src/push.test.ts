@@ -3,6 +3,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
+import { testProblem } from './routes-push.ts';
 import { createMockPush, isPushEndpoint, loadVapidKeys, pushTitle } from './push.ts';
 
 test('only browser push relays over https are accepted as endpoints', () => {
@@ -36,4 +37,11 @@ test('the mock sender records what it was asked to send and reports a dropped su
   assert.deepEqual(await push.send({ ...target, endpoint: 'https://fcm.googleapis.com/fcm/send/gone' }, { title: 'Hello', tag: 't' }), { ok: false, gone: true, status: 410 });
   assert.equal(push.sent.length, 2);
   assert.match(lines[0]!, /mock push to fcm\.googleapis\.com: Hello/);
+});
+
+test('a test says why a phone did not get it, even when a browser did', () => {
+  assert.equal(testProblem({ browsers: 1, phones: 1, problems: [] }), null);
+  assert.match(testProblem({ browsers: 0, phones: 0, problems: [] })!, /No browser or phone/);
+  assert.match(testProblem({ browsers: 0, phones: 0, problems: ['Apple said no.'] })!, /^It did not reach your phone\. Apple said no\.$/);
+  assert.match(testProblem({ browsers: 1, phones: 0, problems: ['Apple said no.'] })!, /^It reached 1 browser, but not every phone\. Apple said no\.$/);
 });

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { createPublicKey, generateKeyPairSync, verify } from 'node:crypto';
 import { test } from 'node:test';
-import { apnsConfig, apnsPayload, apnsToken, collapseId, createMockApns, isDeviceToken, readApnsKey } from './apns.ts';
+import { apnsConfig, apnsPayload, apnsProblem, apnsToken, collapseId, createMockApns, isDeviceToken, readApnsKey } from './apns.ts';
 
 const pair = generateKeyPairSync('ec', { namedCurve: 'P-256' });
 const pem = pair.privateKey.export({ type: 'pkcs8', format: 'pem' }) as string;
@@ -57,4 +57,15 @@ test('the stand-in sender records what it was asked to send and reports a device
   assert.deepEqual(await apns.send({ token: 'ab'.repeat(32), sandbox: false }, { title: 'Hello', tag: 't' }), { ok: true, gone: false, status: 200 });
   assert.equal((await apns.send({ token: `dead${'ab'.repeat(30)}`, sandbox: true }, { title: 'Hello', tag: 't' })).gone, true);
   assert.deepEqual(apns.sent.map((s) => s.title), ['Hello', 'Hello']);
+});
+
+test('a refusal from Apple is put in words the owner can act on', () => {
+  assert.match(apnsProblem(0), /could not reach Apple/);
+  assert.match(apnsProblem(410, 'Unregistered'), /Open the app/);
+  assert.match(apnsProblem(400, 'BadDeviceToken'), /Open the app/);
+  assert.match(apnsProblem(400, 'DeviceTokenNotForTopic'), /APNS_TOPIC/);
+  assert.match(apnsProblem(403, 'BadEnvironmentKeyInToken'), /Production/);
+  assert.match(apnsProblem(403, 'InvalidProviderToken'), /APNS_KEY, APNS_KEY_ID and APNS_TEAM_ID/);
+  assert.match(apnsProblem(503), /Try again/);
+  assert.equal(apnsProblem(400, 'PayloadEmpty'), 'Apple refused it (PayloadEmpty).');
 });

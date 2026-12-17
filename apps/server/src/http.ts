@@ -156,6 +156,13 @@ export interface Doer {
 }
 
 /** What every route module gets. */
+/** What became of one notification. `problems` has one line, in plain words, for each different reason a phone did not take it. */
+export interface Delivery {
+  browsers: number;
+  phones: number;
+  problems: string[];
+}
+
 export interface Ctx {
   db: Db;
   sql: Sql;
@@ -189,5 +196,7 @@ export interface Ctx {
   apns: ApnsSender | null;
   /** Sends a notification to every browser and phone the owner subscribed. Never throws; returns how many accepted it. */
   notify(userId: string, message: PushMessage): Promise<number>;
+  /** The same send, with what became of it: how many browsers and phones took it, and why each phone that did not. */
+  deliver(userId: string, message: PushMessage): Promise<Delivery>;
   requireUser(req: FastifyRequest): Promise<UserRow>;
 }

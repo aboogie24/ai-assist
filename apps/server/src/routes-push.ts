@@ -2,11 +2,23 @@ import { PushDeviceInput, PushSubscribeInput, type PushStatus } from '@ai-assist
 import { and, eq, sql as dsql } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
 import { pushDevices, pushSubscriptions } from './db/schema.ts';
-import { HttpError, type Ctx } from './http.ts';
+import { HttpError, type Ctx, type Delivery } from './http.ts';
 import { isPushEndpoint } from './push.ts';
 
 const MAX_BROWSERS = 10;
 const MAX_PHONES = 10;
+
+/**
+ * What to tell the owner after a test, or null when every phone took it. A phone that did not take it is said
+ * even when a browser did: that is the one they are usually asking about.
+ */
+export function testProblem(sent: Delivery): string | null {
+  if (sent.problems.length) {
+    const reached = [sent.phones ? `${sent.phones} phone${sent.phones === 1 ? '' : 's'}` : '', sent.browsers ? `${sent.browsers} browser${sent.browsers === 1 ? '' : 's'}` : ''].filter(Boolean).join(' and ');
+    return `${reached ? `It reached ${reached}, but not every phone. ` : 'It did not reach your phone. '}${sent.problems.join(' ')}`;
+  }
+  return sent.browsers + sent.phones === 0 ? 'No browser or phone accepted it. Turn notifications on here and try again.' : null;
+}
 
 /** Notifications: which browsers and phones asked for them, and a way to try one. */
 export function pushRoutes(app: FastifyInstance, ctx: Ctx) {
@@ -65,8 +77,9 @@ export function pushRoutes(app: FastifyInstance, ctx: Ctx) {
 
   app.post('/push/test', async (req) => {
     const user = await ctx.requireUser(req);
-    const sent = await ctx.notify(user.id, { title: 'This is how I will reach you.', tag: 'test' });
-    if (sent === 0) throw new HttpError(409, 'not_delivered', 'No browser or phone accepted it. Turn notifications on here and try again.');
-    return { sent };
+    const sent = await ctx.deliver(user.id, { title: 'This is how I will reach you.', tag: 'test' });
+    const problem = testProblem(sent);
+    if (problem) throw new HttpError(409, 'not_delivered', problem);
+    return { sent: sent.browsers + sent.phones };
   });
 }

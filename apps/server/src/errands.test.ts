@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { DONE_TITLE, errandBlock, FAILED_TITLE, outOfTime, stepText, toErrand, type ErrandRow } from './errands.ts';
+import { DONE_TITLE, endedTitle, errandBlock, FAILED_TITLE, ROUTINE_DONE_TITLE, ROUTINE_FAILED_TITLE, outOfTime, stepText, toErrand, type ErrandRow } from './errands.ts';
 import { Classification } from './memory.ts';
 
 test('a step says what she did without carrying a whole address', () => {
@@ -61,4 +61,11 @@ test('only a failure that passes on its own is worth a second try', async () => 
   assert.equal(isTemporary('Anthropic rejected the request: too long'), false);
   assert.equal(isTemporary('The monthly budget is used up, so I did not start this.'), false);
   assert.equal(isTemporary(null), false);
+});
+
+test('a routine\'s run says it was a routine, and never what it was about', () => {
+  assert.equal(endedTitle({ routineId: null }, true), DONE_TITLE);
+  assert.equal(endedTitle({ routineId: null }, false), FAILED_TITLE);
+  assert.equal(endedTitle({ routineId: 'r1' }, true), ROUTINE_DONE_TITLE);
+  assert.equal(endedTitle({ routineId: 'r1' }, false), ROUTINE_FAILED_TITLE);
 });
