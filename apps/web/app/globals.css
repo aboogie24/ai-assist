@@ -608,3 +608,27 @@ dialog.modal::backdrop { background: rgba(6, 4, 10, 0.66); }
   .bar .kbd { display: none; }
   .tabs button { padding: 5px 8px; }
 }
+
+/* Me → Models */
+.models { width: min(720px, 100%); display: flex; flex-direction: column; gap: 12px; }
+.models h3 { margin: 6px 0 0; font-size: 15px; font-weight: 600; }
+.models select { min-width: 0; max-width: 100%; }
+.models-usual { display: flex; flex-direction: column; gap: 8px; }
+.models-row { flex-direction: row; align-items: center; gap: 12px; font-size: 14px; }
+.models-row > span { flex: 0 0 96px; color: var(--text); }
+.models-row select { flex: 1; }
+.models-rules { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+.models-rules li { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 9px 0; border-top: 1px solid var(--line); font-size: 14px; overflow-wrap: anywhere; }
+.models-rules li:last-child { border-bottom: 1px solid var(--line); }
+.models-rules b { font-weight: 600; }
+.models-rules em { color: var(--muted); font-style: normal; }
+.models-rules .btn { flex: none; }
+.models-add { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; border: 1px dashed var(--line); border-radius: 12px; padding: 12px; }
+.models-add .hint, .models-add-buttons { grid-column: 1 / -1; }
+.models-add-buttons { display: flex; gap: 8px; }
+.models-new { align-self: flex-start; }
+@media (max-width: 560px) {
+  .models-add { grid-template-columns: minmax(0, 1fr); }
+  .models-row { flex-direction: column; align-items: stretch; gap: 5px; }
+  .models-row > span { flex: none; }
+}

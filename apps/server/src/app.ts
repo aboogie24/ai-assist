@@ -20,6 +20,7 @@ import { giveStarters, giveStartersToAll } from './starters.ts';
 import { taskRoutes } from './routes-tasks.ts';
 import { createMcp, createMockMcp, parseServers, parseTokens, withExtraServers } from './mcp.ts';
 import { webRoutes } from './routes-web.ts';
+import { modelRoutes } from './routes-models.ts';
 import { pushRoutes } from './routes-push.ts';
 import type { Env } from './env.ts';
 import { HttpError, type Ctx } from './http.ts';
@@ -296,6 +297,7 @@ export async function buildApp({ db, sql, env }: { db: Db; sql: Sql; env: Env })
   actionRoutes(app, ctx);
   backupRoutes(app, ctx);
   webRoutes(app, ctx);
+  modelRoutes(app, ctx);
   profileRoutes(app, ctx);
   skillRoutes(app, ctx);
   // Accounts that were here before a starter skill shipped get it now, once.

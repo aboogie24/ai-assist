@@ -449,6 +449,30 @@ export const ModelCall = z.object({
 export type ModelCall = z.infer<typeof ModelCall>;
 
 /** Me → Connections: whether she may use the web. */
+/** Me → Models: which model answers what. */
+export const ModelEffort = z.enum(['low', 'medium', 'high', 'xhigh', 'max']);
+export type ModelEffort = z.infer<typeof ModelEffort>;
+export const ModelChoice = z.object({ model: z.string(), effort: ModelEffort });
+export type ModelChoice = z.infer<typeof ModelChoice>;
+const ModelRow = z.object({ deep: ModelChoice.optional(), general: ModelChoice.optional(), quick: ModelChoice.optional() });
+/** The kinds of work that can have a model of their own. Anything else uses the class's model. */
+export const MODEL_KINDS = ['private', 'pictures', 'code', 'writing'] as const;
+export type ModelKind = (typeof MODEL_KINDS)[number];
+export const ModelChoices = z.object({
+  classes: ModelRow.default({}),
+  kinds: z.object({ private: ModelRow.optional(), pictures: ModelRow.optional(), code: ModelRow.optional(), writing: ModelRow.optional() }).default({}),
+});
+export type ModelChoices = z.infer<typeof ModelChoices>;
+export const ModelSettings = z.object({
+  /** The models that can be chosen, with the price per million tokens the ledger uses. */
+  available: z.array(z.object({ id: z.string(), input: z.number(), output: z.number() })),
+  /** What the server's own settings give, before any choice made here. */
+  server: z.object({ classes: z.object({ deep: ModelChoice, general: ModelChoice, quick: ModelChoice }), kinds: ModelChoices.shape.kinds }),
+  /** What the owner chose here. A cell left out follows the server's settings. */
+  chosen: ModelChoices,
+});
+export type ModelSettings = z.infer<typeof ModelSettings>;
+
 export const WebSettings = z.object({
   enabled: z.boolean(),
   /** False when no model is connected, so there is nothing to search with. */
@@ -1328,6 +1352,9 @@ export function createClient(opts: ClientOptions) {
     backups: () => call(BackupStatus, 'GET', '/backups'),
     /** Takes a backup now and waits for it to be verified. */
     runBackup: () => call(BackupStatus, 'POST', '/backups/run'),
+    models: () => call(ModelSettings, 'GET', '/models'),
+    /** Replaces every choice made here; an empty one puts the server's settings back in force. */
+    setModels: (chosen: ModelChoices) => call(ModelSettings, 'PUT', '/models', chosen),
     webAccess: () => call(WebSettings, 'GET', '/web'),
     setWebAccess: (enabled: boolean) => call(WebSettings, 'PUT', '/web', { enabled }),
     mcp: () => call(McpPage, 'GET', '/mcp'),

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { costUsd, decide, DEFAULT_MODELS, pickKind, route, routeTable, stepUp } from './policy.ts';
+import { CHAT_MODELS, costUsd, decide, DEFAULT_MODELS, inForce, pickKind, readChoices, route, routeTable, stepUp } from './policy.ts';
 
 test('under 80% nothing changes', () => {
   assert.deepEqual(decide({ wanted: 'deep', forced: false, spentUsd: 100, monthlyBudgetUsd: 250 }), { taskClass: 'deep' });
@@ -74,4 +74,34 @@ test('a kind can have its own model for one class, and its own effort', () => {
   assert.deepEqual(route(DEFAULT_MODELS, table, 'private', 'general'), { model: 'some-local-model', effort: DEFAULT_MODELS.general.effort });
   assert.deepEqual(route(DEFAULT_MODELS, table, 'other', 'deep'), DEFAULT_MODELS.deep);
   assert.deepEqual(route(DEFAULT_MODELS, table, 'writing', 'quick'), DEFAULT_MODELS.quick);
+});
+
+test('the owner\'s choices lie over the server\'s settings', () => {
+  const table = routeTable({ MODEL_CODE_DEEP: 'claude-opus-5-5', MODEL_CODE_GENERAL: 'claude-sonnet-5' }, DEFAULT_MODELS);
+  const now = inForce(DEFAULT_MODELS, table, { classes: { general: { model: 'claude-haiku-5-5', effort: 'low' } }, kinds: { code: { deep: { model: 'claude-fable-5-2', effort: 'max' } }, private: { quick: { model: 'claude-sonnet-5-5', effort: 'low' } } } });
+  assert.equal(now.models.general.model, 'claude-haiku-5-5');
+  assert.deepEqual(now.models.deep, DEFAULT_MODELS.deep);
+  // Chosen in the app wins for that cell; the server's setting for the other class of the same kind stays.
+  assert.deepEqual(route(now.models, now.routes, 'code', 'deep'), { model: 'claude-fable-5-2', effort: 'max' });
+  assert.equal(route(now.models, now.routes, 'code', 'general').model, 'claude-sonnet-5');
+  assert.equal(route(now.models, now.routes, 'private', 'quick').model, 'claude-sonnet-5-5');
+  // A kind with nothing chosen follows the owner's choice for the class.
+  assert.equal(route(now.models, now.routes, 'writing', 'general').model, 'claude-haiku-5-5');
+  // Nothing chosen: exactly the server's settings.
+  assert.deepEqual(inForce(DEFAULT_MODELS, table, null), { models: DEFAULT_MODELS, routes: table });
+  assert.deepEqual(inForce(DEFAULT_MODELS, {}, {}), { models: DEFAULT_MODELS, routes: {} });
+});
+
+test('choices from the app are kept only when every part of them is allowed', () => {
+  const ok = { classes: { deep: { model: 'claude-opus-5-5', effort: 'high' } }, kinds: { code: { general: { model: 'claude-sonnet-5-5', effort: 'medium' } }, writing: {} } };
+  assert.deepEqual(readChoices(ok, CHAT_MODELS), { classes: ok.classes, kinds: { code: ok.kinds.code } });
+  assert.deepEqual(readChoices({}, CHAT_MODELS), { classes: {}, kinds: {} });
+  assert.equal(readChoices({ classes: { deep: { model: 'not-a-model', effort: 'high' } } }, CHAT_MODELS), null);
+  assert.equal(readChoices({ classes: { deep: { model: 'claude-opus-5-5', effort: 'enormous' } } }, CHAT_MODELS), null);
+  assert.equal(readChoices({ classes: { huge: { model: 'claude-opus-5-5', effort: 'high' } } }, CHAT_MODELS), null);
+  assert.equal(readChoices({ kinds: { other: { deep: { model: 'claude-opus-5-5', effort: 'high' } } } }, CHAT_MODELS), null);
+  assert.equal(readChoices({ kinds: { poetry: {} } }, CHAT_MODELS), null);
+  assert.equal(readChoices('x', CHAT_MODELS), null);
+  // Embedding models are priced but are not chat models.
+  assert.ok(!CHAT_MODELS.includes('text-embedding-3-small'));
 });
