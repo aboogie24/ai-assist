@@ -239,6 +239,13 @@
       "when": 1797327731686,
       "tag": "0033_dusty_frank_castle",
       "breakpoints": true
+    },
+    {
+      "idx": 34,
+      "version": "7",
+      "when": 1797570709937,
+      "tag": "0034_broken_cable",
+      "breakpoints": true
     }
   ]
 }

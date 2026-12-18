@@ -234,6 +234,13 @@ export type ErrandStatus = z.infer<typeof ErrandStatus>;
 export const ERRAND_LIMITS = { text: 4000, waiting: 3, steps: 60, starts: 2, files: 5 } as const;
 /** What the reply says when she offers one, and once one has started. Fixed words: no model writes these. */
 export const ERRAND_OFFER_TEXT = 'That needs a fair bit of looking into. I can work on it in the background and tell you when it is done, or answer now with what a quick look gives me.';
+/** Shown while a reply is being handed to a stronger model. */
+export const STEP_UP_TEXT = 'Thinking harder about this';
+/** The class a reply ran on, for the small line under it: " · deep", or " · deep · stepped up from general". */
+export function classLabel(taskClass: string | null | undefined, steppedFrom?: string | null): string {
+  if (!taskClass) return '';
+  return ` · ${taskClass}${steppedFrom ? ` · stepped up from ${steppedFrom}` : ''}`;
+}
 export const ERRAND_STARTED_TEXT = 'I am working on this in the background. I will tell you when it is done.';
 export const Errand = z.object({
   id: z.string(),
@@ -338,6 +345,8 @@ export const ChatMessage = z.object({
   content: z.string(),
   model: z.string().nullable(),
   taskClass: TaskClass.nullable(),
+  /** The class this reply started on, when it was handed to a stronger model part-way. */
+  steppedFrom: TaskClass.nullable().default(null),
   /** How many relevant private memories were held back from this answer. */
   withheldPrivate: z.number(),
   /** The people and topics the held-back ones name, most-named first. Each can be allowed for good. */
@@ -378,6 +387,8 @@ export const ChatEvent = z.discriminatedUnion('type', [
     web: z.boolean().default(false),
   }),
   z.object({ type: z.literal('delta'), text: z.string() }),
+  /** The reply is being handed to a stronger model part-way: what answers from here on. */
+  z.object({ type: z.literal('stepup'), taskClass: TaskClass, model: z.string() }),
   /** A search or a page read is starting. `text` is the query or the address. */
   z.object({ type: z.literal('web'), kind: z.enum(['search', 'fetch']), text: z.string() }),
   /** She called an outside tool. `asks`: it was not run, only put to the owner. */

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Animated, Easing, FlatList, KeyboardAvoidingView, Linking, PanResponder, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View, type NativeScrollEvent, type NativeSyntheticEvent } from 'react-native';
-import { routineKind, routineWhen, type Errand, type Routine, type RoutineCadence } from '@ai-assist/core';
+import { classLabel, STEP_UP_TEXT, routineKind, routineWhen, type Errand, type Routine, type RoutineCadence } from '@ai-assist/core';
 import { Formatted } from './formatted';
 import { useEdges } from './layout';
 import type { NudgeControls } from './nudges';
@@ -459,10 +459,11 @@ function ReplyExtras({ row, busy, canRetry, errands, onAskAgain, onAllowPrivate,
           <Text style={s.chipGoldText}>Search the web</Text>
         </Pressable>
       ) : null}
+      {row.pending && row.stepping ? <Text style={s.meta}>{STEP_UP_TEXT}…</Text> : null}
       {row.model && !row.pending ? (
         <Text style={s.meta}>
           {shortModel(row.model)}
-          {row.taskClass ? ` · ${row.taskClass}` : ''}
+          {classLabel(row.taskClass, row.steppedFrom)}
           {row.notice ? ` · ${row.notice}` : ''}
         </Text>
       ) : null}

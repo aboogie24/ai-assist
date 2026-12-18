@@ -78,6 +78,8 @@ export const messages = pgTable(
     content: text('content').notNull(),
     model: text('model'),
     taskClass: text('task_class', { enum: ['deep', 'general', 'quick'] }),
+    // The class this reply started on, when it was handed to the next one up part-way. Null: it was not.
+    steppedFrom: text('stepped_from', { enum: ['deep', 'general', 'quick'] }),
     withheldPrivate: integer('withheld_private').notNull().default(0),
     // The people and topics the held-back ones name, so the owner can be offered "always for this one". Never sent to a model.
     withheldTopics: jsonb('withheld_topics').$type<{ id: string; name: string }[]>().notNull().default([]),

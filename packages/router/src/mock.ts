@@ -76,6 +76,20 @@ export function createMockProvider(): Provider {
         const answer = known && req.onTool ? await req.onTool({ name: tool[1]!, input: tool[2] ? JSON.parse(tool[2]) : {} }) : null;
         text = `[mock ${req.model}] ${answer ? `${answer.isError ? 'Tool refused' : 'Tool said'}: ${answer.text}` : 'I do not have that tool.'}`;
       }
+      // "harder" in the message: asks for the stronger model, if that is on offer, after saying a first line.
+      // With "save first" it saves a task before asking, so what the handover carries can be checked.
+      if (/\bharder\b/i.test(last) && req.onTool && req.tools?.some((t) => t.name === 'think_harder')) {
+        const opening = `[mock ${req.model}] This one is harder than it looks.`;
+        req.onText(opening);
+        if (/\bsave first\b/i.test(last) && req.tools.some((t) => t.name === 'save_task')) await req.onTool({ name: 'save_task', input: { text: 'Check the handover' } });
+        const answer = await req.onTool({ name: 'think_harder', input: { reason: 'Mock reason: it needs careful thought.' } });
+        if (answer.stop) return { text: opening, model: req.model, usage: usage(req.system + last, opening), refused: false, truncated: false, stopped: true };
+      }
+      // A reply that was handed up says what it was handed, so the handover can be read on the screen.
+      const handed = /<handover>\nWhy it was handed to you: ([^\n]*)/.exec(last);
+      // "slowly": the stronger model takes a moment, so the note shown while it takes over can be seen.
+      if (handed && !req.web && /\bslowly\b/i.test(last)) await new Promise((resolve) => setTimeout(resolve, 2500));
+      if (handed) text = `[mock ${req.model}] Taking over. Reason given: ${handed[1]} Calls carried over: ${(last.match(/<call tool="/g) ?? []).length}.`;
       // "claim a card": says there is a card without making one, as a smaller model sometimes does.
       if (/^claim a card$/i.test(last)) text = 'I have put the skill on a card for you. Press Confirm on the card and it goes live.';
       // "save skill: name | when to use | instructions" calls the save tool, so the card path can be tested.
