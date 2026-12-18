@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { costUsd, decide, stepUp } from './policy.ts';
+import { costUsd, decide, DEFAULT_MODELS, pickKind, route, routeTable, stepUp } from './policy.ts';
 
 test('under 80% nothing changes', () => {
   assert.deepEqual(decide({ wanted: 'deep', forced: false, spentUsd: 100, monthlyBudgetUsd: 250 }), { taskClass: 'deep' });
@@ -46,4 +46,32 @@ test('a step up obeys the budget', () => {
   // At the cap only the small model runs.
   assert.equal(stepUp({ from: 'quick', forced: false, already: false, spentUsd: 250, monthlyBudgetUsd: 250 }), null);
   assert.equal(stepUp({ from: 'general', forced: false, already: false, spentUsd: 9999, monthlyBudgetUsd: 0 }), 'deep');
+});
+
+test('one kind per reply: private first, then pictures, then what the router said', () => {
+  assert.equal(pickKind({ said: 'code', pictures: true, private: true }), 'private');
+  assert.equal(pickKind({ said: 'code', pictures: true, private: false }), 'pictures');
+  assert.equal(pickKind({ said: 'code', pictures: false, private: false }), 'code');
+  assert.equal(pickKind({ said: 'writing', pictures: false, private: false }), 'writing');
+  assert.equal(pickKind({ said: null, pictures: false, private: false }), 'other');
+  // A model cannot name the kinds the server decides.
+  assert.equal(pickKind({ said: 'private', pictures: false, private: false }), 'other');
+  assert.equal(pickKind({ said: 'pictures', pictures: false, private: false }), 'other');
+});
+
+test('with nothing configured every kind uses the class\'s usual model', () => {
+  const table = routeTable({}, DEFAULT_MODELS);
+  assert.deepEqual(table, {});
+  for (const kind of ['private', 'pictures', 'code', 'writing', 'other'] as const) assert.deepEqual(route(DEFAULT_MODELS, table, kind, 'deep'), DEFAULT_MODELS.deep);
+});
+
+test('a kind can have its own model for one class, and its own effort', () => {
+  const table = routeTable({ MODEL_CODE_DEEP: ' claude-opus-5-5 ', MODEL_CODE_DEEP_EFFORT: 'max', MODEL_PRIVATE_GENERAL: 'some-local-model', MODEL_PRIVATE_GENERAL_EFFORT: 'enormous', MODEL_OTHER_DEEP: 'ignored', MODEL_WRITING_QUICK: '  ' }, DEFAULT_MODELS);
+  assert.deepEqual(route(DEFAULT_MODELS, table, 'code', 'deep'), { model: 'claude-opus-5-5', effort: 'max' });
+  // Only that class: code at general is the usual general model.
+  assert.deepEqual(route(DEFAULT_MODELS, table, 'code', 'general'), DEFAULT_MODELS.general);
+  // An effort that is not one of the five falls back to the class's.
+  assert.deepEqual(route(DEFAULT_MODELS, table, 'private', 'general'), { model: 'some-local-model', effort: DEFAULT_MODELS.general.effort });
+  assert.deepEqual(route(DEFAULT_MODELS, table, 'other', 'deep'), DEFAULT_MODELS.deep);
+  assert.deepEqual(route(DEFAULT_MODELS, table, 'writing', 'quick'), DEFAULT_MODELS.quick);
 });

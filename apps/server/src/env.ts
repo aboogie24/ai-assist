@@ -1,4 +1,4 @@
-import { DEFAULT_MODELS, type Effort, type ModelChoice, type TaskClass } from '@ai-assist/router';
+import { DEFAULT_MODELS, routeTable, type Effort, type ModelChoice, type TaskClass } from '@ai-assist/router';
 
 const choice = (cls: TaskClass): ModelChoice => {
   const key = cls.toUpperCase();
@@ -7,6 +7,8 @@ const choice = (cls: TaskClass): ModelChoice => {
     effort: (process.env[`MODEL_${key}_EFFORT`] as Effort | undefined) || DEFAULT_MODELS[cls].effort,
   };
 };
+
+const models = { deep: choice('deep'), general: choice('general'), quick: choice('quick') } satisfies Record<TaskClass, ModelChoice>;
 
 // Defaults match the Postgres container in compose.yaml (published on localhost:5433).
 export const env = {
@@ -29,7 +31,9 @@ export const env = {
   // "anthropic" (needs ANTHROPIC_API_KEY) or "mock" (canned replies, no key, no spend).
   modelProvider: process.env.MODEL_PROVIDER || 'anthropic',
   hasAnthropicKey: Boolean(process.env.ANTHROPIC_API_KEY),
-  models: { deep: choice('deep'), general: choice('general'), quick: choice('quick') } satisfies Record<TaskClass, ModelChoice>,
+  models,
+  /** Models for particular kinds of work (MODEL_CODE_DEEP and the like). Empty unless set: every kind then uses `models`. */
+  routes: routeTable(process.env, models),
   // Search by meaning: "openai" (needs OPENAI_API_KEY) or "mock" (testing). Without a key it is off and recall is
   // by keyword. Only normal memories, normal items and the message being answered are ever sent to it.
   embeddingsProvider: process.env.EMBEDDINGS_PROVIDER || 'openai',

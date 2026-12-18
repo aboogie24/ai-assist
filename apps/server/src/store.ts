@@ -1,5 +1,5 @@
 import type { Action, ChatMessage, Fact, MemoryChange } from '@ai-assist/core';
-import { costUsd, type TaskClass, type Usage } from '@ai-assist/router';
+import { costUsd, type TaskClass, type TaskKind, type Usage } from '@ai-assist/router';
 import { and, asc, desc, eq, gte, inArray, isNull, sql as dsql } from 'drizzle-orm';
 import type { Db } from './db/index.ts';
 import { actions, errands, factHistory, facts, files, inferenceRejections, messages, modelCalls, routines } from './db/schema.ts';
@@ -104,6 +104,8 @@ export async function logCall(
     provider: string;
     model: string;
     taskClass: TaskClass | null;
+    /** The kind of work a chat call was routed as. */
+    kind?: TaskKind;
     usage: Usage;
     factIds?: string[];
     privateSent?: number;
@@ -119,6 +121,7 @@ export async function logCall(
     provider: call.provider,
     model: call.model,
     taskClass: call.taskClass,
+    kind: call.kind ?? null,
     inputTokens: call.usage.inputTokens,
     outputTokens: call.usage.outputTokens,
     costUsd: cost,
