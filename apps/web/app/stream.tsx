@@ -141,6 +141,12 @@ const excerptOf = (text: string) => {
 };
 
 const SPEAK_KEY = 'nefertiti.speakReplies';
+/** The height the owner dragged the message field to. Remembered in this browser only. */
+const FIELD_KEY = 'nefertiti.messageFieldHeight';
+/** The message field grows with its text up to this share of the window; dragging can take it further. */
+const FIELD_GROWS_TO = 0.5;
+const FIELD_DRAGS_TO = 0.7;
+const FIELD_STEP = 24;
 
 export function Stream({
   user,
@@ -254,6 +260,46 @@ export function Stream({
   const threadRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const pickerRef = useRef<HTMLInputElement>(null);
+  // The message field: as tall as its text, never shorter than the height the owner dragged it to.
+  const [fieldHeight, setFieldHeight] = useState<number | null>(null);
+  const [winHeight, setWinHeight] = useState(0);
+  const fieldFloor = useRef(0);
+  const dragFrom = useRef<{ y: number; height: number } | null>(null);
+  useEffect(() => {
+    try {
+      const kept = Number(window.localStorage.getItem(FIELD_KEY));
+      if (kept > 0) setFieldHeight(kept);
+    } catch {}
+    const measure = () => setWinHeight(window.innerHeight);
+    measure();
+    window.addEventListener('resize', measure);
+    return () => window.removeEventListener('resize', measure);
+  }, []);
+  useLayoutEffect(() => {
+    const el = inputRef.current;
+    if (!el || !winHeight) return;
+    // If the latest moment is in view, keep it in view as the field takes room from the thread.
+    const thread = threadRef.current;
+    const atEnd = !!thread && thread.scrollHeight - thread.scrollTop - thread.clientHeight < 40;
+    el.style.height = 'auto';
+    const edges = el.offsetHeight - el.clientHeight;
+    const text = el.scrollHeight + edges;
+    if (!draft) fieldFloor.current = text;
+    const dragged = Math.min(fieldHeight ?? 0, Math.round(winHeight * FIELD_DRAGS_TO));
+    const height = Math.max(Math.min(text, Math.round(winHeight * FIELD_GROWS_TO)), dragged);
+    el.style.height = `${height}px`;
+    el.style.overflowY = text > height ? 'auto' : 'hidden';
+    if (atEnd && thread) thread.scrollTop = thread.scrollHeight;
+  }, [draft, fieldHeight, winHeight, active]);
+  const keepFieldHeight = (to: number | null) => {
+    const floor = fieldFloor.current || 60;
+    const height = to === null || to <= floor ? null : Math.min(Math.round(to), Math.round(window.innerHeight * FIELD_DRAGS_TO));
+    setFieldHeight(height);
+    try {
+      if (height === null) window.localStorage.removeItem(FIELD_KEY);
+      else window.localStorage.setItem(FIELD_KEY, String(height));
+    } catch {}
+  };
   const convRef = useRef<string | null>(null);
   const freshRef = useRef(false);
   /** Undefined on the whole-day view; otherwise the conversation this pane is for (null until it starts). */
@@ -864,6 +910,31 @@ export function Stream({
       {topError && <p className="error center" role="alert">{topError}</p>}
 
       <form className="composer" onSubmit={submit}>
+        <div
+          className="composer-grip"
+          role="separator"
+          aria-orientation="horizontal"
+          aria-label="Resize the message field. Arrow up makes it taller, arrow down shorter."
+          title="Drag to resize. Double-click to reset."
+          tabIndex={0}
+          onPointerDown={(e) => {
+            if (!inputRef.current) return;
+            dragFrom.current = { y: e.clientY, height: inputRef.current.offsetHeight };
+            e.currentTarget.setPointerCapture(e.pointerId);
+            e.preventDefault();
+          }}
+          onPointerMove={(e) => {
+            if (dragFrom.current) keepFieldHeight(dragFrom.current.height + dragFrom.current.y - e.clientY);
+          }}
+          onPointerUp={() => (dragFrom.current = null)}
+          onPointerCancel={() => (dragFrom.current = null)}
+          onDoubleClick={() => keepFieldHeight(null)}
+          onKeyDown={(e) => {
+            if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
+            e.preventDefault();
+            keepFieldHeight((inputRef.current?.offsetHeight ?? 0) + (e.key === 'ArrowUp' ? FIELD_STEP : -FIELD_STEP));
+          }}
+        />
         {(about || scope || attached.length > 0 || uploading > 0 || freshNote) && (
           <div className="chips tight">
             {scope && (
