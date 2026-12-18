@@ -166,7 +166,7 @@ export function createMockProvider(): Provider {
         // A connected tool server named in the message stands in for "one of the tools can answer this".
         const toolFits = [...req.system.matchAll(/^([a-z0-9-]+): /gm)].some((m) => new RegExp(`\\b${m[1]}\\b`, 'i').test(req.prompt));
         // "research" or "compare" stands in for a job big enough to offer as an errand.
-        value = { taskClass: /think hard|step by step|plan/i.test(req.prompt) ? 'deep' : 'general', web: /\b(latest|news|look up|search|today's|price of|weather|research)\b/i.test(req.prompt) && !toolFits, big: /\b(research|compare)\b/i.test(req.prompt) };
+        value = { taskClass: /think hard|step by step|plan/i.test(req.prompt) ? 'deep' : 'general', web: /\b(latest|news|look up|search|today's|price of|weather|research)\b/i.test(req.prompt) && !toolFits, big: /\b(research|compare)\b/i.test(req.prompt), kind: /\b(code|script|function|bug)\b/i.test(req.prompt) ? 'code' : /\b(draft|rewrite|polish)\b/i.test(req.prompt) ? 'writing' : 'other' };
         // "every weekday/day/<day> at HH:MM, <task>" stands in for a request to do something on a schedule.
         const sched = /^every\s+(weekday|day|sunday|monday|tuesday|wednesday|thursday|friday|saturday)\s+at\s+(\d{1,2}):(\d{2}),?\s+(.+)$/is.exec(req.prompt.trim());
         if (sched) {

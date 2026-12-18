@@ -1,5 +1,5 @@
 import { ALLOWANCE_LIMITS, ChatInput, STEP_UP_TEXT, type ChatEvent } from '@ai-assist/core';
-import { decide, describeProviderError, stepUp, type ChatTurn, type ImagePart, type StreamResult, type TaskClass, type ToolAnswer } from '@ai-assist/router';
+import { decide, describeProviderError, pickKind, route, stepUp, type ChatTurn, type ImagePart, type StreamResult, type TaskClass, type TaskKind, type ToolAnswer } from '@ai-assist/router';
 import { and, asc, desc, eq, gt, inArray, isNull, sql as dsql } from 'drizzle-orm';
 import { errandBlock, OFFER_TEXT, stepText } from './errands.ts';
 import { OFFER_TEXT as ROUTINE_OFFER, type RoutineAsk } from './routines.ts';
@@ -134,6 +134,7 @@ export function chatRoutes(app: FastifyInstance, ctx: Ctx) {
     let suggested = false;
     let big = false;
     let routine: RoutineAsk | null = null;
+    let saidKind: TaskKind | null = null;
     if ((!forced || askWeb) && !budgetSpent) {
       try {
         const quick = env.models.quick;
@@ -151,6 +152,7 @@ export function chatRoutes(app: FastifyInstance, ctx: Ctx) {
         if (result.value && !forced) wanted = result.value.taskClass;
         if (result.value && askWeb) suggested = result.value.web;
         big = Boolean(result.value?.big);
+        saidKind = result.value?.kind ?? null;
         routine = result.value?.routine ?? null;
       } catch (err) {
         req.log.warn({ err }, 'classification failed; using the general model');
@@ -490,6 +492,13 @@ export function chatRoutes(app: FastifyInstance, ctx: Ctx) {
     }
     // She is told in her instructions that pictures are in front of her: see picturesBlock for why that is needed.
     const picturesSent = [...fileImages.values()].reduce((n, list) => n + list.length, 0);
+    // ----- the kind of work, and so which model: private things first, then pictures, then what the router made of the message -----
+    // Decided here, once it is known what this reply carries. With no models set for kinds this changes nothing.
+    const kind = pickKind({ said: saidKind, pictures: picturesSent > 0, private: once || privateSent + rosterPrivate > 0 });
+    const working = route(env.models, env.routes, kind, startClass);
+    // Private work that has models of its own steps up only to another of them: a reply sent to a model chosen
+    // for private things is never handed to one that was not.
+    const upClass = higher && !(kind === 'private' && env.routes.private && !env.routes.private[higher]) ? higher : null;
     const systemForReply = [system, picturesBlock(picturesSent, fileImages.get(recent[recent.length - 1]?.id ?? '')?.length ?? 0)].filter(Boolean).join('\n\n');
     // What became of anything she proposed earlier in this conversation, so she does not propose it twice or claim it was done.
     const earlier = recent.length ? await db.select().from(actions).where(inArray(actions.messageId, recent.map((m) => m.id))) : [];
@@ -525,7 +534,7 @@ export function chatRoutes(app: FastifyInstance, ctx: Ctx) {
       conversationId: conversationId!,
       userMessageId,
       taskClass: startClass,
-      model: choice.model,
+      model: working.model,
       withheldPrivate: withheldAll,
       withheldTopics,
       notice: [decision.reason, web.note].filter(Boolean).join(' ') || null,
@@ -539,9 +548,9 @@ export function chatRoutes(app: FastifyInstance, ctx: Ctx) {
       if (planned && run) {
         run.step('Planning the work');
         try {
-          const deep = env.models.deep;
+          const deep = route(env.models, env.routes, kind, 'deep');
           const written = await provider.stream({ model: deep.model, effort: deep.effort, system: `${systemForReply}\n\n${PLAN_SYSTEM}`, messages: modelMessages, signal: abort.signal, onText: () => {} });
-          earlierCost += await logCall(db, { userId: user.id, purpose: 'chat', provider: provider.name, model: written.model, taskClass: 'deep', usage: written.usage, factIds: sentFacts.map((f) => f.id), privateSent, itemsSent: allowed.length + rosterCount });
+          earlierCost += await logCall(db, { userId: user.id, purpose: 'chat', provider: provider.name, model: written.model, taskClass: 'deep', kind, usage: written.usage, factIds: sentFacts.map((f) => f.id), privateSent, itemsSent: allowed.length + rosterCount });
           if (!written.refused) plan = planBlock(written.text);
         } catch (err) {
           if (abort.signal.aborted) throw err;
@@ -567,14 +576,14 @@ export function chatRoutes(app: FastifyInstance, ctx: Ctx) {
         return answer;
       };
       const first = await provider.stream({
-        model: choice.model,
-        effort: choice.effort,
+        model: working.model,
+        effort: working.effort,
         system: systemForWork,
         messages: modelMessages,
         signal: abort.signal,
         onText,
         ...webPart,
-        ...(higher ? { tools: [...ownTools, STEP_UP_TOOL], onTool: onFirstTool } : ownTools.length ? { tools: ownTools, onTool: onOwnTool } : {}),
+        ...(upClass ? { tools: [...ownTools, STEP_UP_TOOL], onTool: onFirstTool } : ownTools.length ? { tools: ownTools, onTool: onOwnTool } : {}),
         ...roundsPart,
       });
 
@@ -582,12 +591,12 @@ export function chatRoutes(app: FastifyInstance, ctx: Ctx) {
       let result: StreamResult = first;
       let taskClass: TaskClass = startClass;
       let lastWeb = first.web;
-      const why = higher && !abort.signal.aborted ? whyStepUp(first, asked.reason, Boolean(run)) : null;
-      if (higher && why) {
-        earlierCost += await logCall(db, { userId: user.id, purpose: 'chat', provider: provider.name, model: first.model, taskClass: startClass, usage: first.usage, factIds: sentFacts.map((f) => f.id), privateSent, itemsSent: allowed.length + rosterCount, web: first.web && first.web.searches + first.web.fetches > 0 ? first.web : undefined });
+      const why = upClass && !abort.signal.aborted ? whyStepUp(first, asked.reason, Boolean(run)) : null;
+      if (upClass && why) {
+        earlierCost += await logCall(db, { userId: user.id, purpose: 'chat', provider: provider.name, model: first.model, taskClass: startClass, kind, usage: first.usage, factIds: sentFacts.map((f) => f.id), privateSent, itemsSent: allowed.length + rosterCount, web: first.web && first.web.searches + first.web.fetches > 0 ? first.web : undefined });
         run?.step(STEP_UP_TEXT);
-        const stronger = env.models[higher];
-        send({ type: 'stepup', taskClass: higher, model: stronger.model });
+        const stronger = route(env.models, env.routes, kind, upClass);
+        send({ type: 'stepup', taskClass: upClass, model: stronger.model });
         // The two halves are one reply on the screen: a break between them if anything has been shown.
         if (first.text.trim()) onText('\n\n');
         const second = await provider.stream({
@@ -602,7 +611,7 @@ export function chatRoutes(app: FastifyInstance, ctx: Ctx) {
           ...roundsPart,
         });
         result = { ...second, text: joinText(first.text, second.text), web: joinWeb(first.web, second.web) };
-        taskClass = higher;
+        taskClass = upClass;
         lastWeb = second.web;
       }
       const usedWeb = result.web && result.web.searches + result.web.fetches > 0 ? result.web : null;
@@ -688,6 +697,7 @@ export function chatRoutes(app: FastifyInstance, ctx: Ctx) {
         provider: provider.name,
         model: result.model,
         taskClass,
+        kind,
         usage: result.usage,
         factIds: sentFacts.map((f) => f.id),
         privateSent,

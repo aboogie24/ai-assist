@@ -138,6 +138,8 @@ export const modelCalls = pgTable(
     provider: text('provider').notNull(),
     model: text('model').notNull(),
     taskClass: text('task_class', { enum: ['deep', 'general', 'quick'] }),
+    // The kind of work a chat call was routed as (private, pictures, code, writing, other). Null: not a chat call, or from before kinds.
+    kind: text('kind'),
     inputTokens: integer('input_tokens').notNull(),
     outputTokens: integer('output_tokens').notNull(),
     costUsd: doublePrecision('cost_usd').notNull(),

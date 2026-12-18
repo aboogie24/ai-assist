@@ -98,3 +98,50 @@ export function stepUp(input: { from: TaskClass; forced: boolean; already: boole
   const allowed = decide({ wanted: to, forced: false, spentUsd: input.spentUsd, monthlyBudgetUsd: input.monthlyBudgetUsd });
   return allowed.taskClass === to ? to : null;
 }
+
+/**
+ * What kind of work a reply is, on top of how hard it is. Each kind can be given its own model per class;
+ * a kind with none uses the class's usual model, so with nothing configured routing is exactly as before.
+ * - "private": the reply carries private memories or items. Decided by the server, never by a model.
+ * - "pictures": the message came with images. Decided by the server.
+ * - "code", "writing": what the router model made of the message.
+ */
+export const TASK_KINDS = ['private', 'pictures', 'code', 'writing', 'other'] as const;
+export type TaskKind = (typeof TASK_KINDS)[number];
+export type RouteTable = Partial<Record<TaskKind, Partial<Record<TaskClass, ModelChoice>>>>;
+
+/**
+ * One kind per reply. Private comes first, so that a model chosen for private things is never passed over
+ * because the same message also has a picture or some code in it; then pictures, since not every model reads them.
+ */
+export function pickKind(input: { said?: TaskKind | null; pictures: boolean; private: boolean }): TaskKind {
+  if (input.private) return 'private';
+  if (input.pictures) return 'pictures';
+  return input.said === 'code' || input.said === 'writing' ? input.said : 'other';
+}
+
+/** The model for a kind of work at a class: the kind's own if it has one, else the class's usual model. */
+export function route(models: Record<TaskClass, ModelChoice>, table: RouteTable, kind: TaskKind, taskClass: TaskClass): ModelChoice {
+  return table[kind]?.[taskClass] ?? models[taskClass];
+}
+
+const EFFORTS: readonly string[] = ['low', 'medium', 'high', 'xhigh', 'max'];
+
+/**
+ * The routing table from settings named MODEL_<KIND>_<CLASS>, with an optional MODEL_<KIND>_<CLASS>_EFFORT
+ * (MODEL_CODE_DEEP, MODEL_PRIVATE_GENERAL_EFFORT). "other" has no settings of its own: it is the class's usual model.
+ */
+export function routeTable(settings: Record<string, string | undefined>, models: Record<TaskClass, ModelChoice>): RouteTable {
+  const table: RouteTable = {};
+  for (const kind of TASK_KINDS) {
+    if (kind === 'other') continue;
+    for (const taskClass of ['deep', 'general', 'quick'] as const) {
+      const key = `MODEL_${kind.toUpperCase()}_${taskClass.toUpperCase()}`;
+      const model = settings[key]?.trim();
+      if (!model) continue;
+      const effort = settings[`${key}_EFFORT`]?.trim();
+      (table[kind] ??= {})[taskClass] = { model, effort: effort && EFFORTS.includes(effort) ? (effort as Effort) : models[taskClass].effort };
+    }
+  }
+  return table;
+}
