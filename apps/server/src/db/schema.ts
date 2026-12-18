@@ -1,4 +1,5 @@
 import { boolean, doublePrecision, index, integer, jsonb, pgTable, primaryKey, text, timestamp, uniqueIndex, uuid, vector } from 'drizzle-orm/pg-core';
+import type { ModelChoices } from '@ai-assist/router';
 import { maybeSealedText, sealedText } from '../atrest.ts';
 
 const createdAt = () => timestamp('created_at', { withTimezone: true }).notNull().defaultNow();
@@ -37,6 +38,8 @@ export const users = pgTable('users', {
   lastTidyDay: text('last_tidy_day'),
   // Whether she may search the web and read pages. Off until the owner turns it on: queries leave the server.
   webAccess: boolean('web_access').notNull().default(false),
+  // The owner's own model choices, made under Me. Empty: the server's settings decide. See ModelChoices in the router.
+  modelChoices: jsonb('model_choices').$type<ModelChoices>().notNull().default({}),
   // In the owner's own words, sent with every message: what she is for, who they are, how to work with them.
   mission: text('mission').notNull().default(''),
   aboutOwner: text('about_owner').notNull().default(''),

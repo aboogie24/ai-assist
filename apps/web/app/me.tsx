@@ -11,6 +11,7 @@ import { Inferences } from './inferences';
 import { ProactivePanel } from './proactive';
 import { McpServers } from './mcp';
 import { Profile } from './profile';
+import { Models } from './models';
 import { Skills } from './skills';
 import { Tidy } from './tidy';
 import { shortUrl, WebAccess } from './webaccess';
@@ -26,6 +27,7 @@ const TABS = [
   { id: 'memory', label: 'Memory' },
   { id: 'her', label: 'Nefertiti' },
   { id: 'skills', label: 'Skills' },
+  { id: 'models', label: 'Models' },
   { id: 'connections', label: 'Connections' },
   { id: 'voice', label: 'Voice' },
   { id: 'proactive', label: 'On her own' },
@@ -332,6 +334,8 @@ export function Me({ user, version, active, onChanged }: { user: User; version: 
       {tab === 'her' && <Profile active={active} />}
 
       {tab === 'skills' && <Skills active={active} />}
+
+      {tab === 'models' && <Models active={active} />}
 
       {tab === 'memory' && (
         <>

@@ -145,3 +145,56 @@ export function routeTable(settings: Record<string, string | undefined>, models:
   }
   return table;
 }
+
+/** The owner's own choices, made in the app: a model for a class, or for a kind of work at a class. */
+export interface ModelChoices {
+  classes?: Partial<Record<TaskClass, ModelChoice>>;
+  kinds?: RouteTable;
+}
+
+/** The models a reply can be given in the app: the ones this server knows the price of. */
+export const CHAT_MODELS: string[] = Object.keys(PRICES).filter((m) => m.startsWith('claude-'));
+
+/** What is in force: the owner's choices laid over the server's settings, class by class and kind by kind. */
+export function inForce(models: Record<TaskClass, ModelChoice>, table: RouteTable, chosen: ModelChoices | null | undefined): { models: Record<TaskClass, ModelChoice>; routes: RouteTable } {
+  const routes: RouteTable = {};
+  for (const kind of TASK_KINDS) {
+    const merged = { ...table[kind], ...chosen?.kinds?.[kind] };
+    if (kind !== 'other' && Object.keys(merged).length) routes[kind] = merged;
+  }
+  return { models: { ...models, ...chosen?.classes }, routes };
+}
+
+/**
+ * The owner's choices as sent by the app, kept only where they name a class, a kind and a model that exist.
+ * Returns null when anything in them is not allowed, so a bad save changes nothing.
+ */
+export function readChoices(input: unknown, allowed: readonly string[]): ModelChoices | null {
+  const classes = ['deep', 'general', 'quick'] as const;
+  const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
+  const choice = (v: unknown): ModelChoice | null => (isObject(v) && typeof v.model === 'string' && allowed.includes(v.model) && typeof v.effort === 'string' && EFFORTS.includes(v.effort) ? { model: v.model, effort: v.effort as Effort } : null);
+  const row = (v: unknown): Partial<Record<TaskClass, ModelChoice>> | null => {
+    if (v === undefined) return {};
+    if (!isObject(v)) return null;
+    const out: Partial<Record<TaskClass, ModelChoice>> = {};
+    for (const [key, value] of Object.entries(v)) {
+      const picked = choice(value);
+      if (!classes.includes(key as TaskClass) || !picked) return null;
+      out[key as TaskClass] = picked;
+    }
+    return out;
+  };
+  if (!isObject(input)) return null;
+  const top = row(input.classes);
+  if (!top) return null;
+  const kinds: RouteTable = {};
+  if (input.kinds !== undefined) {
+    if (!isObject(input.kinds)) return null;
+    for (const [kind, value] of Object.entries(input.kinds)) {
+      const picked = row(value);
+      if (kind === 'other' || !TASK_KINDS.includes(kind as TaskKind) || !picked) return null;
+      if (Object.keys(picked).length) kinds[kind as TaskKind] = picked;
+    }
+  }
+  return { classes: top, kinds };
+}

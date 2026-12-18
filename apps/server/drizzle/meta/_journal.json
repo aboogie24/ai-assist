@@ -253,6 +253,13 @@
       "when": 1797571603586,
       "tag": "0035_easy_star_brand",
       "breakpoints": true
+    },
+    {
+      "idx": 36,
+      "version": "7",
+      "when": 1797573646225,
+      "tag": "0036_naive_thunderbolt",
+      "breakpoints": true
     }
   ]
 }
