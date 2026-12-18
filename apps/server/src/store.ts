@@ -44,6 +44,7 @@ export async function toMessages(db: Db, userId: string, rows: MessageRow[]): Pr
     content: m.content,
     model: m.model,
     taskClass: m.taskClass,
+    steppedFrom: m.steppedFrom,
     withheldPrivate: m.withheldPrivate,
     withheldTopics: m.withheldTopics,
     // A file deleted since then simply drops off the message.

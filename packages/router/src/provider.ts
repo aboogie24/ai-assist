@@ -86,6 +86,8 @@ export interface ClientTool {
 export interface ToolAnswer {
   text: string;
   isError?: boolean;
+  /** Ends the call after this round of tools, without another turn from the model. The caller carries on some other way. */
+  stop?: boolean;
 }
 
 export interface StreamRequest {
@@ -114,6 +116,10 @@ export interface StreamResult {
   /** True when the provider declined to answer. */
   refused: boolean;
   truncated: boolean;
+  /** True when a tool answer ended the call (see ToolAnswer.stop). */
+  stopped?: boolean;
+  /** True when she used every round of tools she was allowed and had to answer with what she had. */
+  toolsSpent?: boolean;
   /** Set when the call was allowed to use the web, even if it did not. */
   web?: WebUse;
 }

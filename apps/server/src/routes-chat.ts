@@ -1,5 +1,5 @@
-import { ALLOWANCE_LIMITS, ChatInput, type ChatEvent } from '@ai-assist/core';
-import { decide, describeProviderError, type ChatTurn, type ImagePart, type TaskClass } from '@ai-assist/router';
+import { ALLOWANCE_LIMITS, ChatInput, STEP_UP_TEXT, type ChatEvent } from '@ai-assist/core';
+import { decide, describeProviderError, stepUp, type ChatTurn, type ImagePart, type StreamResult, type TaskClass, type ToolAnswer } from '@ai-assist/router';
 import { and, asc, desc, eq, gt, inArray, isNull, sql as dsql } from 'drizzle-orm';
 import { errandBlock, OFFER_TEXT, stepText } from './errands.ts';
 import { OFFER_TEXT as ROUTINE_OFFER, type RoutineAsk } from './routines.ts';
@@ -21,6 +21,7 @@ import { blindTerms } from './atrest.ts';
 import { filesByIds } from './routes-stream.ts';
 import { activeFacts, applyExtraction, inferencesFor, logCall, monthSpendUsd, toMessages } from './store.ts';
 import { forcedSkillBlock } from './skills.ts';
+import { handover, HANDOVER_SYSTEM, joinText, joinWeb, PLAN_SYSTEM, planBlock, reasonOf, STEP_UP_TOOL, whyStepUp, withHandover, type MadeCall } from './stepup.ts';
 import { blockedDomains, hasUrl, readWebAsk, webBlock, webIdleBlock, webTurn, withoutWebAsk } from './web.ts';
 
 const HISTORY_LIMIT = 40;
@@ -156,7 +157,12 @@ export function chatRoutes(app: FastifyInstance, ctx: Ctx) {
       }
     }
     const decision = decide({ wanted, forced: Boolean(forced), spentUsd: spent, monthlyBudgetUsd: env.monthlyBudgetUsd });
-    const choice = env.models[decision.taskClass];
+    // An errand: the deep model writes the plan and the general one works through it, where the budget allows deep work at all.
+    const planned = Boolean(run) && !forced && decide({ wanted: 'deep', forced: false, spentUsd: spent, monthlyBudgetUsd: env.monthlyBudgetUsd }).taskClass === 'deep';
+    const startClass: TaskClass = planned && decision.taskClass === 'deep' ? 'general' : decision.taskClass;
+    const choice = env.models[startClass];
+    // The class one up from where this reply starts, if it may be handed there part-way. See stepup.ts.
+    const higher = stepUp({ from: startClass, forced: Boolean(forced), already: false, spentUsd: spent, monthlyBudgetUsd: env.monthlyBudgetUsd });
     const web = webTurn({ enabled: user.webAccess, asked: input.web, suggested, hasUrl: pasted, allowPrivate: Boolean(input.allowPrivate), scheduled, budgetSpent });
     run?.began(web.on);
 
@@ -179,7 +185,7 @@ export function chatRoutes(app: FastifyInstance, ctx: Ctx) {
       });
       await db.update(conversations).set({ updatedAt: new Date() }).where(eq(conversations.id, conversationId!));
       const events: ChatEvent[] = [
-        { type: 'meta', conversationId: conversationId!, userMessageId, taskClass: decision.taskClass, model: choice.model, withheldPrivate: 0, withheldTopics: [], notice: null, web: false },
+        { type: 'meta', conversationId: conversationId!, userMessageId, taskClass: startClass, model: choice.model, withheldPrivate: 0, withheldTopics: [], notice: null, web: false },
         { type: 'delta', text: ROUTINE_OFFER },
         { type: 'done', message: (await toMessages(db, user.id, [offered!]))[0]!, costUsd: 0 },
       ];
@@ -198,7 +204,7 @@ export function chatRoutes(app: FastifyInstance, ctx: Ctx) {
       await ctx.errands.offer({ userId: user.id, conversationId: conversationId!, requestMessageId: lastUser.id, messageId: offered!.id, webAsked: input.web ?? null });
       await db.update(conversations).set({ updatedAt: new Date() }).where(eq(conversations.id, conversationId!));
       const events: ChatEvent[] = [
-        { type: 'meta', conversationId: conversationId!, userMessageId, taskClass: decision.taskClass, model: choice.model, withheldPrivate: 0, withheldTopics: [], notice: null, web: false },
+        { type: 'meta', conversationId: conversationId!, userMessageId, taskClass: startClass, model: choice.model, withheldPrivate: 0, withheldTopics: [], notice: null, web: false },
         { type: 'delta', text: OFFER_TEXT },
         { type: 'done', message: (await toMessages(db, user.id, [offered!]))[0]!, costUsd: 0 },
       ];
@@ -518,7 +524,7 @@ export function chatRoutes(app: FastifyInstance, ctx: Ctx) {
       type: 'meta',
       conversationId: conversationId!,
       userMessageId,
-      taskClass: decision.taskClass,
+      taskClass: startClass,
       model: choice.model,
       withheldPrivate: withheldAll,
       withheldTopics,
@@ -527,18 +533,78 @@ export function chatRoutes(app: FastifyInstance, ctx: Ctx) {
     });
 
     try {
-      const result = await provider.stream({
+      // ----- an errand's plan: written by the deep model, with no tools, before the work starts -----
+      let plan = '';
+      let earlierCost = 0;
+      if (planned && run) {
+        run.step('Planning the work');
+        try {
+          const deep = env.models.deep;
+          const written = await provider.stream({ model: deep.model, effort: deep.effort, system: `${systemForReply}\n\n${PLAN_SYSTEM}`, messages: modelMessages, signal: abort.signal, onText: () => {} });
+          earlierCost += await logCall(db, { userId: user.id, purpose: 'chat', provider: provider.name, model: written.model, taskClass: 'deep', usage: written.usage, factIds: sentFacts.map((f) => f.id), privateSent, itemsSent: allowed.length + rosterCount });
+          if (!written.refused) plan = planBlock(written.text);
+        } catch (err) {
+          if (abort.signal.aborted) throw err;
+          req.log.warn({ err }, 'planning the errand failed; working without a plan');
+        }
+      }
+      const systemForWork = [systemForReply, plan].filter(Boolean).join('\n\n');
+
+      // The proposal block, if she writes one, is held back from the screen and turned into a card below.
+      const onText = withoutProposal(withoutWebAsk((text) => send({ type: 'delta', text })));
+      const webPart = web.on ? { web: { maxUses: run ? env.errandWebUses : env.webMaxUses, blockedDomains: blockedDomains(env.webBlockedDomains) }, onWeb: (step: { kind: 'search' | 'fetch'; text: string }) => send({ type: 'web', ...step }) } : {};
+      const roundsPart = run ? { maxToolRounds: env.errandToolCalls } : {};
+      // While a hand-up is possible she has one more tool, which asks for it, and every other call is noted for the handover.
+      const asked: { reason: string | null } = { reason: null };
+      const calls: MadeCall[] = [];
+      const onFirstTool = async (call: { name: string; input: unknown }): Promise<ToolAnswer> => {
+        if (call.name === STEP_UP_TOOL.name) {
+          asked.reason = reasonOf(call.input);
+          return { text: 'Handed to the stronger model.', stop: true };
+        }
+        const answer = await onOwnTool(call);
+        calls.push({ name: call.name, input: call.input, text: answer.text, ...(answer.isError ? { isError: true } : {}) });
+        return answer;
+      };
+      const first = await provider.stream({
         model: choice.model,
         effort: choice.effort,
-        system: systemForReply,
+        system: systemForWork,
         messages: modelMessages,
         signal: abort.signal,
-        // The proposal block, if she writes one, is held back from the screen and turned into a card below.
-        onText: withoutProposal(withoutWebAsk((text) => send({ type: 'delta', text }))),
-        ...(web.on ? { web: { maxUses: run ? env.errandWebUses : env.webMaxUses, blockedDomains: blockedDomains(env.webBlockedDomains) }, onWeb: (step: { kind: 'search' | 'fetch'; text: string }) => send({ type: 'web', ...step }) } : {}),
-        ...(ownTools.length ? { tools: ownTools, onTool: onOwnTool } : {}),
-        ...(run ? { maxToolRounds: env.errandToolCalls } : {}),
+        onText,
+        ...webPart,
+        ...(higher ? { tools: [...ownTools, STEP_UP_TOOL], onTool: onFirstTool } : ownTools.length ? { tools: ownTools, onTool: onOwnTool } : {}),
+        ...roundsPart,
       });
+
+      // ----- stepping up: she asked for the stronger model, or the reply was cut off or ran out of tool calls -----
+      let result: StreamResult = first;
+      let taskClass: TaskClass = startClass;
+      let lastWeb = first.web;
+      const why = higher && !abort.signal.aborted ? whyStepUp(first, asked.reason, Boolean(run)) : null;
+      if (higher && why) {
+        earlierCost += await logCall(db, { userId: user.id, purpose: 'chat', provider: provider.name, model: first.model, taskClass: startClass, usage: first.usage, factIds: sentFacts.map((f) => f.id), privateSent, itemsSent: allowed.length + rosterCount, web: first.web && first.web.searches + first.web.fetches > 0 ? first.web : undefined });
+        run?.step(STEP_UP_TEXT);
+        const stronger = env.models[higher];
+        send({ type: 'stepup', taskClass: higher, model: stronger.model });
+        // The two halves are one reply on the screen: a break between them if anything has been shown.
+        if (first.text.trim()) onText('\n\n');
+        const second = await provider.stream({
+          model: stronger.model,
+          effort: stronger.effort,
+          system: `${systemForWork}\n\n${HANDOVER_SYSTEM}`,
+          messages: withHandover(modelMessages, handover({ reason: why, said: first.text, calls })),
+          signal: abort.signal,
+          onText,
+          ...webPart,
+          ...(ownTools.length ? { tools: ownTools, onTool: onOwnTool } : {}),
+          ...roundsPart,
+        });
+        result = { ...second, text: joinText(first.text, second.text), web: joinWeb(first.web, second.web) };
+        taskClass = higher;
+        lastWeb = second.web;
+      }
       const usedWeb = result.web && result.web.searches + result.web.fetches > 0 ? result.web : null;
 
       const read = extractProposals(result.text, new Set<ActionKind>(can?.kinds ?? []));
@@ -599,7 +665,7 @@ export function chatRoutes(app: FastifyInstance, ctx: Ctx) {
       aloud?.end();
       const [saved] = await db
         .insert(messages)
-        .values({ conversationId: conversationId!, role: 'assistant', content, model: result.model, taskClass: decision.taskClass, withheldPrivate: withheldAll, withheldTopics, web: usedWeb ? { searches: usedWeb.searches, fetches: usedWeb.fetches, sources: usedWeb.sources } : null, webWanted })
+        .values({ conversationId: conversationId!, role: 'assistant', content, model: result.model, taskClass, steppedFrom: taskClass === startClass ? null : startClass, withheldPrivate: withheldAll, withheldTopics, web: usedWeb ? { searches: usedWeb.searches, fetches: usedWeb.fetches, sources: usedWeb.sources } : null, webWanted })
         .returning();
       await db.update(conversations).set({ updatedAt: new Date() }).where(eq(conversations.id, conversationId!));
       // Stamped a millisecond apart so the cards keep the order she wrote them in.
@@ -621,15 +687,16 @@ export function chatRoutes(app: FastifyInstance, ctx: Ctx) {
         purpose: 'chat',
         provider: provider.name,
         model: result.model,
-        taskClass: decision.taskClass,
+        taskClass,
         usage: result.usage,
         factIds: sentFacts.map((f) => f.id),
         privateSent,
         itemsSent: allowed.length + rosterCount,
-        web: usedWeb ?? undefined,
+        // The first half's web use is already in the ledger with its own call.
+        web: lastWeb && lastWeb.searches + lastWeb.fetches > 0 ? lastWeb : undefined,
         tools: toolLog.length ? toolLog : undefined,
       });
-      send({ type: 'done', message: (await toMessages(db, user.id, [saved!]))[0]!, costUsd: cost });
+      send({ type: 'done', message: (await toMessages(db, user.id, [saved!]))[0]!, costUsd: cost + earlierCost });
 
       // ----- after the reply: see whether anything she was told should be remembered -----
       const overBudget = env.monthlyBudgetUsd > 0 && spent >= env.monthlyBudgetUsd * 1.05;

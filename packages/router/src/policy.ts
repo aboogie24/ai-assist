@@ -83,3 +83,18 @@ export function decide(input: {
   }
   return { taskClass: wanted };
 }
+
+const NEXT_UP: Record<TaskClass, TaskClass | null> = { quick: 'general', general: 'deep', deep: null };
+
+/**
+ * Whether a reply that has started on one class may be handed to the next one up, and which.
+ * Not when the owner chose the class themselves, not twice in one reply, and never past what the budget
+ * would have allowed at the start: the same rules as `decide`, asked about the higher class.
+ */
+export function stepUp(input: { from: TaskClass; forced: boolean; already: boolean; spentUsd: number; monthlyBudgetUsd: number }): TaskClass | null {
+  if (input.forced || input.already) return null;
+  const to = NEXT_UP[input.from];
+  if (!to) return null;
+  const allowed = decide({ wanted: to, forced: false, spentUsd: input.spentUsd, monthlyBudgetUsd: input.monthlyBudgetUsd });
+  return allowed.taskClass === to ? to : null;
+}

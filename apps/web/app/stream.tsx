@@ -1,6 +1,6 @@
 'use client';
 
-import { ERRAND_STARTED_TEXT, ROUTINE_SAVED_TEXT, type Routine, type Action, type ChatInput, type Errand, type FileInfo, type FileRef, type MemoryChange, type StreamItem, type TaskClass, type User, type WebUse } from '@ai-assist/core';
+import { classLabel, ERRAND_STARTED_TEXT, ROUTINE_SAVED_TEXT, STEP_UP_TEXT, type Routine, type Action, type ChatInput, type Errand, type FileInfo, type FileRef, type MemoryChange, type StreamItem, type TaskClass, type User, type WebUse } from '@ai-assist/core';
 import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState, type DragEvent, type FormEvent, type KeyboardEvent } from 'react';
 import { ActionCards } from './actions';
 import { ErrandCard } from './errands';
@@ -24,6 +24,8 @@ export interface MessageRow {
   content: string;
   model: string | null;
   taskClass: TaskClass | null;
+  /** The class this reply started on, when it was handed to a stronger model part-way. */
+  steppedFrom: TaskClass | null;
   withheldPrivate: number;
   /** Who and what the held-back ones name; each can be allowed for good. */
   withheldTopics: { id: string; name: string }[];
@@ -76,6 +78,7 @@ const blank = (role: MessageRow['role'], content = '', files: FileRef[] = []): M
   content,
   model: null,
   taskClass: null,
+  steppedFrom: null,
   withheldPrivate: 0,
   withheldTopics: [],
   notice: null,
@@ -101,6 +104,7 @@ const fromServer = (item: StreamItem): Row =>
         conversationId: item.conversationId,
         model: item.message.model,
         taskClass: item.message.taskClass,
+        steppedFrom: item.message.steppedFrom ?? null,
         withheldPrivate: item.message.withheldPrivate,
         withheldTopics: item.message.withheldTopics ?? [],
         actions: item.message.actions ?? [],
@@ -407,6 +411,8 @@ export function Stream({
             freshRef.current = false;
             if (userKey && event.userMessageId) patch(userKey, (r) => ({ ...r, id: event.userMessageId, conversationId: event.conversationId }));
             patch(replyKey, (r) => ({ ...r, conversationId: event.conversationId, model: event.model, taskClass: event.taskClass, withheldPrivate: event.withheldPrivate, withheldTopics: event.withheldTopics ?? [], notice: event.notice }));
+          } else if (event.type === 'stepup') {
+            patch(replyKey, (r) => ({ ...r, steppedFrom: r.taskClass, taskClass: event.taskClass, model: event.model, webStep: STEP_UP_TEXT }));
           } else if (event.type === 'web') {
             patch(replyKey, (r) => ({ ...r, webStep: event.kind === 'search' ? `Searching the web for “${event.text.slice(0, 80)}”` : `Reading ${shortUrl(event.text)}` }));
           } else if (event.type === 'tool') {
@@ -416,7 +422,7 @@ export function Stream({
           } else if (event.type === 'speech') {
             patch(replyKey, (r) => ({ ...r, speech: [...(r.speech ?? []), event.id] }));
           } else if (event.type === 'done') {
-            patch(replyKey, (r) => ({ ...r, id: event.message.id, at: event.message.createdAt, content: event.message.content, model: event.message.model, actions: event.message.actions, errand: event.message.errand ?? null, routine: event.message.routine ?? null, web: event.message.web ?? null, webStep: null, pending: false }));
+            patch(replyKey, (r) => ({ ...r, id: event.message.id, at: event.message.createdAt, content: event.message.content, model: event.message.model, taskClass: event.message.taskClass, steppedFrom: event.message.steppedFrom ?? null, actions: event.message.actions, errand: event.message.errand ?? null, routine: event.message.routine ?? null, web: event.message.web ?? null, webStep: null, pending: false }));
             activity.current?.();
           } else if (event.type === 'memory') {
             patch(replyKey, (r) => ({ ...r, changes: event.changes }));
@@ -782,7 +788,7 @@ export function Stream({
                           {row.model && (
                             <span>
                               {shortModel(row.model)}
-                              {row.taskClass ? ` · ${row.taskClass}` : ''}
+                              {classLabel(row.taskClass, row.steppedFrom)}
                             </span>
                           )}
                           {row.notice && <span> · {row.notice}</span>}

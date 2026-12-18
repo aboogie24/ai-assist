@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { createPortal } from 'react-dom';
+import { classLabel } from '@ai-assist/core';
 import { Formatted } from './formatted';
 import { shortModel, type MessageRow } from './stream';
 import { useVoice } from './voice';
@@ -116,7 +117,7 @@ export function Presence({
             {shown.model && !shown.pending && (
               <div className="meta">
                 {shortModel(shown.model)}
-                {shown.taskClass ? ` · ${shown.taskClass}` : ''}
+                {classLabel(shown.taskClass, shown.steppedFrom)}
                 {shown.notice ? ` · ${shown.notice}` : ''}
               </div>
             )}

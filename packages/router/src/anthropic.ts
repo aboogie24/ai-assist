@@ -1,6 +1,6 @@
 import Anthropic from '@anthropic-ai/sdk';
 import { zodOutputFormat } from '@anthropic-ai/sdk/helpers/zod';
-import type { ChatTurn, ClientTool, JsonRequest, JsonResult, Provider, StreamRequest, StreamResult, WebRequest, WebSource, WebUse } from './provider.ts';
+import type { ChatTurn, ClientTool, ToolAnswer, JsonRequest, JsonResult, Provider, StreamRequest, StreamResult, WebRequest, WebSource, WebUse } from './provider.ts';
 
 // Models whose safety classifiers can decline a request and that support server-side fallback.
 // With `fallbacks: "default"` the API re-runs a declined request on another model inside the same call.
@@ -113,6 +113,8 @@ export function createAnthropicProvider(opts: { apiKey?: string } = {}): Provide
       const said: unknown[] = [];
       let resumes = 0;
       let rounds = 0;
+      let stopped = false;
+      let toolsSpent = false;
       const maxRounds = Math.max(1, req.maxToolRounds ?? MAX_TOOL_ROUNDS);
       let final: { content: unknown[]; model: string; stop_reason: string | null; usage: { input_tokens: number; output_tokens: number; server_tool_use?: { web_search_requests: number; web_fetch_requests: number } | null } };
       for (;;) {
@@ -154,9 +156,13 @@ export function createAnthropicProvider(opts: { apiKey?: string } = {}): Provide
           for (const block of final.content as { type?: string; id?: string; name?: string; input?: unknown }[]) {
             if (block.type !== 'tool_use' || !block.id || !block.name) continue;
             // Past the limit nothing more is run; she is told so and gets one last turn to answer with what she has.
-            const answer = rounds >= maxRounds ? { text: 'Not run: you have used all the tool calls allowed in one reply. Answer with what you have.', isError: true } : await req.onTool({ name: block.name, input: block.input ?? {} });
+            const answer: ToolAnswer = rounds >= maxRounds ? { text: 'Not run: you have used all the tool calls allowed in one reply. Answer with what you have.', isError: true } : await req.onTool({ name: block.name, input: block.input ?? {} });
+            if (rounds >= maxRounds) toolsSpent = true;
+            if (answer.stop) stopped = true;
             answers.push({ type: 'tool_result', tool_use_id: block.id, content: answer.text, ...(answer.isError ? { is_error: true } : {}) });
           }
+          // A tool ended the call: the caller takes it from here.
+          if (stopped) break;
           convo.push({ role: 'assistant', content: turn as Anthropic.ContentBlockParam[] }, { role: 'user', content: answers });
           rounds++;
           gap = true;
@@ -175,6 +181,8 @@ export function createAnthropicProvider(opts: { apiKey?: string } = {}): Provide
         usage,
         refused: final.stop_reason === 'refusal',
         truncated: final.stop_reason === 'max_tokens',
+        stopped,
+        toolsSpent,
         web,
       };
     },
