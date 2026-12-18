@@ -99,7 +99,14 @@ h2 { font-family: var(--serif); font-weight: 500; font-size: 17px; color: var(--
 .gate-choices { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
 .memchip { border-left: 2px solid var(--gold); }
 .memchip b { color: var(--gold); font-weight: 500; }
-.composer { flex: none; border-top: 1px solid var(--line); padding: 12px 16px 16px; display: flex; flex-direction: column; gap: 8px; }
+.composer { flex: none; position: relative; border-top: 1px solid var(--line); padding: 12px 16px 16px; display: flex; flex-direction: column; gap: 8px; }
+/* The bar on the composer's top edge: drag it to make the message field taller or shorter. */
+.composer-grip { position: absolute; top: -7px; left: 0; right: 0; height: 14px; cursor: ns-resize; touch-action: none; display: flex; align-items: center; justify-content: center; z-index: 1; }
+.composer-grip::after { content: ''; width: 40px; height: 4px; border-radius: 2px; background: var(--line); }
+.composer-grip:hover::after, .composer-grip:active::after { background: var(--gold); }
+.composer-grip:focus-visible { outline: none; }
+.composer-grip:focus-visible::after { background: var(--lapis); }
+.composer textarea { min-height: 0; display: block; }
 textarea {
   font: inherit; color: var(--text); background: var(--panel2); border: 1px solid var(--line); border-radius: 12px;
   padding: 10px 12px; resize: none; width: 100%;
@@ -503,8 +510,9 @@ dialog.modal::backdrop { background: rgba(6, 4, 10, 0.66); }
 .fmt li::marker { color: var(--gold); }
 .fmt a { color: var(--lapis); text-underline-offset: 2px; }
 .fmt code { font: 0.85em/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; background: var(--panel2); border: 1px solid var(--line); border-radius: 5px; padding: 1px 5px; }
-.fmt pre { background: var(--panel2); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; overflow-x: auto; }
-.fmt pre code { background: none; border: 0; padding: 0; white-space: pre; }
+/* A long line in a code block wraps inside the block; it keeps its indentation and never scrolls sideways. */
+.fmt pre { background: var(--panel2); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.fmt pre code { background: none; border: 0; padding: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .fmt blockquote { border-left: 2px solid var(--gold); padding-left: 12px; color: var(--muted); }
 .fmt hr { border: 0; border-top: 1px solid var(--line); width: 100%; margin: 2px 0; }
 .fmt-table { overflow-x: auto; border: 1px solid var(--line); border-radius: 10px; max-width: 100%; }
