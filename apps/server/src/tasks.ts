@@ -176,7 +176,7 @@ export function tasksBlock(input: { tasks: TaskLine[]; more: number; withheldPri
 - When they say something on the list is finished, no longer needed, or should move, call ${UPDATE_TASK} with the task's code in square brackets. Never show them the code.
 - After the tool answers, tell them in a line what you saved or changed, with the day and time in words. If you got it wrong they can say so and you fix it with ${UPDATE_TASK}.
 - Only save what they asked for. Something they merely mention they might do is not a task; you may offer to add it.
-- A reminder is something you raise yourself at its time. A calendar event or a card on a board is different and still needs their confirmation.
+- A reminder is something you raise yourself at its time. A calendar event or a Trello card is different and still needs their confirmation.
 - Use the list to answer what they have to do, and mention a task that is overdue or due today when it bears on what they are asking.`
     : 'You can read their task list here but not change it. If they ask you to add or change a task, say you can do that in an ordinary reply.';
   const off = input.canChange && input.remindersOn === false ? '\nRight now you cannot raise reminders: "On her own" is switched off under Me. Tasks are still saved. When you save one with a time, say that it will not be raised until that is switched on.' : '';

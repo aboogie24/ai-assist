@@ -17,6 +17,7 @@ import { profileRoutes } from './routes-profile.ts';
 import { mcpRoutes } from './routes-mcp.ts';
 import { skillRoutes } from './routes-skills.ts';
 import { giveStarters, giveStartersToAll } from './starters.ts';
+import { boardRoutes } from './routes-board.ts';
 import { taskRoutes } from './routes-tasks.ts';
 import { createMcp, createMockMcp, parseServers, parseTokens, withExtraServers } from './mcp.ts';
 import { webRoutes } from './routes-web.ts';
@@ -245,6 +246,7 @@ export async function buildApp({ db, sql, env }: { db: Db; sql: Sql; env: Env })
     tools: null,
     skills: null,
     tasks: null,
+    board: null,
     errands: null,
     doer: null,
     // Always there, even with no server named: the owner can add one under Me → Connections.
@@ -318,6 +320,7 @@ export async function buildApp({ db, sql, env }: { db: Db; sql: Sql; env: Env })
   atlasRoutes(app, ctx);
   // Before the proactive module, which takes a copy of the context and raises reminders from the task list.
   taskRoutes(app, ctx);
+  boardRoutes(app, ctx);
   proactiveRoutes(app, { ...ctx, internalToken });
   errandRoutes(app, ctx, internalToken);
   routineRoutes(app, ctx);

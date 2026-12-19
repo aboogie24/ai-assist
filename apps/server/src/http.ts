@@ -113,6 +113,11 @@ export interface Tasks {
   answer(userId: string, taskId: string, answer: 'done' | 'hour' | 'tomorrow', zone: string): Promise<boolean>;
 }
 
+/** The owner's own board. Set up by the board module. The same shape as the task list's part of a reply. */
+export interface Boards {
+  forReply(userId: string, opts: { zone: string; canChange: boolean; privateOk: boolean; inHistory: ReadonlySet<string>; messageId: string | null; onStep?: (tool: string) => void }): Promise<ReplyTasks>;
+}
+
 /** One reply being read aloud as it is written. */
 export interface ReplySpeech {
   /** More of the reply has reached the screen. */
@@ -192,6 +197,8 @@ export interface Ctx {
   skills: Skills | null;
   /** Null until the tasks module has started. */
   tasks: Tasks | null;
+  /** Null until the board module has started. */
+  board: Boards | null;
   /** Null until the errands module has started. */
   errands: Errands | null;
   doer: Doer | null;

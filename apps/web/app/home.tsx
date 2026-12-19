@@ -4,13 +4,14 @@ import type { Conversation, User } from '@ai-assist/core';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api } from './api';
 import { Atlas } from './atlas';
+import { BoardLens } from './board';
 import { Chats, type Chat } from './chats';
 import { Me } from './me';
 import { Schedule } from './schedule';
 import { Stream } from './stream';
 
 export function Home({ user, onSignOut }: { user: User; onSignOut: () => void }) {
-  const [lens, setLens] = useState<'stream' | 'atlas' | 'schedule' | 'me'>('stream');
+  const [lens, setLens] = useState<'stream' | 'atlas' | 'schedule' | 'board' | 'me'>('stream');
   // The conversations down the side of the Stream, and which one the main pane is showing.
   const [chats, setChats] = useState<Conversation[]>([]);
   const [chat, setChat] = useState<Chat>({ kind: 'today' });
@@ -108,6 +109,9 @@ export function Home({ user, onSignOut }: { user: User; onSignOut: () => void })
           </button>
           <button className={lens === 'schedule' ? 'on' : ''} onClick={() => setLens('schedule')}>
             Schedule
+          </button>
+          <button className={lens === 'board' ? 'on' : ''} onClick={() => setLens('board')}>
+            Board
           </button>
           <button className={lens === 'me' ? 'on' : ''} onClick={() => setLens('me')}>
             Me
@@ -215,6 +219,9 @@ export function Home({ user, onSignOut }: { user: User; onSignOut: () => void })
             setLens('stream');
           }}
         />
+      </div>
+      <div className="pane" hidden={lens !== 'board'}>
+        <BoardLens active={lens === 'board'} />
       </div>
       <div className="pane" hidden={lens !== 'me'}>
         <Me user={user} version={memoryVersion} active={lens === 'me'} onChanged={bump} />

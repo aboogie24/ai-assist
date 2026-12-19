@@ -544,6 +544,74 @@ export const Task = z.object({
 export type Task = z.infer<typeof Task>;
 export const TasksPage = z.object({ tasks: z.array(Task), limits: z.object({ open: z.number(), text: z.number() }) });
 export type TasksPage = z.infer<typeof TasksPage>;
+// ----- her own board: boards, each a row of lists, each a column of cards -----
+export const BOARD_LIMITS = { boards: 20, lists: 12, cards: 500, name: 60, title: 200, notes: 4000, checklist: 30, checkItem: 200 } as const;
+export const CheckItem = z.object({ text: z.string().trim().min(1).max(BOARD_LIMITS.checkItem), done: z.boolean() });
+export type CheckItem = z.infer<typeof CheckItem>;
+export const BoardCard = z.object({
+  id: z.string(),
+  listId: z.string(),
+  title: z.string(),
+  notes: z.string(),
+  checklist: z.array(CheckItem),
+  sensitivity: z.enum(['normal', 'private']),
+  dueAt: z.string().nullable(),
+  allDay: z.boolean(),
+  /** Who made it: the owner by hand, or she did in a conversation. */
+  source: z.enum(['hand', 'chat']),
+  archivedAt: z.string().nullable(),
+  createdAt: z.string(),
+  updatedAt: z.string(),
+});
+export type BoardCard = z.infer<typeof BoardCard>;
+export const BoardList = z.object({
+  id: z.string(),
+  name: z.string(),
+  /** Cards on this list count as finished. */
+  done: z.boolean(),
+  /** In order, top first. */
+  cards: z.array(BoardCard),
+});
+export type BoardList = z.infer<typeof BoardList>;
+export const Board = z.object({ id: z.string(), name: z.string(), lists: z.array(BoardList), /** Cards put away, newest first. */ archived: z.array(BoardCard) });
+export type Board = z.infer<typeof Board>;
+export const BoardsPage = z.object({ boards: z.array(Board), limits: z.object({ boards: z.number(), lists: z.number(), cards: z.number(), name: z.number(), title: z.number(), notes: z.number(), checklist: z.number(), checkItem: z.number() }) });
+export type BoardsPage = z.infer<typeof BoardsPage>;
+const BoardName = z.string().trim().min(1).max(BOARD_LIMITS.name);
+export const BoardInput = z.object({ name: BoardName, /** List names, left to right. Left out: To do, Doing, Done. */ lists: z.array(BoardName).min(1).max(BOARD_LIMITS.lists).optional() });
+export type BoardInput = z.infer<typeof BoardInput>;
+export const BoardPatch = z.object({ name: BoardName.optional(), /** Its new place among the boards, from 0. */ position: z.number().int().min(0).optional() });
+export type BoardPatch = z.infer<typeof BoardPatch>;
+export const BoardListInput = z.object({ name: BoardName, done: z.boolean().optional() });
+export type BoardListInput = z.infer<typeof BoardListInput>;
+export const BoardListPatch = z.object({ name: BoardName.optional(), done: z.boolean().optional(), position: z.number().int().min(0).optional() });
+export type BoardListPatch = z.infer<typeof BoardListPatch>;
+/** `dueAt` is an instant (ISO, with an offset or Z). */
+export const BoardCardInput = z.object({
+  listId: z.string().uuid(),
+  title: z.string().trim().min(1).max(BOARD_LIMITS.title),
+  notes: z.string().max(BOARD_LIMITS.notes).optional(),
+  checklist: z.array(CheckItem).max(BOARD_LIMITS.checklist).optional(),
+  dueAt: z.string().datetime({ offset: true }).nullable().optional(),
+  allDay: z.boolean().optional(),
+  private: z.boolean().optional(),
+});
+export type BoardCardInput = z.infer<typeof BoardCardInput>;
+export const BoardCardPatch = z.object({
+  title: z.string().trim().min(1).max(BOARD_LIMITS.title).optional(),
+  notes: z.string().max(BOARD_LIMITS.notes).optional(),
+  checklist: z.array(CheckItem).max(BOARD_LIMITS.checklist).optional(),
+  dueAt: z.string().datetime({ offset: true }).nullable().optional(),
+  allDay: z.boolean().optional(),
+  private: z.boolean().optional(),
+  /** Move it: to this list (on any of the owner's boards), and to this place in it from 0. Position left out: the bottom. */
+  listId: z.string().uuid().optional(),
+  position: z.number().int().min(0).optional(),
+  /** True puts it away; false brings it back to the bottom of its list. */
+  archived: z.boolean().optional(),
+});
+export type BoardCardPatch = z.infer<typeof BoardCardPatch>;
+
 /** Times are instants (ISO, with an offset or Z). */
 export const TaskInput = z.object({
   text: z.string().trim().min(1).max(TASK_LIMITS.text),
@@ -1378,6 +1446,16 @@ export function createClient(opts: ClientOptions) {
     addTask: (input: TaskInput) => call(TasksPage, 'POST', '/tasks', input),
     setTask: (id: string, patch: TaskPatch) => call(TasksPage, 'PATCH', `/tasks/${id}`, patch),
     removeTask: (id: string) => call(TasksPage, 'DELETE', `/tasks/${id}`),
+    boards: () => call(BoardsPage, 'GET', '/boards'),
+    addBoard: (input: BoardInput) => call(BoardsPage, 'POST', '/boards', input),
+    setBoard: (id: string, patch: BoardPatch) => call(BoardsPage, 'PATCH', `/boards/${id}`, patch),
+    removeBoard: (id: string) => call(BoardsPage, 'DELETE', `/boards/${id}`),
+    addBoardList: (boardId: string, input: BoardListInput) => call(BoardsPage, 'POST', `/boards/${boardId}/lists`, input),
+    setBoardList: (id: string, patch: BoardListPatch) => call(BoardsPage, 'PATCH', `/board-lists/${id}`, patch),
+    removeBoardList: (id: string) => call(BoardsPage, 'DELETE', `/board-lists/${id}`),
+    addBoardCard: (input: BoardCardInput) => call(BoardsPage, 'POST', '/board-cards', input),
+    setBoardCard: (id: string, patch: BoardCardPatch) => call(BoardsPage, 'PATCH', `/board-cards/${id}`, patch),
+    removeBoardCard: (id: string) => call(BoardsPage, 'DELETE', `/board-cards/${id}`),
     skills: () => call(SkillsPage, 'GET', '/skills'),
     addSkill: (input: SkillInput) => call(SkillsPage, 'POST', '/skills', input),
     updateSkill: (id: string, patch: Partial<SkillInput>) => call(SkillsPage, 'PUT', `/skills/${id}`, patch),

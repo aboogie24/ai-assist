@@ -632,3 +632,74 @@ dialog.modal::backdrop { background: rgba(6, 4, 10, 0.66); }
   .models-row { flex-direction: column; align-items: stretch; gap: 5px; }
   .models-row > span { flex: none; }
 }
+
+/* Board: lists side by side, one card open in a drawer */
+.board { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.board-tools { display: flex; align-items: center; gap: 8px; padding: 8px 16px; flex: none; flex-wrap: wrap; }
+.board-tools .chip { color: var(--muted); background: none; }
+.board-tools .chip.lit { color: var(--text); background: var(--panel2); font-weight: 600; }
+.board-right { margin-left: auto; display: flex; gap: 8px; align-items: center; }
+.board-anchor { position: relative; display: inline-flex; }
+.board-anchor.board-end { margin-left: auto; }
+.board-menu { position: absolute; top: calc(100% + 4px); left: 0; z-index: 6; min-width: 190px; background: var(--panel2); border: 1px solid var(--line); border-radius: 12px; padding: 4px; display: flex; flex-direction: column; box-shadow: 0 10px 28px rgba(0, 0, 0, 0.5); }
+.board-menu.right, .board-list .board-menu { left: auto; right: 0; }
+.board-menu button { background: none; border: 0; text-align: left; padding: 8px 10px; border-radius: 8px; font-size: 13px; font-weight: 400; letter-spacing: 0; text-transform: none; color: var(--text); cursor: pointer; white-space: nowrap; }
+.board-menu button:hover:not(:disabled), .board-menu button:focus-visible { background: var(--panel); outline: none; }
+.board-menu button:disabled { opacity: 0.5; cursor: default; }
+.board-menu .danger { color: var(--clay); }
+.board-stage { flex: 1; min-height: 0; display: flex; position: relative; }
+.board-lists { flex: 1; min-width: 0; display: flex; gap: 12px; align-items: flex-start; overflow: auto; padding: 4px 16px 20px; }
+/* The cards scroll, not the list, so a list's menu is not cut off by it. */
+.board-cards { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; margin: -2px; padding: 2px; }
+.board-list { flex: none; width: 272px; max-height: 100%; background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 10px; display: flex; flex-direction: column; gap: 8px; }
+.board-list.wide { width: min(560px, 100%); }
+.board-list.over { border-color: var(--gold); }
+.board-list h3 { margin: 0; font: 600 13px var(--sans); display: flex; align-items: center; gap: 6px; }
+.board-list h3 > span:first-of-type { font-weight: 400; color: var(--muted); }
+.board-dots { background: none; border: 0; color: var(--muted); cursor: pointer; padding: 0 6px; font-size: 16px; line-height: 1; border-radius: 6px; }
+.board-dots:hover { color: var(--text); }
+.board-card { display: flex; align-items: center; gap: 8px; background: var(--panel2); border: 1px solid var(--line); border-radius: 10px; cursor: grab; }
+.board-card.on { border-color: var(--gold); box-shadow: 0 0 0 1px var(--gold); }
+.board-card.lifted { opacity: 0.4; }
+.board-card.before { box-shadow: 0 -3px 0 -1px var(--gold); }
+.board-card > .chip { margin-right: 8px; flex: none; }
+.board-card-open { flex: 1; min-width: 0; background: none; border: 0; padding: 9px 10px; text-align: left; font-size: 13.5px; color: var(--text); cursor: pointer; display: flex; flex-direction: column; gap: 3px; overflow-wrap: anywhere; border-radius: 10px; }
+.board-facts { display: flex; flex-wrap: wrap; gap: 2px 8px; }
+.board-facts .late, .board .late { color: var(--clay); }
+.board .struck { text-decoration: line-through; color: var(--muted); }
+.board-slot { height: 3px; border-radius: 2px; background: var(--gold); }
+.board-add { background: none; border: 1px dashed var(--line); border-radius: 10px; padding: 7px 10px; color: var(--muted); font-size: 13px; text-align: left; cursor: pointer; }
+.board-add:hover { color: var(--text); border-color: var(--muted); }
+.board-adding { display: flex; gap: 6px; align-items: center; }
+.board-adding input { flex: 1; min-width: 0; padding: 7px 10px; font-size: 13.5px; }
+.board-drawer { flex: none; width: 360px; border-left: 1px solid var(--line); padding: 8px 16px 20px; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; }
+.board-drawer form:not(.board-adding) { display: flex; flex-direction: column; gap: 10px; }
+.board-drawer .panel-head { margin: 0; }
+.board-drawer h3 { margin: 8px 0 0; font: 600 10.5px var(--sans); letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); display: flex; gap: 6px; }
+.board-drawer h3 span { font-weight: 400; }
+.board-drawer label.inline { align-items: flex-start; font-size: 12.5px; }
+.board-drawer label.inline input { margin-top: 2px; flex: none; }
+.board-drawer .chips label.inline { align-items: center; }
+.board-steps { list-style: none; margin: 0; padding: 0; }
+.board-steps li { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; padding: 5px 0; border-top: 1px solid var(--line); }
+.board-steps label.inline { color: var(--text); font-size: 13.5px; overflow-wrap: anywhere; }
+.board-empty { margin: 48px auto; width: min(440px, calc(100% - 32px)); display: flex; flex-direction: column; gap: 10px; align-items: flex-start; }
+.board-empty h2 { margin: 0; }
+.board-card-open:focus-visible, .board-add:focus-visible, .board-dots:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
+/* On a narrow window the drawer lies over the board instead of squeezing it. */
+@media (max-width: 899px) {
+  .board-drawer { position: absolute; inset: 0; width: auto; border-left: 0; background: var(--bg); z-index: 4; }
+}
+@media (max-width: 560px) {
+  .board-lists { padding: 4px 10px 16px; scroll-snap-type: x proximity; }
+  .board-list { width: min(272px, 84vw); scroll-snap-align: start; }
+  .board-tools { padding: 8px 10px; }
+}
+/* Five lenses and Sign out on a phone: the bar is drawn tighter so nothing is pushed off the edge. */
+@media (max-width: 430px) {
+  .bar { gap: 5px; padding: 10px 8px; }
+  .tabs { padding: 2px; gap: 0; }
+  .tabs button { padding: 5px 7px; font-size: 12.5px; }
+  .bar .btn.sm { padding: 5px 7px; }
+  .bar .kbd { display: none; }
+}
