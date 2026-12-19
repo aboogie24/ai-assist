@@ -6,7 +6,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, KeyboardAvoidingView, Linking, Platform, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { Atlas } from './src/atlas';
-import { COLUMN, GUTTER, MAX_WIDTH, Pane, useEdges, useWide } from './src/layout';
+import { COLUMN, GUTTER, MAX_WIDTH, Pane, useEdges, useSideStrip, useWide } from './src/layout';
+import { Menu, TabBar, type MenuScreen, type Tab } from './src/tabs';
 import { Presence, Stream, useDraft } from './src/screens';
 import { Skills } from './src/skills';
 import { Routines } from './src/routines';
@@ -202,7 +203,7 @@ function Home({ api, getToken, user, onSignOut }: { api: Client; getToken: () =>
   const voice = useVoice(api, useCallback(() => getTokenRef.current(), []));
   const reload = talk.reload;
   const nudges = useNudges(api, useCallback(() => void reload(), [reload]));
-  const [lens, setLens] = useState<'presence' | 'stream' | 'atlas' | 'skills' | 'routines' | 'models' | 'board' | 'alerts' | 'tasks'>('presence');
+  const [lens, setLens] = useState<'presence' | 'stream' | 'atlas' | 'menu' | MenuScreen>('presence');
   const tasks = useTasks(api);
   const reloadTasks = tasks.reload;
   // She may have added or finished a task in the reply that just ended, so the list is read again.
@@ -240,32 +241,37 @@ function Home({ api, getToken, user, onSignOut }: { api: Client; getToken: () =>
   // One draft for whichever composer is on screen, so it outlives a change of layout.
   const draft = useDraft();
   const wide = useWide();
+  const strip = useSideStrip();
   // Beside Presence, the day is what shows until something else is opened there.
   const side = lens === 'presence' ? 'stream' : lens;
+  const tab: Tab = lens === 'presence' ? (wide ? 'day' : 'home') : lens === 'stream' ? 'day' : lens === 'atlas' ? 'atlas' : 'menu';
+  const toTab = (next: Tab) => setLens(next === 'home' ? 'presence' : next === 'day' ? 'stream' : next);
+  const toMenu = () => setLens('menu');
   const presence = (
-    <Presence talk={talk} draft={draft} beside={wide} dayOpen={wide && side === 'stream'} voice={voice} nudges={nudges} userName={user.name} tasksLine={tasks.open ? tasksSummary(tasks.open) : null} onOpenStream={() => setLens('stream')} onOpenAtlas={() => setLens('atlas')} onOpenTasks={() => setLens('tasks')} onOpenAlerts={() => setLens('alerts')} />
+    <Presence talk={talk} draft={draft} beside={wide} voice={voice} nudges={nudges} userName={user.name} tasksLine={tasks.open ? tasksSummary(tasks.open) : null} onOpenStream={() => setLens('stream')} onOpenAtlas={() => setLens('atlas')} onOpenTasks={() => setLens('tasks')} />
   );
   const other =
     side === 'stream' ? (
-      <Stream key="stream" talk={talk} draft={draft} beside={wide} onOpenPresence={() => setLens('presence')} onOpenSkills={() => setLens('skills')} onOpenRoutines={() => setLens('routines')} onOpenModels={() => setLens('models')} onOpenBoard={() => setLens('board')} onSignOut={onSignOut} />
+      <Stream key="stream" talk={talk} draft={draft} beside={wide} />
+    ) : side === 'menu' ? (
+      <Menu key="menu" onOpen={setLens} onSignOut={onSignOut} />
     ) : side === 'skills' ? (
-      <Skills key="skills" api={api} onBack={() => setLens('stream')} />
+      <Skills key="skills" api={api} onBack={toMenu} />
     ) : side === 'models' ? (
-      <Models key="models" api={api} onBack={() => setLens('stream')} />
+      <Models key="models" api={api} onBack={toMenu} />
     ) : side === 'board' ? (
-      <Board key="board" api={api} onBack={() => setLens('stream')} />
+      <Board key="board" api={api} onBack={toMenu} />
     ) : side === 'routines' ? (
-      <Routines key="routines" api={api} onBack={() => setLens('stream')} />
+      <Routines key="routines" api={api} onBack={toMenu} />
     ) : side === 'alerts' ? (
-      <Alerts key="alerts" api={api} onBack={() => setLens('presence')} />
+      <Alerts key="alerts" api={api} onBack={toMenu} />
     ) : side === 'tasks' ? (
-      <Tasks key="tasks" api={api} tasks={tasks} onBack={() => setLens('presence')} />
+      <Tasks key="tasks" api={api} tasks={tasks} onBack={toMenu} />
     ) : (
       <Atlas
         key="atlas"
         api={api}
         busy={talk.busy}
-        onOpenPresence={() => setLens('presence')}
         onTalk={(entity) => {
           talk.setScope(entity);
           setLens('presence');
@@ -282,21 +288,28 @@ function Home({ api, getToken, user, onSignOut }: { api: Client; getToken: () =>
         }}
       />
     );
+  // Under a bar along the bottom, a screen keeps only a little room: the bar itself clears the home indicator.
+  const first = useMemo(() => ({ ...(wide ? FIRST : null), ...(strip ? null : { bottom: 8 }) }), [wide, strip]);
+  const second = useMemo(() => ({ ...(wide ? SECOND : null), ...(strip ? null : { bottom: 8 }) }), [wide, strip]);
   // The two keyed panes keep their place in the tree whether one or both are showing, so opening or closing the
   // phone moves a screen without starting it again: what was typed, read or scrolled to is still there.
   return (
-    <View style={s.split}>
+    <View style={s.root}>
       <StatusBar style="light" />
-      {wide || lens === 'presence' ? (
-        <View key="presence" style={s.pane}>
-          <Pane edges={wide ? FIRST : null}>{presence}</Pane>
-        </View>
-      ) : null}
-      {wide || lens !== 'presence' ? (
-        <View key="other" style={[s.pane, wide && s.paneSecond]}>
-          <Pane edges={wide ? SECOND : null}>{other}</Pane>
-        </View>
-      ) : null}
+      <View style={s.split}>
+        {wide || lens === 'presence' ? (
+          <View key="presence" style={s.pane}>
+            <Pane edges={first}>{presence}</Pane>
+          </View>
+        ) : null}
+        {wide || lens !== 'presence' ? (
+          <View key="other" style={[s.pane, wide && s.paneSecond]}>
+            <Pane edges={second}>{other}</Pane>
+          </View>
+        ) : null}
+      </View>
+      {/* With two panes Home is always showing, so it needs no tab. */}
+      <TabBar tab={tab} onTab={toTab} side={strip} hide={wide ? ['home'] : []} />
     </View>
   );
 }

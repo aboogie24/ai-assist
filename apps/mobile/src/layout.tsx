@@ -1,5 +1,5 @@
-import { createContext, useContext, useMemo, type ReactNode } from 'react';
-import { Platform } from 'react-native';
+import { createContext, useContext, useEffect, useMemo, useRef, type ReactNode } from 'react';
+import { Animated, BackHandler, Platform, StyleSheet } from 'react-native';
 import { useSafeAreaFrame, useSafeAreaInsets } from 'react-native-safe-area-context';
 
 // How the app uses the window it is given. A phone, or the outer screen of a folding one, gets one screen at a time.
@@ -23,6 +23,16 @@ export function useWide(): boolean {
   const insets = useSafeAreaInsets();
   // Each pane is half the window less what is inset on its own side, so the narrower of the two decides.
   return width - 2 * Math.max(insets.left, insets.right) >= WIDE_WIDTH && height >= WIDE_HEIGHT;
+}
+
+/** An opened folding phone's strip for its clock and status icons, down the right side, is wide enough to hold the tabs. */
+const STRIP_WIDTH = 64;
+
+/** True when the tabs stand in that strip instead of along the bottom. */
+export function useSideStrip(): boolean {
+  const wide = useWide();
+  const { right } = useSafeAreaInsets();
+  return wide && right >= STRIP_WIDTH;
 }
 
 export type Edges = { /** Clear of the status bar and camera. */ top: number; /** Under the last control, clear of the home indicator. */ bottom: number; left: number; right: number };
@@ -52,4 +62,33 @@ export function useEdges(): Edges {
     };
     return pane ? { ...whole, ...pane } : whole;
   }, [insets.top, insets.bottom, insets.left, insets.right, pane]);
+}
+
+/**
+ * Something laid over the screen that opened it: a sheet, or a screen of its own. It covers that screen's pane and no
+ * more, so with two panes side by side it never lies across the fold and the other pane stays in use. A system modal
+ * would take the whole window. Put it last inside the screen's outermost view.
+ */
+export function Over({ visible, onClose, children }: { visible: boolean; onClose: () => void; children: ReactNode }) {
+  const shown = useRef(new Animated.Value(0)).current;
+  const close = useRef(onClose);
+  close.current = onClose;
+  useEffect(() => {
+    if (!visible) return;
+    shown.setValue(0);
+    Animated.timing(shown, { toValue: 1, duration: 160, useNativeDriver: true }).start();
+    // Android's back button closes it, as it would a modal.
+    const back = BackHandler.addEventListener('hardwareBackPress', () => {
+      close.current();
+      return true;
+    });
+    return () => back.remove();
+  }, [visible, shown]);
+  if (!visible) return null;
+  // A screen reader is kept to what is on top, as a modal would keep it.
+  return (
+    <Animated.View style={[StyleSheet.absoluteFill, { opacity: shown }]} accessibilityViewIsModal>
+      {children}
+    </Animated.View>
+  );
 }
