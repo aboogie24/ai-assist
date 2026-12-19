@@ -1,7 +1,7 @@
 import { ApiError, MODEL_KINDS, modelLabel, modelPrice, modelVendor, type Client, type ModelChoices, type ModelKind, type ModelSettings, type TaskClass } from '@ai-assist/core';
 import { useEffect, useState } from 'react';
-import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { COLUMN, useEdges } from './layout';
+import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { COLUMN, Over, useEdges } from './layout';
 import { c, serif } from './screens';
 
 // Models on the phone: the usual model for each class of message and the exceptions for a kind of work, the same
@@ -167,8 +167,8 @@ export function Models({ api, onBack }: { api: Client; onBack: () => void }) {
       </View>
       <ScrollView contentContainerStyle={[s.body, { paddingBottom: 24 + edges.bottom }]}>{body()}</ScrollView>
 
-      <Modal visible={picking !== null} transparent animationType="slide" onRequestClose={() => setPicking(null)} supportedOrientations={['portrait', 'landscape']}>
-        <View style={s.veil}>
+      <Over visible={picking !== null} onClose={() => setPicking(null)}>
+        <View style={[s.veil, { paddingLeft: edges.left, paddingRight: edges.right }]}>
           <Pressable style={s.away} onPress={() => setPicking(null)} accessibilityRole="button" accessibilityLabel="Close without choosing" />
           <View style={[s.sheet, { paddingBottom: 12 + edges.bottom }]} accessibilityViewIsModal>
             <View style={s.sheetBar}>
@@ -204,7 +204,7 @@ export function Models({ api, onBack }: { api: Client; onBack: () => void }) {
             </ScrollView>
           </View>
         </View>
-      </Modal>
+      </Over>
     </View>
   );
 }

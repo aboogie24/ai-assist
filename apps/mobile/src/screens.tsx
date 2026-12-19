@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { Animated, Easing, FlatList, KeyboardAvoidingView, Linking, Modal, PanResponder, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View, type NativeScrollEvent, type NativeSyntheticEvent } from 'react-native';
+import { Animated, Easing, FlatList, KeyboardAvoidingView, Linking, PanResponder, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View, type NativeScrollEvent, type NativeSyntheticEvent } from 'react-native';
 import { classLabel, STEP_UP_TEXT, routineKind, routineWhen, type Errand, type Routine, type RoutineCadence } from '@ai-assist/core';
 import { Formatted } from './formatted';
 import { useEdges } from './layout';
@@ -500,7 +500,7 @@ function ReplyExtras({ row, busy, canRetry, errands, onAskAgain, onAllowPrivate,
 }
 
 /** Presence: where the phone opens. One question, one answer; swipe up for the day. */
-export function Presence({ talk, draft, beside = false, dayOpen = false, voice, nudges, userName, tasksLine, onOpenStream, onOpenAtlas, onOpenTasks, onOpenAlerts }: { onOpenAlerts: () => void; talk: Talk; draft: Draft; /** Another screen is open in a pane beside this one, so this composer is the only one. */ beside?: boolean; /** The day is what that pane is showing now. */ dayOpen?: boolean; voice: VoiceControls; nudges: NudgeControls; userName: string; /** Her task list in one line. Null until it has been read. */ tasksLine: { title: string; detail: string; late: boolean } | null; onOpenStream: () => void; onOpenAtlas: () => void; onOpenTasks: () => void }) {
+export function Presence({ talk, draft, beside = false, voice, nudges, userName, tasksLine, onOpenStream, onOpenAtlas, onOpenTasks }: { talk: Talk; draft: Draft; /** Another screen is open in a pane beside this one, so this composer is the only one. */ beside?: boolean; voice: VoiceControls; nudges: NudgeControls; userName: string; /** Her task list in one line. Null until it has been read. */ tasksLine: { title: string; detail: string; late: boolean } | null; onOpenStream: () => void; onOpenAtlas: () => void; onOpenTasks: () => void }) {
   const edges = useEdges();
   const [asked, setAsked] = useState<string | null>(null);
   const [replyKey, setReplyKey] = useState<string | null>(null);
@@ -657,19 +657,6 @@ export function Presence({ talk, draft, beside = false, dayOpen = false, voice, 
           <Text style={s.tasksGo}>›</Text>
         </Pressable>
       ) : null}
-      <View style={s.links}>
-        {dayOpen ? null : (
-          <Pressable style={s.dayLink} onPress={onOpenStream} accessibilityRole="button">
-            <Text style={s.dayLinkText}>⌃ Your day</Text>
-          </Pressable>
-        )}
-        <Pressable style={s.dayLink} onPress={onOpenAtlas} accessibilityRole="button">
-          <Text style={s.dayLinkText}>◎ Atlas</Text>
-        </Pressable>
-        <Pressable style={s.dayLink} onPress={onOpenAlerts} accessibilityRole="button" accessibilityHint="Whether I can notify you on this phone, and what about">
-          <Text style={s.dayLinkText}>◔ Alerts</Text>
-        </Pressable>
-      </View>
       <ScopeChip talk={talk} />
       <Composer
         draft={draft}
@@ -705,10 +692,8 @@ export function Presence({ talk, draft, beside = false, dayOpen = false, voice, 
 }
 
 /** Stream: the day as a timeline, with the composer talking into now. */
-export function Stream({ talk, draft, beside = false, onOpenPresence, onOpenSkills, onOpenRoutines, onOpenModels, onOpenBoard, onSignOut }: { talk: Talk; draft: Draft; /** Presence is open in a pane beside this one: the way back to it and the composer are there. */ beside?: boolean; onOpenPresence: () => void; onOpenSkills: () => void; onOpenRoutines: () => void; onOpenModels: () => void; onOpenBoard: () => void; onSignOut: () => void }) {
+export function Stream({ talk, draft, beside = false }: { talk: Talk; draft: Draft; /** Presence is open in a pane beside this one: the composer is there. */ beside?: boolean }) {
   const list = useRef<FlatList<Row>>(null);
-  // The header keeps two screens in reach and the rest under More, so the title always has room.
-  const [more, setMore] = useState(false);
   const edges = useEdges();
   // The list follows what is newest only while the reader is at the end of it. Someone reading further back stays
   // where they were, also when the window changes width (the phone opened or closed) and every row changes height.
@@ -730,61 +715,10 @@ export function Stream({ talk, draft, beside = false, onOpenPresence, onOpenSkil
   return (
     <KeyboardAvoidingView style={[s.screen, { paddingTop: edges.top, paddingLeft: edges.left, paddingRight: edges.right }]} behavior="padding">
       <View style={s.bar}>
-        {beside ? null : (
-          <Pressable onPress={onOpenPresence} style={s.barOrb} accessibilityRole="button" accessibilityLabel="Back to Presence">
-            <Orb size={30} thinking={talk.busy} />
-          </Pressable>
-        )}
         <Text style={s.barTitle} numberOfLines={1}>
           Your day
         </Text>
-        <Pressable onPress={onOpenRoutines} style={s.ghost} accessibilityRole="button" accessibilityHint="What I do again and again at a set time">
-          <Text style={s.ghostText}>Routines</Text>
-        </Pressable>
-        <Pressable onPress={onOpenSkills} style={s.ghost} accessibilityRole="button" accessibilityHint="Your skills: switch them on and off, export and import">
-          <Text style={s.ghostText}>Skills</Text>
-        </Pressable>
-        <Pressable onPress={() => setMore(true)} style={s.ghost} accessibilityRole="button" accessibilityLabel="More" accessibilityHint="Your board, models and signing out" accessibilityState={{ expanded: more }}>
-          <Text style={s.ghostText}>More ▾</Text>
-        </Pressable>
       </View>
-      <Modal visible={more} transparent animationType="fade" onRequestClose={() => setMore(false)} supportedOrientations={['portrait', 'landscape']}>
-        <Pressable style={s.moreAway} onPress={() => setMore(false)} accessibilityRole="button" accessibilityLabel="Close the menu" />
-        <View style={[s.moreMenu, { top: edges.top + 46, right: edges.right + 14 }]} accessibilityViewIsModal>
-          <Pressable
-            style={s.moreItem}
-            onPress={() => {
-              setMore(false);
-              onOpenBoard();
-            }}
-            accessibilityRole="button"
-            accessibilityHint="Your own lists of cards"
-          >
-            <Text style={s.moreText}>Board</Text>
-          </Pressable>
-          <Pressable
-            style={[s.moreItem, s.moreLine]}
-            onPress={() => {
-              setMore(false);
-              onOpenModels();
-            }}
-            accessibilityRole="button"
-            accessibilityHint="Which model answers each kind of message"
-          >
-            <Text style={s.moreText}>Models</Text>
-          </Pressable>
-          <Pressable
-            style={[s.moreItem, s.moreLine]}
-            onPress={() => {
-              setMore(false);
-              onSignOut();
-            }}
-            accessibilityRole="button"
-          >
-            <Text style={s.moreText}>Sign out</Text>
-          </Pressable>
-        </View>
-      </Modal>
       <FlatList
         ref={list}
         data={talk.rows}
@@ -929,7 +863,6 @@ const s = StyleSheet.create({
   tasksLine: { flexDirection: 'row', alignItems: 'center', gap: 8, marginHorizontal: 14, marginBottom: 2, backgroundColor: c.panel, borderColor: c.line, borderWidth: 1, borderRadius: 12, paddingVertical: 9, paddingHorizontal: 12 },
   tasksTitle: { color: c.text, fontSize: 14 },
   tasksGo: { color: c.gold, fontSize: 20 },
-  links: { flexDirection: 'row', justifyContent: 'center', gap: 8 },
   scope: { alignSelf: 'flex-start', marginLeft: 14, marginBottom: 6, backgroundColor: c.panel2, borderColor: c.gold, borderWidth: 1, borderRadius: 999, paddingVertical: 5, paddingHorizontal: 12 },
   scopeText: { color: c.gold, fontSize: 12.5 },
   dayLink: { alignSelf: 'center', paddingVertical: 8, paddingHorizontal: 16 },
@@ -939,15 +872,9 @@ const s = StyleSheet.create({
   send: { backgroundColor: c.gold, borderRadius: 999, paddingVertical: 11, paddingHorizontal: 16 },
   sendText: { color: '#1b1206', fontWeight: '600' },
   bar: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 14, paddingBottom: 10, borderBottomColor: c.line, borderBottomWidth: 1 },
-  barOrb: { padding: 4 },
   barTitle: { color: c.text, fontFamily: serif, fontSize: 20, flex: 1 },
   ghost: { borderColor: c.line, borderWidth: 1, borderRadius: 999, paddingVertical: 6, paddingHorizontal: 12 },
   ghostText: { color: c.muted, fontSize: 13 },
-  moreAway: { ...StyleSheet.absoluteFill },
-  moreMenu: { position: 'absolute', minWidth: 170, backgroundColor: c.panel2, borderColor: c.line, borderWidth: 1, borderRadius: 14, overflow: 'hidden' },
-  moreItem: { paddingVertical: 14, paddingHorizontal: 16 },
-  moreLine: { borderTopColor: c.line, borderTopWidth: StyleSheet.hairlineWidth },
-  moreText: { color: c.text, fontSize: 15 },
   ghostOn: { backgroundColor: c.text, borderColor: c.text },
   clock: { backgroundColor: c.panel2, borderColor: c.line, borderWidth: 1, borderRadius: 10, paddingVertical: 6, paddingHorizontal: 10, color: c.text, fontSize: 15, minWidth: 68, textAlign: 'center' },
   ghostOnText: { color: '#111', fontWeight: '600' },

@@ -3,7 +3,7 @@ import type React from 'react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Animated, Keyboard, Linking, PanResponder, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useEdges } from './layout';
-import { c, Orb, serif } from './screens';
+import { c, serif } from './screens';
 
 // The map is laid out on a fixed canvas, taller than wide for a phone, then moved and scaled with the fingers.
 const W = 560;
@@ -24,14 +24,12 @@ const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v
 export function Atlas({
   api,
   busy,
-  onOpenPresence,
   onTalk, onAsk,
   onReview,
 }: {
   api: Client;
   /** She is already answering something, so a review cannot start yet. */
   busy: boolean;
-  onOpenPresence: () => void;
   onTalk: (entity: { id: string; name: string }) => void;
   /** Says something about one entry on the owner's behalf, scoped to it. */
   onAsk: (entity: { id: string; name: string }, text: string) => void;
@@ -376,9 +374,6 @@ export function Atlas({
   return (
     <View style={[s.screen, { paddingTop: edges.top, paddingLeft: edges.left, paddingRight: edges.right }]}>
       <View style={s.bar}>
-        <Pressable onPress={onOpenPresence} style={s.barOrb} accessibilityRole="button" accessibilityLabel="Back to Presence">
-          <Orb size={30} thinking={busy} />
-        </Pressable>
         <Text style={s.barTitle}>Atlas</Text>
         <Pressable style={[s.chip, working && s.dim]} disabled={working} onPress={() => void rebuild()} accessibilityRole="button" accessibilityHint="Asks the model to find people, projects and topics in your normal memories. Private ones are never sent.">
           <Text style={s.chipText}>{working ? 'Looking…' : 'Look for more'}</Text>
@@ -831,7 +826,6 @@ const s = StyleSheet.create({
   screen: { flex: 1, backgroundColor: c.bg },
   dim: { opacity: 0.5 },
   bar: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 14, paddingBottom: 10, borderBottomColor: c.line, borderBottomWidth: 1 },
-  barOrb: { padding: 4 },
   barTitle: { color: c.text, fontFamily: serif, fontSize: 20, flex: 1 },
   kinds: { flexGrow: 0 },
   kindsBody: { gap: 8, paddingHorizontal: 14, paddingVertical: 10 },

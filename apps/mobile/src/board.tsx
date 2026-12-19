@@ -1,10 +1,10 @@
 import { ApiError, type Board as BoardData, type BoardCard, type BoardCardPatch, type BoardsPage, type CheckItem, type Client } from '@ai-assist/core';
 import { useEffect, useState } from 'react';
-import { Alert, KeyboardAvoidingView, Modal, Pressable, RefreshControl, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
-import { COLUMN, useEdges } from './layout';
+import { Alert, KeyboardAvoidingView, Pressable, RefreshControl, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { COLUMN, Over, useEdges } from './layout';
 import { c, serif } from './screens';
 
-// The owner's own board on the phone: one list at a time, chosen with the chips on top. A card opens full screen,
+// The owner's own board on the phone: one list at a time, chosen with the chips on top. A card opens over the board, in the board's own pane,
 // where it is edited and moved with "Move to". Lists are renamed, reordered and removed on the web.
 
 const startOfDay = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
@@ -190,8 +190,8 @@ export function Board({ api, onBack }: { api: Client; onBack: () => void }) {
         {body()}
       </ScrollView>
 
-      <Modal visible={menu} transparent animationType="slide" onRequestClose={() => setMenu(false)} supportedOrientations={['portrait', 'landscape']}>
-        <KeyboardAvoidingView style={s.veil} behavior="padding">
+      <Over visible={menu} onClose={() => setMenu(false)}>
+        <KeyboardAvoidingView style={[s.veil, { paddingLeft: edges.left, paddingRight: edges.right }]} behavior="padding">
           <Pressable style={s.away} onPress={() => setMenu(false)} accessibilityRole="button" accessibilityLabel="Close" />
           <View style={[s.sheet, { paddingBottom: 12 + edges.bottom }]} accessibilityViewIsModal>
             <View style={s.between}>
@@ -244,7 +244,7 @@ export function Board({ api, onBack }: { api: Client; onBack: () => void }) {
             </ScrollView>
           </View>
         </KeyboardAvoidingView>
-      </Modal>
+      </Over>
 
       {open && board ? <CardScreen key={open.id} card={open} board={board} working={working} error={error} run={(patch) => run(api.setBoardCard(open.id, patch))} onDelete={() => run(api.removeBoardCard(open.id)).then(() => setOpenId(null))} onClose={() => setOpenId(null)} /> : null}
     </KeyboardAvoidingView>
@@ -268,7 +268,7 @@ function CardScreen({ card, board, working, error, run, onDelete, onClose }: { c
   const other = due.dueAt !== null && !DAYS.some(([, n]) => sameDay(n));
 
   return (
-    <Modal visible animationType="slide" onRequestClose={onClose} supportedOrientations={['portrait', 'landscape']}>
+    <Over visible onClose={onClose}>
       <KeyboardAvoidingView style={[s.screen, { paddingTop: edges.top, paddingLeft: edges.left, paddingRight: edges.right }]} behavior="padding">
         <View style={s.bar}>
           <Pressable onPress={onClose} style={s.chip} accessibilityRole="button" accessibilityLabel="Close the card">
@@ -376,7 +376,7 @@ function CardScreen({ card, board, working, error, run, onDelete, onClose }: { c
           {error ? <Text style={s.error}>{error}</Text> : null}
         </ScrollView>
       </KeyboardAvoidingView>
-    </Modal>
+    </Over>
   );
 }
 
