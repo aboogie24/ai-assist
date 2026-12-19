@@ -171,6 +171,8 @@ export interface Ctx {
   provider: Provider | null;
   /** The vendors whose models can be chosen: the ones this server has a key for. */
   vendors: Vendor[];
+  /** The models on the owner's own hardware that can be chosen, as "ollama/<name>". Empty without a local server. */
+  localModels: () => Promise<string[]>;
   /** Null when search by meaning is not set up (no OPENAI_API_KEY). Recall is then by keyword alone. */
   embedder: Embedder | null;
   /** Null when voice is not set up. */

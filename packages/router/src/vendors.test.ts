@@ -3,7 +3,8 @@ import { test } from 'node:test';
 import { z } from 'zod';
 import { createGeminiProvider, toGeminiContents } from './gemini.ts';
 import { createOpenAiProvider, toOpenAiInput } from './openai.ts';
-import { chatModels, DEFAULT_MODELS, settle, vendorOf } from './policy.ts';
+import { createOllamaProvider, listOllamaModels, toOllamaMessages } from './ollama.ts';
+import { chatModels, DEFAULT_MODELS, readerFor, settle, vendorOf } from './policy.ts';
 import { ProviderError } from './provider.ts';
 import { createVendors } from './vendors.ts';
 import { createMockProvider } from './mock.ts';
@@ -144,4 +145,68 @@ test('Gemini: a blocked prompt, a GIF, a failed call and a typed answer are each
   const got = await createGeminiProvider({ apiKey: 'k', fetchFn: typed.fetchFn }).json({ purpose: 'classify', model: 'gemini-3.5-flash-lite', effort: 'low', system: 's', prompt: 'p', schema: z.object({ kind: z.string() }) });
   assert.deepEqual(got, { value: { kind: 'writing' }, model: 'gemini-3.5-flash-lite', usage: { inputTokens: 5, outputTokens: 3 } });
   assert.equal(typed.sent[0]!.body.generationConfig.responseMimeType, 'application/json');
+});
+
+const nd = (lines: unknown[]) => new Response(lines.map((l) => JSON.stringify(l)).join('\n') + '\n', { status: 200 });
+
+test('a local model may be given private things, never the web, and what it answered is read locally', () => {
+  const local = { model: 'ollama/qwen3:14b', effort: 'medium' as const };
+  assert.equal(vendorOf(local.model), 'local');
+  const inUse = { models: { ...DEFAULT_MODELS, general: local }, routes: {} };
+  assert.equal(settle(inUse, DEFAULT_MODELS, 'private', 'general').model, local.model);
+  assert.equal(settle(inUse, DEFAULT_MODELS, 'other', 'general', { web: true }).model, 'claude-sonnet-5-5');
+  // Learning from the reply: the model that answered, or the one named for private things at quick.
+  assert.equal(readerFor(inUse, DEFAULT_MODELS, 'private', local.model).model, local.model);
+  assert.equal(readerFor({ ...inUse, routes: { private: { quick: { model: 'ollama/small', effort: 'low' } } } }, DEFAULT_MODELS, 'private', local.model).model, 'ollama/small');
+  assert.equal(readerFor(inUse, DEFAULT_MODELS, 'other', 'claude-sonnet-5-5').model, 'claude-haiku-5-5');
+  const gptQuick = { models: { ...DEFAULT_MODELS, quick: { model: 'gpt-6-luna', effort: 'low' as const } }, routes: {} };
+  assert.equal(readerFor(gptQuick, DEFAULT_MODELS, 'private', 'claude-sonnet-5-5').model, 'claude-haiku-5-5');
+  assert.equal(readerFor(gptQuick, DEFAULT_MODELS, 'other', 'gpt-6.2-sol').model, 'gpt-6-luna');
+  assert.equal(readerFor(gptQuick, DEFAULT_MODELS, 'other', local.model).model, local.model);
+});
+
+test('Ollama: text streams without the thinking, a tool round replays her turn, and the name loses its prefix on the wire', async () => {
+  const call = { id: 'c1', function: { name: 'save_task', arguments: { title: 'Milk' } } };
+  const { sent, fetchFn } = fake([
+    () => nd([{ message: { role: 'assistant', content: '', thinking: 'hm' } }, { message: { role: 'assistant', content: 'One moment.' } }, { message: { role: 'assistant', content: '', tool_calls: [call] } }, { done: true, done_reason: 'stop', prompt_eval_count: 10, eval_count: 5 }]),
+    () => nd([{ message: { role: 'assistant', content: 'Saved.' } }, { done: true, done_reason: 'length', prompt_eval_count: 20, eval_count: 2 }]),
+  ]);
+  const ran: unknown[] = [];
+  const out = await createOllamaProvider({ baseUrl: 'http://box:11434/', context: 8000, fetchFn }).stream({
+    model: 'ollama/qwen3:14b',
+    effort: 'high',
+    system: 'Be brief.',
+    messages: [{ role: 'user', content: [{ type: 'text', text: 'look' }, { type: 'image', mediaType: 'image/png', data: 'AAAA' }] }],
+    onText: () => {},
+    tools: [{ name: 'save_task', description: 'Saves a task', inputSchema: { properties: {} } }],
+    onTool: async (c) => (ran.push(c), { text: 'done' }),
+  });
+  assert.equal(out.text, 'One moment.\n\nSaved.');
+  assert.equal(out.model, 'ollama/qwen3:14b');
+  assert.equal(out.truncated, true);
+  assert.deepEqual(out.usage, { inputTokens: 30, outputTokens: 7 });
+  assert.deepEqual(ran, [{ name: 'save_task', input: { title: 'Milk' } }]);
+  assert.equal(sent[0]!.url, 'http://box:11434/api/chat');
+  assert.equal(sent[0]!.body.model, 'qwen3:14b');
+  assert.deepEqual(sent[0]!.body.options, { num_ctx: 8000 });
+  assert.deepEqual(sent[0]!.body.messages, [{ role: 'system', content: 'Be brief.' }, { role: 'user', content: 'look', images: ['AAAA'] }]);
+  assert.deepEqual(sent[1]!.body.messages.slice(2), [{ role: 'assistant', content: 'One moment.', thinking: 'hm', tool_calls: [call] }, { role: 'tool', tool_name: 'save_task', tool_call_id: 'c1', content: 'done' }]);
+});
+
+test('Ollama: a model without tools still answers, a missing model and a cut stream say what to do, and the list is read', async () => {
+  const noTools = fake([() => new Response('{"error":"registry.ollama.ai/library/tiny does not support tools"}', { status: 400 }), () => nd([{ message: { role: 'assistant', content: 'Hi.' } }, { done: true, done_reason: 'stop' }])]);
+  const ask = (fetchFn: typeof fetch) => createOllamaProvider({ baseUrl: 'http://box:11434', fetchFn }).stream({ model: 'ollama/tiny', effort: 'low', system: '', messages: [{ role: 'user', content: 'hi' }], onText: () => {}, tools: [{ name: 't', description: 'd', inputSchema: {} }], onTool: async () => ({ text: '' }) });
+  assert.equal((await ask(noTools.fetchFn)).text, 'Hi.');
+  assert.equal(noTools.sent[1]!.body.tools, undefined);
+  await assert.rejects(ask(fake([() => new Response('{"error":"model not found"}', { status: 404 })]).fetchFn), /ollama pull tiny/);
+  await assert.rejects(ask(fake([() => nd([{ message: { role: 'assistant', content: 'Half' } }])]).fetchFn), /before the answer was finished/);
+  await assert.rejects(ask(fake([() => nd([{ error: 'out of memory at /home/someone' }])]).fetchFn), (err: Error) => !/someone/.test(err.message));
+  const typed = fake([() => Response.json({ message: { role: 'assistant', content: '{"kind":"code"}' }, prompt_eval_count: 4, eval_count: 3 })]);
+  const got = await createOllamaProvider({ baseUrl: 'http://box:11434', fetchFn: typed.fetchFn }).json({ purpose: 'classify', model: 'ollama/tiny', effort: 'low', system: 's', prompt: 'p', schema: z.object({ kind: z.string() }) });
+  assert.deepEqual(got, { value: { kind: 'code' }, model: 'ollama/tiny', usage: { inputTokens: 4, outputTokens: 3 } });
+  assert.equal(typed.sent[0]!.body.format.type, 'object');
+  const tags = (async () => Response.json({ models: [{ name: 'qwen3:14b' }, { name: 'nomic-embed-text:latest' }, { name: 7 }] })) as unknown as typeof fetch;
+  assert.deepEqual(await listOllamaModels('http://box:11434', tags), ['ollama/qwen3:14b']);
+  assert.deepEqual(await listOllamaModels('http://box:11434', (async () => { throw new Error('down'); }) as unknown as typeof fetch), []);
+  assert.deepEqual(toOllamaMessages('', [{ role: 'assistant', content: 'x' }]), [{ role: 'assistant', content: 'x' }]);
 });

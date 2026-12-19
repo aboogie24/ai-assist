@@ -11,7 +11,7 @@ export function createVendors(parts: Partial<Record<Vendor, Provider>>): Provide
   const pick = (model: string): Provider => {
     const vendor = vendorOf(model) ?? 'anthropic';
     const found = parts[vendor];
-    if (!found) throw new ProviderError(`${model} is a ${VENDOR_NAMES[vendor]} model and this server has no ${VENDOR_NAMES[vendor]} key. Choose another model under Me, or add the key to the server's settings.`);
+    if (!found) throw new ProviderError(vendor === 'local' ? `${model} is a local model and this server has no local model server set (OLLAMA_URL). Choose another model under Me.` : `${model} is a ${VENDOR_NAMES[vendor]} model and this server has no ${VENDOR_NAMES[vendor]} key. Choose another model under Me, or add the key to the server's settings.`);
     return found;
   };
   return {
