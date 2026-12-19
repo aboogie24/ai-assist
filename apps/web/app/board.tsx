@@ -3,6 +3,7 @@
 import type { Board, BoardCard, BoardCardPatch, BoardList, BoardsPage, CheckItem } from '@ai-assist/core';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { api, errorText } from './api';
+import { TrelloCopy } from './trello-copy';
 
 // The owner's own board: lists side by side, cards dragged between them, and one card open in a drawer at the side.
 
@@ -30,6 +31,8 @@ export function BoardLens({ active }: { active: boolean }) {
   const [openId, setOpenId] = useState<string | null>(null);
   const [awayAsked, setAway] = useState(false);
   const [menu, setMenu] = useState<string | null>(null);
+  const [trello, setTrello] = useState<string | null>(null);
+  const [copying, setCopying] = useState(false);
   // What is being dragged, and the list and place it is over.
   const [drag, setDrag] = useState<string | null>(null);
   const [over, setOver] = useState<{ list: string; at: number } | null>(null);
@@ -38,6 +41,8 @@ export function BoardLens({ active }: { active: boolean }) {
     if (!active) return;
     // Read again each time the lens is opened: she may have changed the board in a conversation meanwhile.
     api.boards().then(setPage, (err) => setError(errorText(err)));
+    // Copying from Trello is offered only when Trello is connected.
+    api.connectors().then((c) => setTrello(c.connectors.find((x) => x.kind === 'trello')?.id ?? null), () => setTrello(null));
   }, [active]);
   useEffect(() => {
     setBoardId((old) => old ?? window.localStorage.getItem(BOARD_KEY));
@@ -75,6 +80,14 @@ export function BoardLens({ active }: { active: boolean }) {
   const away = awayAsked && Boolean(board?.archived.length);
   const open = board ? [...board.lists.flatMap((l) => l.cards), ...board.archived].find((c) => c.id === openId) ?? null : null;
 
+  const full = page.boards.length >= page.limits.boards;
+  const copier = copying && trello && (
+    <TrelloCopy
+      connectorId={trello}
+      onClose={() => setCopying(false)}
+      onCopied={() => void run(api.boards(), (next) => choose(next.boards[next.boards.length - 1]!.id))}
+    />
+  );
   const newBoard = () => {
     const name = window.prompt('Name the board', page.boards.length ? '' : 'My board')?.trim();
     if (name) void run(api.addBoard({ name }), (next) => choose(next.boards[next.boards.length - 1]!.id));
@@ -90,7 +103,13 @@ export function BoardLens({ active }: { active: boolean }) {
           <button className="chip gold" disabled={working} onClick={newBoard}>
             Start a board
           </button>
+          {trello && (
+            <button className="chip" disabled={working} onClick={() => setCopying(true)}>
+              Copy from Trello…
+            </button>
+          )}
         </div>
+        {copier}
       </div>
     );
 
@@ -146,9 +165,27 @@ export function BoardLens({ active }: { active: boolean }) {
             {b.name}
           </button>
         ))}
-        <button className="chip" disabled={working || page.boards.length >= page.limits.boards} onClick={newBoard}>
-          + Board
-        </button>
+        {trello ? (
+          <span className="board-anchor">
+            <button className="chip" disabled={working || full} aria-haspopup="menu" aria-expanded={menu === 'new'} onClick={(e) => { e.stopPropagation(); setMenu(menu === 'new' ? null : 'new'); }}>
+              + Board
+            </button>
+            {menu === 'new' && (
+              <div className="board-menu" role="menu">
+                <button role="menuitem" onClick={newBoard}>
+                  New board
+                </button>
+                <button role="menuitem" onClick={() => setCopying(true)}>
+                  Copy from Trello…
+                </button>
+              </div>
+            )}
+          </span>
+        ) : (
+          <button className="chip" disabled={working || full} onClick={newBoard}>
+            + Board
+          </button>
+        )}
         <span className="board-right">
           {board.archived.length > 0 && (
             <button className={`chip${away ? ' lit' : ''}`} aria-pressed={away} onClick={() => setAway(!away)}>
@@ -267,6 +304,7 @@ export function BoardLens({ active }: { active: boolean }) {
         </div>
         {open && <CardDrawer key={open.id} card={open} board={board} working={working} run={run} onClose={() => setOpenId(null)} />}
       </div>
+      {copier}
     </div>
   );
 }

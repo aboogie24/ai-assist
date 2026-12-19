@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { AddCard, boardBlock, cardLine, cardPlace, cardText, LIST_CARDS, orderCards, pickNamed, readChecklist, reorder, tickSteps, UpdateCard, type CardLine } from './board.ts';
+import { AddCard, boardBlock, fromTrello, cardLine, cardPlace, cardText, LIST_CARDS, orderCards, pickNamed, readChecklist, reorder, tickSteps, UpdateCard, type CardLine } from './board.ts';
 
 const NY = 'America/New_York';
 const now = new Date('2026-12-19T15:00:00Z');
@@ -77,4 +77,33 @@ test('her tools refuse a change that says two things at once, or nothing', () =>
   assert.equal(UpdateCard.safeParse({ card: 'abcdef12', done: true, archive: true }).success, false);
   assert.equal(UpdateCard.safeParse({ card: 'abcdef12', done: true, list: 'Doing' }).success, false);
   assert.equal(UpdateCard.safeParse({ card: 'abcdef12', list: 'Doing', due: 'none', check: ['Call two firms'] }).success, true);
+});
+
+test('a Trello board is cut to what a board here holds, and what did not fit is said', () => {
+  const lists = Array.from({ length: 14 }, (_, i) => ({ id: `l${i}`, name: i === 1 ? ' done ' : `List ${i}` }));
+  const steps = Array.from({ length: 32 }, (_, i) => ({ text: `Step ${i}`, done: i === 0 }));
+  const copy = fromTrello({
+    lists,
+    cards: [
+      { listId: 'l0', title: '  Renew passport ', notes: 'Photos are in the drawer.', labels: ['Paperwork', 'Soon'], dueAt: new Date('2026-12-23T05:00:00Z'), checklist: steps },
+      { listId: 'l0', title: '', notes: 'x'.repeat(5000), labels: [], dueAt: null, checklist: [] },
+      { listId: 'l1', title: 'Fix the gate latch', notes: '', labels: [], dueAt: null, checklist: [] },
+      { listId: 'l13', title: 'On a list that did not fit', notes: '', labels: [], dueAt: null, checklist: [] },
+      { listId: 'gone', title: 'On a closed list', notes: '', labels: [], dueAt: null, checklist: [] },
+    ],
+  });
+  assert.equal(copy.lists.length, 12);
+  assert.deepEqual(copy.lists.map((l) => l.done).slice(0, 3), [false, true, false]);
+  assert.equal(copy.lists[1]!.name, 'done');
+  const [first, second] = copy.lists[0]!.cards;
+  assert.equal(first!.title, 'Renew passport');
+  assert.equal(first!.notes, 'Photos are in the drawer.\n\nLabels: Paperwork, Soon');
+  assert.equal(first!.checklist.length, 30);
+  assert.deepEqual(first!.checklist[0], { text: 'Step 0', done: true });
+  assert.equal(first!.dueAt?.toISOString(), '2026-12-23T05:00:00.000Z');
+  assert.equal(second!.title, '(untitled)');
+  assert.equal(second!.notes.length, 4000);
+  assert.equal(copy.lists.flatMap((l) => l.cards).length, 3);
+  assert.deepEqual(copy.left, ['2 lists past the first 12', 'the end of the notes on 1 card', 'steps past the first 30 on 1 card']);
+  assert.deepEqual(fromTrello({ lists: [], cards: [] }), { lists: [], left: [] });
 });

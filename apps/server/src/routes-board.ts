@@ -339,6 +339,30 @@ export function boardRoutes(app: FastifyInstance, ctx: Ctx) {
   // ----- hers, in a conversation -----
 
   ctx.board = {
+    async copyIn(userId, name, copy) {
+      const title = name.trim().slice(0, BOARD_LIMITS.name) || 'Board';
+      const have = await db.select({ name: boards.name }).from(boards).where(eq(boards.userId, userId));
+      if (have.length >= BOARD_LIMITS.boards) return `you already have ${BOARD_LIMITS.boards} boards, the most I keep`;
+      // A second copy would double every card, so a board already here under that name is left alone.
+      if (have.some((b) => b.name.trim().toLowerCase() === title.toLowerCase())) return 'you already have a board with that name here; rename or delete it to copy again';
+      if (copy.lists.length === 0) return 'it has no lists';
+      const [board] = await db.insert(boards).values({ userId, name: title, position: have.length }).returning();
+      const lists = await db.insert(boardLists).values(copy.lists.map((l, i) => ({ userId, boardId: board!.id, name: l.name, position: i, done: l.done }))).returning();
+      const idAt = new Map(lists.map((l) => [l.position, l.id]));
+      const rows = copy.lists.flatMap((l, i) =>
+        l.cards.map((card, at) => {
+          const title_ = clean(card.title) || '(untitled)';
+          const notes = clean(card.notes);
+          const checklist = card.checklist.map((x) => ({ text: clean(x.text), done: x.done })).filter((x) => x.text);
+          return { userId, listId: idAt.get(i)!, title: title_, notes, checklist: steps(checklist), sensitivity: finalSensitivity(`${title_}\n${cardText(notes, checklist)}`, 'You', 'normal'), dueAt: card.dueAt, allDay: false, position: at, source: 'hand' as const };
+        }),
+      );
+      const made: string[] = [];
+      for (let i = 0; i < rows.length; i += 200) made.push(...(await db.insert(boardCards).values(rows.slice(i, i + 200)).returning({ id: boardCards.id })).map((r) => r.id));
+      for (let i = 0; i < made.length; i += 200) await mirror(userId, made.slice(i, i + 200));
+      return { lists: lists.length, cards: made.length };
+    },
+
     async forReply(userId, opts) {
       const now = new Date();
       const zone = opts.zone;

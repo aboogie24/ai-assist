@@ -1,3 +1,4 @@
+import type { BoardCopy } from './board.ts';
 import type { Provider, Vendor } from '@ai-assist/router';
 import type { FastifyRequest } from 'fastify';
 import type { Db, Sql } from './db/index.ts';
@@ -115,6 +116,8 @@ export interface Tasks {
 
 /** The owner's own board. Set up by the board module. The same shape as the task list's part of a reply. */
 export interface Boards {
+  /** Makes a board from one read elsewhere (Trello). A string back is why it was not made. */
+  copyIn(userId: string, name: string, copy: BoardCopy): Promise<{ lists: number; cards: number } | string>;
   forReply(userId: string, opts: { zone: string; canChange: boolean; privateOk: boolean; inHistory: ReadonlySet<string>; messageId: string | null; onStep?: (tool: string) => void }): Promise<ReplyTasks>;
 }
 

@@ -235,3 +235,47 @@ export const listCardsTool: ClientTool = {
     },
   },
 };
+
+// ----- copying a board in from Trello -----
+
+export interface BoardCopy {
+  lists: { name: string; done: boolean; cards: { title: string; notes: string; checklist: CheckItem[]; dueAt: Date | null }[] }[];
+  /** What did not fit, in words for the owner. Empty when everything came across. */
+  left: string[];
+}
+
+/**
+ * A Trello board cut to what a board here holds: its lists in order, its cards in order with their labels written
+ * under the notes, and every checklist on a card joined into one. A list called "Done" holds what is finished.
+ */
+export function fromTrello(whole: { lists: { id: string; name: string }[]; cards: { listId: string; title: string; notes: string; labels: string[]; dueAt: Date | null; checklist: CheckItem[] }[] }): BoardCopy {
+  const left: string[] = [];
+  const kept = whole.lists.slice(0, BOARD_LIMITS.lists);
+  if (whole.lists.length > kept.length) left.push(`${whole.lists.length - kept.length} list${whole.lists.length - kept.length === 1 ? '' : 's'} past the first ${BOARD_LIMITS.lists}`);
+  const ids = new Set(kept.map((l) => l.id));
+  const onKept = whole.cards.filter((c) => ids.has(c.listId));
+  const cards = onKept.slice(0, BOARD_LIMITS.cards);
+  if (onKept.length > cards.length) left.push(`${onKept.length - cards.length} card${onKept.length - cards.length === 1 ? '' : 's'} past the first ${BOARD_LIMITS.cards}`);
+  let cutNotes = 0;
+  let cutSteps = 0;
+  const lists = kept.map((l) => ({
+    name: l.name.trim().slice(0, BOARD_LIMITS.name) || 'List',
+    done: plain(l.name) === 'done',
+    cards: cards
+      .filter((c) => c.listId === l.id)
+      .map((c) => {
+        const notes = [c.notes.trim(), c.labels.length ? `Labels: ${c.labels.join(', ')}` : ''].filter(Boolean).join('\n\n');
+        if (notes.length > BOARD_LIMITS.notes) cutNotes += 1;
+        if (c.checklist.length > BOARD_LIMITS.checklist) cutSteps += 1;
+        return {
+          title: c.title.trim().slice(0, BOARD_LIMITS.title) || '(untitled)',
+          notes: notes.slice(0, BOARD_LIMITS.notes),
+          checklist: c.checklist.slice(0, BOARD_LIMITS.checklist).map((i) => ({ text: i.text.trim().slice(0, BOARD_LIMITS.checkItem), done: i.done })).filter((i) => i.text),
+          dueAt: c.dueAt,
+        };
+      }),
+  }));
+  if (cutNotes) left.push(`the end of the notes on ${cutNotes} card${cutNotes === 1 ? '' : 's'}`);
+  if (cutSteps) left.push(`steps past the first ${BOARD_LIMITS.checklist} on ${cutSteps} card${cutSteps === 1 ? '' : 's'}`);
+  return { lists, left };
+}
