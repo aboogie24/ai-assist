@@ -1,8 +1,9 @@
-import { ConnectorInput, ConnectorPatch, type ConnectorInfo, type ConnectorsPage, type ItemInfo, type ScheduleItem, type TrelloBoardChoice } from '@ai-assist/core';
+import { ConnectorInput, ConnectorPatch, TrelloCopyInput, type TrelloCopyResult, type ConnectorInfo, type ConnectorsPage, type ItemInfo, type ScheduleItem, type TrelloBoardChoice } from '@ai-assist/core';
 import { and, asc, desc, eq, gte, lt, notInArray, sql as dsql } from 'drizzle-orm';
 import { randomBytes } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import { blindTerms, sealText } from './atrest.ts';
+import { fromTrello } from './board.ts';
 import { z } from 'zod';
 import { calendarEvent, cardPatch, eventPatch, mailLabels, newListTarget, pickCard, pickEvent, pickList, pickMail, rawEmail, readNewListTarget, zonedInstant, type ActionKind, type CardChangePayload, type CardPayload, type EmailChangePayload, type EmailPayload, type EventChangePayload, type EventPayload } from './actions.ts';
 import { createTrello, loadSecretsKey, scheduleWindow, SCHEDULE_LIMIT, whenOf, readVault, seal, SourceError, trelloFromEnv, unseal, vaultAvailable, type RawItem } from './connectors.ts';
@@ -271,6 +272,36 @@ export async function connectorRoutes(app: FastifyInstance, ctx: Ctx) {
     } catch (err) {
       throw new HttpError(502, 'source_failed', err instanceof SourceError ? err.message : 'Could not list the boards.');
     }
+  });
+
+  // Copies whole Trello boards into the owner's own board here. It only reads Trello: nothing there is changed.
+  app.post<{ Params: { id: string } }>('/connectors/:id/copy-boards', async (req): Promise<TrelloCopyResult> => {
+    const user = await ctx.requireUser(req);
+    const row = await find(user.id, req.params.id);
+    if (row.kind !== 'trello') throw new HttpError(400, 'invalid_input', 'Only Trello has boards.');
+    if (!ctx.board) throw new HttpError(503, 'not_ready', 'The board is not ready yet. Try again in a moment.');
+    const input = TrelloCopyInput.parse(req.body);
+    const out: TrelloCopyResult = { copied: [], skipped: [] };
+    try {
+      const trello = trelloFor(row);
+      const all = await trello.boards();
+      for (const id of [...new Set(input.boardIds)]) {
+        const board = all.find((b) => b.id === id);
+        if (!board) {
+          out.skipped.push({ name: id, why: 'Trello has no such board on this account' });
+          continue;
+        }
+        const copy = fromTrello(await trello.whole(board.id));
+        const made = await ctx.board.copyIn(user.id, board.name, copy);
+        if (typeof made === 'string') out.skipped.push({ name: board.name, why: made });
+        else out.copied.push({ name: board.name, ...made, left: copy.left });
+      }
+    } catch (err) {
+      // What was copied before Trello failed is kept, and said.
+      if (out.copied.length) out.skipped.push({ name: 'The rest', why: err instanceof SourceError ? err.message : 'Trello could not be read' });
+      else throw new HttpError(502, 'source_failed', err instanceof SourceError ? err.message : 'Could not read the boards.');
+    }
+    return out;
   });
 
   app.patch<{ Params: { id: string } }>('/connectors/:id', async (req): Promise<ConnectorInfo> => {

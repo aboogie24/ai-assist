@@ -877,6 +877,14 @@ export type ConnectorPatch = z.infer<typeof ConnectorPatch>;
 
 export const TrelloBoardChoice = z.object({ id: z.string(), name: z.string(), selected: z.boolean() });
 export type TrelloBoardChoice = z.infer<typeof TrelloBoardChoice>;
+/** Boards to copy from Trello into the owner's own board. Trello itself is not changed. */
+export const TrelloCopyInput = z.object({ boardIds: z.array(z.string().min(1).max(100)).min(1).max(20) });
+export type TrelloCopyInput = z.infer<typeof TrelloCopyInput>;
+export const TrelloCopyResult = z.object({
+  copied: z.array(z.object({ name: z.string(), lists: z.number(), cards: z.number(), /** What did not fit, in words. */ left: z.array(z.string()) })),
+  skipped: z.array(z.object({ name: z.string(), why: z.string() })),
+});
+export type TrelloCopyResult = z.infer<typeof TrelloCopyResult>;
 
 export const ItemInfo = z.object({
   id: z.string(),
@@ -1404,6 +1412,7 @@ export function createClient(opts: ClientOptions) {
     deleteAllowance: (id: string) => call(z.object({ ok: z.boolean() }), 'DELETE', `/allowances/${id}`),
     cancelAction: (id: string) => call(Action, 'POST', `/actions/${id}/cancel`),
     trelloBoards: (id: string) => call(z.array(TrelloBoardChoice), 'GET', `/connectors/${id}/boards`),
+    copyTrelloBoards: (id: string, input: TrelloCopyInput) => call(TrelloCopyResult, 'POST', `/connectors/${id}/copy-boards`, input),
     items: (q?: string) => call(z.array(ItemInfo), 'GET', `/items${q ? `?q=${encodeURIComponent(q)}` : ''}`),
     /** Events and cards with a date between two instants, soonest first. */
     schedule: (from: Date, to: Date) => call(z.array(ScheduleItem), 'GET', `/schedule?from=${encodeURIComponent(from.toISOString())}&to=${encodeURIComponent(to.toISOString())}`),

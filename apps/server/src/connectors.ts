@@ -220,6 +220,30 @@ export function createTrello(opts: { key: string; token: string; fetch?: typeof 
       return { url: typeof made.shortUrl === 'string' && made.shortUrl.startsWith('https://') ? made.shortUrl : null };
     },
 
+    /** One board whole, for copying it: its open lists left to right, and its open cards top to bottom with their checklists. */
+    async whole(boardId: string): Promise<TrelloWhole> {
+      const id = encodeURIComponent(boardId);
+      const lists = await get<{ id: string; name: string; closed?: boolean }[]>(`/boards/${id}/lists`);
+      const cards = await get<
+        { name: string; desc?: string; due?: string | null; idList?: string; pos?: number; closed?: boolean; labels?: { name?: string }[]; checklists?: { pos?: number; checkItems?: { name?: string; state?: string; pos?: number }[] }[] }[]
+      >(`/boards/${id}/cards?checklists=all&fields=name,desc,due,idList,pos,closed,labels`);
+      const byPos = <T extends { pos?: number }>(rows: T[]) => [...rows].sort((a, b) => (a.pos ?? 0) - (b.pos ?? 0));
+      return {
+        lists: lists.filter((l) => !l.closed).map((l) => ({ id: l.id, name: l.name })),
+        cards: byPos(cards.filter((c) => !c.closed)).map((c) => {
+          const due = c.due ? new Date(c.due) : null;
+          return {
+            listId: c.idList ?? '',
+            title: c.name,
+            notes: c.desc ?? '',
+            labels: (c.labels ?? []).flatMap((l) => (l.name ? [l.name] : [])),
+            dueAt: due && !Number.isNaN(due.getTime()) ? due : null,
+            checklist: byPos(c.checklists ?? []).flatMap((list) => byPos(list.checkItems ?? []).flatMap((i) => (i.name ? [{ text: i.name, done: i.state === 'complete' }] : []))),
+          };
+        }),
+      };
+    },
+
     /** The open cards on the given boards. */
     async cards(boards: { id: string; name: string }[]): Promise<RawItem[]> {
       const out: RawItem[] = [];
@@ -252,6 +276,12 @@ export function createTrello(opts: { key: string; token: string; fetch?: typeof 
       return out;
     },
   };
+}
+
+/** A Trello board as it is read for copying. */
+export interface TrelloWhole {
+  lists: { id: string; name: string }[];
+  cards: { listId: string; title: string; notes: string; labels: string[]; dueAt: Date | null; checklist: { text: string; done: boolean }[] }[];
 }
 
 /** What the pretend Trello account was asked to add, newest last. Tests read it. */
@@ -295,6 +325,19 @@ export function createMockTrello(): ReturnType<typeof createTrello> {
     async createCard(card) {
       mockTrelloWrites.push(card);
       return { url: 'https://trello.com/c/mock' };
+    },
+    async whole(boardId) {
+      if (boardId === 'mockboard1')
+        return {
+          lists: [{ id: 'ml1', name: 'To do' }, { id: 'ml2', name: 'Done' }],
+          cards: [
+            { listId: 'ml1', title: 'Renew passport', notes: 'Photos are in the drawer. Appointment needed.', labels: ['Paperwork'], dueAt: new Date(Date.now() + 2 * day), checklist: [{ text: 'Book the appointment', done: true }, { text: 'Print the form', done: false }] },
+            { listId: 'ml1', title: 'Call the dentist', notes: 'Ask about the crown and the insurance debt.', labels: [], dueAt: null, checklist: [] },
+            { listId: 'ml2', title: 'Fix the gate latch', notes: '', labels: [], dueAt: null, checklist: [] },
+          ],
+        };
+      if (boardId === 'mockboard2') return { lists: [{ id: 'ml3', name: 'Doing' }, { id: 'ml4', name: 'Done' }], cards: [{ listId: 'ml3', title: 'Quarterly review deck', notes: 'Draft slides for the platform review.', labels: [], dueAt: new Date(Date.now() + 5 * day), checklist: [] }] };
+      return { lists: [], cards: [] };
     },
     async cards(chosen) {
       const ids = new Set(chosen.map((b) => b.id));

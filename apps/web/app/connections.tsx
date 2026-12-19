@@ -2,6 +2,7 @@
 
 import type { ConnectorInfo, ConnectorsPage, ItemInfo, Sensitivity, TrelloBoardChoice } from '@ai-assist/core';
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { TrelloCopy } from './trello-copy';
 import { api, errorText } from './api';
 import { useEscape } from './escape';
 
@@ -34,6 +35,7 @@ export function Connections({ active }: { active: boolean }) {
   const [googleHelp, setGoogleHelp] = useState(false);
   /** The connection whose settings are open. Each row shows only its name and state until then. */
   const [managing, setManaging] = useState<string | null>(null);
+  const [copyFrom, setCopyFrom] = useState<string | null>(null);
 
   const closeResults = () => {
     setItems(null);
@@ -152,6 +154,7 @@ export function Connections({ active }: { active: boolean }) {
         only when you confirm each time.
       </p>
       {notice && <p className="banner ok">{notice}</p>}
+      {copyFrom && <TrelloCopy connectorId={copyFrom} onClose={() => setCopyFrom(null)} />}
       {page?.trelloEnv.problem && <p className="error" role="alert">Trello in .env: {page.trelloEnv.problem}</p>}
       {error && <p className="error" role="alert">{error}</p>}
 
@@ -193,6 +196,11 @@ export function Connections({ active }: { active: boolean }) {
                   {c.kind === 'trello' && (
                     <button className="chip" disabled={busy} onClick={() => void showBoards(c)}>
                       Choose boards
+                    </button>
+                  )}
+                  {c.kind === 'trello' && (
+                    <button className="chip" disabled={busy} title="Makes a board of your own from each Trello board you pick. Trello is not changed." onClick={() => setCopyFrom(c.id)}>
+                      Copy boards into my board
                     </button>
                   )}
                   <button className="chip" disabled={busy} onClick={() => void act(c.id, () => api.updateConnector(c.id, { defaultSensitivity: other }))}>
