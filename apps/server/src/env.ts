@@ -31,6 +31,10 @@ export const env = {
   // "anthropic" (needs ANTHROPIC_API_KEY) or "mock" (canned replies, no key, no spend).
   modelProvider: process.env.MODEL_PROVIDER || 'anthropic',
   hasAnthropicKey: Boolean(process.env.ANTHROPIC_API_KEY),
+  // Other vendors' models for replies. Each is used only for a model of its own that is chosen under Me or named in
+  // a MODEL_* setting. OpenAI shares OPENAI_API_KEY with search by meaning; OPENAI_CHAT=off keeps it to that alone.
+  openAiChat: (process.env.OPENAI_CHAT || 'on') !== 'off',
+  geminiKey: process.env.GEMINI_API_KEY || '',
   models,
   /** Models for particular kinds of work (MODEL_CODE_DEEP and the like). Empty unless set: every kind then uses `models`. */
   routes: routeTable(process.env, models),

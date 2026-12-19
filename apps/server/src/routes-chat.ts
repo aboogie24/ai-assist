@@ -1,5 +1,5 @@
 import { ALLOWANCE_LIMITS, ChatInput, STEP_UP_TEXT, type ChatEvent } from '@ai-assist/core';
-import { decide, describeProviderError, inForce, pickKind, route, stepUp, type ChatTurn, type ImagePart, type StreamResult, type TaskClass, type TaskKind, type ToolAnswer } from '@ai-assist/router';
+import { decide, describeProviderError, homeModel, inForce, pickKind, settle, stepUp, vendorOf, type ChatTurn, type ImagePart, type StreamResult, type TaskClass, type TaskKind, type ToolAnswer } from '@ai-assist/router';
 import { and, asc, desc, eq, gt, inArray, isNull, sql as dsql } from 'drizzle-orm';
 import { errandBlock, OFFER_TEXT, stepText } from './errands.ts';
 import { OFFER_TEXT as ROUTINE_OFFER, type RoutineAsk } from './routines.ts';
@@ -150,7 +150,7 @@ export function chatRoutes(app: FastifyInstance, ctx: Ctx) {
           prompt: lastUser.content.slice(0, 4000),
           schema: Classification,
         });
-        await logCall(db, { userId: user.id, purpose: 'classify', provider: provider.name, model: result.model, taskClass: 'quick', usage: result.usage });
+        await logCall(db, { userId: user.id, purpose: 'classify', provider: result.provider ?? provider.name, model: result.model, taskClass: 'quick', usage: result.usage });
         if (result.value && !forced) wanted = result.value.taskClass;
         if (result.value && askWeb) suggested = result.value.web;
         big = Boolean(result.value?.big);
@@ -497,7 +497,7 @@ export function chatRoutes(app: FastifyInstance, ctx: Ctx) {
     // ----- the kind of work, and so which model: private things first, then pictures, then what the router made of the message -----
     // Decided here, once it is known what this reply carries. With no models set for kinds this changes nothing.
     const kind = pickKind({ said: saidKind, pictures: picturesSent > 0, private: once || privateSent + rosterPrivate > 0 });
-    const working = route(inUse.models, inUse.routes, kind, startClass);
+    const working = settle(inUse, env.models, kind, startClass, { web: web.on });
     // Private work that has models of its own steps up only to another of them: a reply sent to a model chosen
     // for private things is never handed to one that was not.
     const upClass = higher && !(kind === 'private' && inUse.routes.private && !inUse.routes.private[higher]) ? higher : null;
@@ -550,9 +550,9 @@ export function chatRoutes(app: FastifyInstance, ctx: Ctx) {
       if (planned && run) {
         run.step('Planning the work');
         try {
-          const deep = route(inUse.models, inUse.routes, kind, 'deep');
+          const deep = settle(inUse, env.models, kind, 'deep', { web: web.on });
           const written = await provider.stream({ model: deep.model, effort: deep.effort, system: `${systemForReply}\n\n${PLAN_SYSTEM}`, messages: modelMessages, signal: abort.signal, onText: () => {} });
-          earlierCost += await logCall(db, { userId: user.id, purpose: 'chat', provider: provider.name, model: written.model, taskClass: 'deep', kind, usage: written.usage, factIds: sentFacts.map((f) => f.id), privateSent, itemsSent: allowed.length + rosterCount });
+          earlierCost += await logCall(db, { userId: user.id, purpose: 'chat', provider: written.provider ?? provider.name, model: written.model, taskClass: 'deep', kind, usage: written.usage, factIds: sentFacts.map((f) => f.id), privateSent, itemsSent: allowed.length + rosterCount });
           if (!written.refused) plan = planBlock(written.text);
         } catch (err) {
           if (abort.signal.aborted) throw err;
@@ -595,9 +595,9 @@ export function chatRoutes(app: FastifyInstance, ctx: Ctx) {
       let lastWeb = first.web;
       const why = upClass && !abort.signal.aborted ? whyStepUp(first, asked.reason, Boolean(run)) : null;
       if (upClass && why) {
-        earlierCost += await logCall(db, { userId: user.id, purpose: 'chat', provider: provider.name, model: first.model, taskClass: startClass, kind, usage: first.usage, factIds: sentFacts.map((f) => f.id), privateSent, itemsSent: allowed.length + rosterCount, web: first.web && first.web.searches + first.web.fetches > 0 ? first.web : undefined });
+        earlierCost += await logCall(db, { userId: user.id, purpose: 'chat', provider: first.provider ?? provider.name, model: first.model, taskClass: startClass, kind, usage: first.usage, factIds: sentFacts.map((f) => f.id), privateSent, itemsSent: allowed.length + rosterCount, web: first.web && first.web.searches + first.web.fetches > 0 ? first.web : undefined });
         run?.step(STEP_UP_TEXT);
-        const stronger = route(inUse.models, inUse.routes, kind, upClass);
+        const stronger = settle(inUse, env.models, kind, upClass, { web: web.on });
         send({ type: 'stepup', taskClass: upClass, model: stronger.model });
         // The two halves are one reply on the screen: a break between them if anything has been shown.
         if (first.text.trim()) onText('\n\n');
@@ -696,7 +696,7 @@ export function chatRoutes(app: FastifyInstance, ctx: Ctx) {
       const cost = await logCall(db, {
         userId: user.id,
         purpose: 'chat',
-        provider: provider.name,
+        provider: result.provider ?? provider.name,
         model: result.model,
         taskClass,
         kind,
@@ -714,7 +714,8 @@ export function chatRoutes(app: FastifyInstance, ctx: Ctx) {
       const overBudget = env.monthlyBudgetUsd > 0 && spent >= env.monthlyBudgetUsd * 1.05;
       if (!isRetry && !result.refused && !overBudget) {
         try {
-          const quick = inUse.models.quick;
+          // What was said in a reply that carried private things is read by Claude, like the reply itself.
+          const quick = kind === 'private' && (vendorOf(inUse.models.quick.model) ?? 'anthropic') !== 'anthropic' ? homeModel(env.models, 'quick') : inUse.models.quick;
           // The extractor is a cloud model too, so it only ever sees normal facts.
           const visible = all.filter((f) => f.sensitivity === 'normal').slice(0, 300);
           // A reply that used a server the owner marked private holds what it returned (bank figures, say). The
@@ -731,7 +732,7 @@ export function chatRoutes(app: FastifyInstance, ctx: Ctx) {
           await logCall(db, {
             userId: user.id,
             purpose: 'extract',
-            provider: provider.name,
+            provider: extracted.provider ?? provider.name,
             model: extracted.model,
             taskClass: 'quick',
             usage: extracted.usage,

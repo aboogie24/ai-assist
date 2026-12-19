@@ -31,6 +31,17 @@ export const PRICES: Record<string, { input: number; output: number }> = {
   'claude-sonnet-5-5': { input: 2, output: 10 },
   'claude-sonnet-5': { input: 2, output: 10 },
   'claude-haiku-5-5': { input: 0.1, output: 0.5 },
+  // OpenAI, for prompts up to 272,000 tokens (longer ones cost more and the ledger undercounts them).
+  'gpt-6.3-astra': { input: 8, output: 40 },
+  'gpt-6.2-sol': { input: 2, output: 10 },
+  'gpt-6.1-terra': { input: 1, output: 5 },
+  'gpt-6-luna': { input: 0.1, output: 0.5 },
+  // Google. Thinking is billed as output. gemini-3.8-flash is at its price from 1 January 2027.
+  'gemini-4-carbon': { input: 4, output: 20 },
+  'gemini-4-neon': { input: 3, output: 15 },
+  'gemini-helium': { input: 1.5, output: 7.5 },
+  'gemini-3.8-flash': { input: 1.5, output: 7.5 },
+  'gemini-3.5-flash-lite': { input: 0.3, output: 2.5 },
   // Embeddings (OpenAI), used for search by meaning. No output tokens.
   'text-embedding-3-small': { input: 0.02, output: 0 },
   'text-embedding-3-large': { input: 0.13, output: 0 },
@@ -152,8 +163,44 @@ export interface ModelChoices {
   kinds?: RouteTable;
 }
 
-/** The models a reply can be given in the app: the ones this server knows the price of. */
-export const CHAT_MODELS: string[] = Object.keys(PRICES).filter((m) => m.startsWith('claude-'));
+export type Vendor = 'anthropic' | 'openai' | 'google';
+export const VENDOR_NAMES: Record<Vendor, string> = { anthropic: 'Anthropic', openai: 'OpenAI', google: 'Google' };
+
+/** Whose model this is, from its name. A name in no known shape is null and is sent to Anthropic, as before. */
+export function vendorOf(model: string): Vendor | null {
+  if (/^claude-/.test(model)) return 'anthropic';
+  if (/^(gpt-|chatgpt-|o\d)/.test(model)) return 'openai';
+  if (/^gemini-/.test(model)) return 'google';
+  return null;
+}
+
+/** The models a reply can be given in the app: the ones this server knows the price of, from vendors it has a key for. */
+export function chatModels(vendors: readonly Vendor[]): string[] {
+  return Object.keys(PRICES).filter((m) => !/embedding/.test(m) && vendors.includes(vendorOf(m) as Vendor));
+}
+
+/** The Claude models alone. */
+export const CHAT_MODELS: string[] = chatModels(['anthropic']);
+
+/** The server's Claude model for a class: its own setting when that is a Claude model, else the built-in one. */
+export function homeModel(server: Record<TaskClass, ModelChoice>, taskClass: TaskClass): ModelChoice {
+  return vendorOf(server[taskClass].model) === 'anthropic' ? server[taskClass] : DEFAULT_MODELS[taskClass];
+}
+
+/**
+ * The model that does the work, after two rules that keep things where the owner expects them:
+ * - a reply that reads the web is run by Claude, because the searches and page reads are Anthropic's and listed as such;
+ * - a reply that carries private things goes to another vendor only when a model was named for private things at
+ *   that class. Choosing another vendor's model as the usual one does not by itself send private things there.
+ */
+export function settle(inUse: { models: Record<TaskClass, ModelChoice>; routes: RouteTable }, server: Record<TaskClass, ModelChoice>, kind: TaskKind, taskClass: TaskClass, opts: { web?: boolean } = {}): ModelChoice {
+  const picked = route(inUse.models, inUse.routes, kind, taskClass);
+  const vendor = vendorOf(picked.model);
+  if (vendor === null || vendor === 'anthropic') return picked;
+  if (opts.web) return homeModel(server, taskClass);
+  if (kind === 'private' && !inUse.routes.private?.[taskClass]) return homeModel(server, taskClass);
+  return picked;
+}
 
 /** What is in force: the owner's choices laid over the server's settings, class by class and kind by kind. */
 export function inForce(models: Record<TaskClass, ModelChoice>, table: RouteTable, chosen: ModelChoices | null | undefined): { models: Record<TaskClass, ModelChoice>; routes: RouteTable } {

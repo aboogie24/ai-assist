@@ -234,7 +234,7 @@ export function atlasRoutes(app: FastifyInstance, ctx: Ctx) {
         try {
           const model = env.models.general;
           const result = await provider.json({ purpose: 'entities', model: model.model, effort: model.effort, system: ENTITIES_SYSTEM, prompt: entitiesPrompt({ facts: normalFacts, titles }), schema: EntityList });
-          await logCall(db, { userId: user.id, purpose: 'entities', provider: provider.name, model: result.model, taskClass: 'general', usage: result.usage, factIds: normalFacts.map((f) => f.id), itemsSent: titles.length });
+          await logCall(db, { userId: user.id, purpose: 'entities', provider: result.provider ?? provider.name, model: result.model, taskClass: 'general', usage: result.usage, factIds: normalFacts.map((f) => f.id), itemsSent: titles.length });
           const [{ have } = { have: 0 }] = await db.select({ have: dsql<number>`count(*)` }).from(entities).where(eq(entities.userId, user.id));
           for (const e of (result.value?.entities ?? []).slice(0, Math.max(0, MAX_ENTITIES - Number(have)))) await add(user.id, e.name, e.kind, 'model', e.aliases);
         } catch (err) {
