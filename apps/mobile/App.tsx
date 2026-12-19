@@ -10,6 +10,7 @@ import { COLUMN, GUTTER, MAX_WIDTH, Pane, useEdges, useWide } from './src/layout
 import { Presence, Stream, useDraft } from './src/screens';
 import { Skills } from './src/skills';
 import { Routines } from './src/routines';
+import { Board } from './src/board';
 import { Models } from './src/models';
 import { useNudges } from './src/nudges';
 import { forgetSession, refreshWidgets, shareSession } from './src/share';
@@ -201,7 +202,7 @@ function Home({ api, getToken, user, onSignOut }: { api: Client; getToken: () =>
   const voice = useVoice(api, useCallback(() => getTokenRef.current(), []));
   const reload = talk.reload;
   const nudges = useNudges(api, useCallback(() => void reload(), [reload]));
-  const [lens, setLens] = useState<'presence' | 'stream' | 'atlas' | 'skills' | 'routines' | 'models' | 'alerts' | 'tasks'>('presence');
+  const [lens, setLens] = useState<'presence' | 'stream' | 'atlas' | 'skills' | 'routines' | 'models' | 'board' | 'alerts' | 'tasks'>('presence');
   const tasks = useTasks(api);
   const reloadTasks = tasks.reload;
   // She may have added or finished a task in the reply that just ended, so the list is read again.
@@ -246,11 +247,13 @@ function Home({ api, getToken, user, onSignOut }: { api: Client; getToken: () =>
   );
   const other =
     side === 'stream' ? (
-      <Stream key="stream" talk={talk} draft={draft} beside={wide} onOpenPresence={() => setLens('presence')} onOpenSkills={() => setLens('skills')} onOpenRoutines={() => setLens('routines')} onOpenModels={() => setLens('models')} onSignOut={onSignOut} />
+      <Stream key="stream" talk={talk} draft={draft} beside={wide} onOpenPresence={() => setLens('presence')} onOpenSkills={() => setLens('skills')} onOpenRoutines={() => setLens('routines')} onOpenModels={() => setLens('models')} onOpenBoard={() => setLens('board')} onSignOut={onSignOut} />
     ) : side === 'skills' ? (
       <Skills key="skills" api={api} onBack={() => setLens('stream')} />
     ) : side === 'models' ? (
       <Models key="models" api={api} onBack={() => setLens('stream')} />
+    ) : side === 'board' ? (
+      <Board key="board" api={api} onBack={() => setLens('stream')} />
     ) : side === 'routines' ? (
       <Routines key="routines" api={api} onBack={() => setLens('stream')} />
     ) : side === 'alerts' ? (
