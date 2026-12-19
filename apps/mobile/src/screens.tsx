@@ -705,7 +705,7 @@ export function Presence({ talk, draft, beside = false, dayOpen = false, voice, 
 }
 
 /** Stream: the day as a timeline, with the composer talking into now. */
-export function Stream({ talk, draft, beside = false, onOpenPresence, onOpenSkills, onOpenRoutines, onOpenModels, onSignOut }: { talk: Talk; draft: Draft; /** Presence is open in a pane beside this one: the way back to it and the composer are there. */ beside?: boolean; onOpenPresence: () => void; onOpenSkills: () => void; onOpenRoutines: () => void; onOpenModels: () => void; onSignOut: () => void }) {
+export function Stream({ talk, draft, beside = false, onOpenPresence, onOpenSkills, onOpenRoutines, onOpenModels, onOpenBoard, onSignOut }: { talk: Talk; draft: Draft; /** Presence is open in a pane beside this one: the way back to it and the composer are there. */ beside?: boolean; onOpenPresence: () => void; onOpenSkills: () => void; onOpenRoutines: () => void; onOpenModels: () => void; onOpenBoard: () => void; onSignOut: () => void }) {
   const list = useRef<FlatList<Row>>(null);
   // The header keeps two screens in reach and the rest under More, so the title always has room.
   const [more, setMore] = useState(false);
@@ -744,7 +744,7 @@ export function Stream({ talk, draft, beside = false, onOpenPresence, onOpenSkil
         <Pressable onPress={onOpenSkills} style={s.ghost} accessibilityRole="button" accessibilityHint="Your skills: switch them on and off, export and import">
           <Text style={s.ghostText}>Skills</Text>
         </Pressable>
-        <Pressable onPress={() => setMore(true)} style={s.ghost} accessibilityRole="button" accessibilityLabel="More" accessibilityHint="Models and signing out" accessibilityState={{ expanded: more }}>
+        <Pressable onPress={() => setMore(true)} style={s.ghost} accessibilityRole="button" accessibilityLabel="More" accessibilityHint="Your board, models and signing out" accessibilityState={{ expanded: more }}>
           <Text style={s.ghostText}>More ▾</Text>
         </Pressable>
       </View>
@@ -753,6 +753,17 @@ export function Stream({ talk, draft, beside = false, onOpenPresence, onOpenSkil
         <View style={[s.moreMenu, { top: edges.top + 46, right: edges.right + 14 }]} accessibilityViewIsModal>
           <Pressable
             style={s.moreItem}
+            onPress={() => {
+              setMore(false);
+              onOpenBoard();
+            }}
+            accessibilityRole="button"
+            accessibilityHint="Your own lists of cards"
+          >
+            <Text style={s.moreText}>Board</Text>
+          </Pressable>
+          <Pressable
+            style={[s.moreItem, s.moreLine]}
             onPress={() => {
               setMore(false);
               onOpenModels();
