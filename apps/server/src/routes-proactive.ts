@@ -95,7 +95,7 @@ export function proactiveRoutes(app: FastifyInstance, ctx: Ctx & { internalToken
         prompt: noticePrompt({ now: stamp(now), facts: told, soon: soon.map((i) => ({ kind: i.kind, title: i.title, place: i.place, when: `${i.kind === 'event' ? 'starts' : 'due'} ${stamp(i.dueAt!)}` })), changed, raised: raised.map((r) => r.title), owner: ownerBlock({ mission: user.mission, about: user.aboutOwner, style: user.workStyle }) || undefined }),
         schema: Noticed,
       });
-      await logCall(db, { userId: user.id, purpose: 'nudge', provider: ctx.provider.name, model: result.model, taskClass: 'general', usage: result.usage, factIds: told.map((f) => f.id), itemsSent: soon.length + changed.length });
+      await logCall(db, { userId: user.id, purpose: 'nudge', provider: result.provider ?? ctx.provider.name, model: result.model, taskClass: 'general', usage: result.usage, factIds: told.map((f) => f.id), itemsSent: soon.length + changed.length });
       found = result.value?.nudges ?? [];
     } catch (err) {
       app.log.warn({ err }, 'her look over the day failed');
@@ -139,7 +139,7 @@ export function proactiveRoutes(app: FastifyInstance, ctx: Ctx & { internalToken
     try {
       const model = env.models.quick;
       const result = await ctx.provider.json({ purpose: 'nudge', model: model.model, effort: model.effort, system: MAIL_SYSTEM, prompt: mailPrompt(fresh), schema: Picked });
-      await logCall(db, { userId: user.id, purpose: 'nudge', provider: ctx.provider.name, model: result.model, taskClass: 'quick', usage: result.usage, factIds: [], itemsSent: fresh.length });
+      await logCall(db, { userId: user.id, purpose: 'nudge', provider: result.provider ?? ctx.provider.name, model: result.model, taskClass: 'quick', usage: result.usage, factIds: [], itemsSent: fresh.length });
       picks = result.value?.need ?? [];
     } catch (err) {
       app.log.warn({ err }, 'her look at new mail failed');

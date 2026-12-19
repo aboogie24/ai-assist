@@ -2,7 +2,7 @@ import { randomBytes, timingSafeEqual } from 'node:crypto';
 import cookie from '@fastify/cookie';
 import multipart from '@fastify/multipart';
 import { LoginInput, SESSION_COOKIE, SetupInput, type Health, type Session, type User } from '@ai-assist/core';
-import { createAnthropicProvider, createMockProvider, type Provider } from '@ai-assist/router';
+import { createAnthropicProvider, createGeminiProvider, createMockProvider, createOpenAiProvider, createVendors, type Provider, type Vendor } from '@ai-assist/router';
 import { and, eq, gt } from 'drizzle-orm';
 import Fastify, { type FastifyReply, type FastifyRequest } from 'fastify';
 import { ZodError } from 'zod';
@@ -46,8 +46,18 @@ import { createElevenLabs, createMockSpeech, type SpeechProvider } from './voice
 
 function pickProvider(env: Env): Provider | null {
   if (env.modelProvider === 'mock') return createMockProvider();
-  if (env.modelProvider === 'anthropic' && env.hasAnthropicKey) return createAnthropicProvider();
-  return null;
+  if (env.modelProvider !== 'anthropic') return null;
+  return createVendors({
+    ...(env.hasAnthropicKey ? { anthropic: createAnthropicProvider() } : {}),
+    ...(env.openAiKey && env.openAiChat ? { openai: createOpenAiProvider({ apiKey: env.openAiKey, baseUrl: env.openAiBaseUrl }) } : {}),
+    ...(env.geminiKey ? { google: createGeminiProvider({ apiKey: env.geminiKey }) } : {}),
+  });
+}
+
+/** The vendors this server can reach. The mock stands in for all of them. */
+export function vendorsOf(env: Env): Vendor[] {
+  if (env.modelProvider === 'mock') return ['anthropic', 'openai', 'google'];
+  return [...(env.hasAnthropicKey ? (['anthropic'] as const) : []), ...(env.openAiKey && env.openAiChat ? (['openai'] as const) : []), ...(env.geminiKey ? (['google'] as const) : [])];
 }
 
 function pickSpeech(env: Env): SpeechProvider | null {
@@ -263,6 +273,7 @@ export async function buildApp({ db, sql, env }: { db: Db; sql: Sql; env: Env })
     sql,
     env,
     provider: pickProvider(env),
+    vendors: vendorsOf(env),
     speech: pickSpeech(env),
     embedder: pickEmbedder(env),
     aloud: null,

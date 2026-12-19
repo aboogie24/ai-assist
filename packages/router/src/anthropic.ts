@@ -1,6 +1,6 @@
 import Anthropic from '@anthropic-ai/sdk';
 import { zodOutputFormat } from '@anthropic-ai/sdk/helpers/zod';
-import type { ChatTurn, ClientTool, ToolAnswer, JsonRequest, JsonResult, Provider, StreamRequest, StreamResult, WebRequest, WebSource, WebUse } from './provider.ts';
+import { ProviderError, type ChatTurn, type ClientTool, type ToolAnswer, type JsonRequest, type JsonResult, type Provider, type StreamRequest, type StreamResult, type WebRequest, type WebSource, type WebUse } from './provider.ts';
 
 // Models whose safety classifiers can decline a request and that support server-side fallback.
 // With `fallbacks: "default"` the API re-runs a declined request on another model inside the same call.
@@ -206,6 +206,7 @@ export function createAnthropicProvider(opts: { apiKey?: string } = {}): Provide
 
 /** Turns SDK errors into a short message that is safe to show the owner. */
 export function describeProviderError(err: unknown): string {
+  if (err instanceof ProviderError) return err.message;
   if (err instanceof Anthropic.AuthenticationError) return 'The Anthropic API key was rejected. Check ANTHROPIC_API_KEY in .env.';
   if (err instanceof Anthropic.PermissionDeniedError) return 'This Anthropic API key is not allowed to use that model.';
   if (err instanceof Anthropic.NotFoundError) return 'The model was not found. Check the MODEL_* settings.';

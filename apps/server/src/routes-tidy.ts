@@ -92,7 +92,7 @@ export function tidyRoutes(app: FastifyInstance, ctx: Ctx) {
       try {
         const model = env.models.general;
         const result = await ctx.provider.json({ purpose: 'tidy', model: model.model, effort: model.effort, system: TIDY_SYSTEM, prompt: tidyPrompt(ask, new Date().toISOString().slice(0, 10)), schema: Tidied });
-        await logCall(db, { userId, purpose: 'tidy', provider: ctx.provider.name, model: result.model, taskClass: 'general', usage: result.usage, factIds: [...new Set(ask.flatMap((g) => g.facts.map((f) => f.id)))] });
+        await logCall(db, { userId, purpose: 'tidy', provider: result.provider ?? ctx.provider.name, model: result.model, taskClass: 'general', usage: result.usage, factIds: [...new Set(ask.flatMap((g) => g.facts.map((f) => f.id)))] });
         for (const p of fromVerdicts(ask, result.value?.groups ?? [], redact)) found.push({ ...p, foundBy: 'model' });
       } catch (err) {
         app.log.warn({ err }, 'tidying memory: the model call failed');
@@ -125,7 +125,7 @@ export function tidyRoutes(app: FastifyInstance, ctx: Ctx) {
     const existing = all.filter((f) => f.sensitivity === 'normal').slice(0, 150);
     const model = env.models.general;
     const result = await ctx.provider.json({ purpose: 'learn', model: model.model, effort: model.effort, system: LEARN_SYSTEM, prompt: learnPrompt({ sources: readable, existing, today: new Date().toISOString().slice(0, 10) }), schema: Learned });
-    await logCall(db, { userId, purpose: 'learn', provider: ctx.provider.name, model: result.model, taskClass: 'general', usage: result.usage, factIds: existing.map((f) => f.id), privateSent: readable.filter((s) => s.private).length, itemsSent: readable.length });
+    await logCall(db, { userId, purpose: 'learn', provider: result.provider ?? ctx.provider.name, model: result.model, taskClass: 'general', usage: result.usage, factIds: existing.map((f) => f.id), privateSent: readable.filter((s) => s.private).length, itemsSent: readable.length });
     let added = 0;
     for (const f of fromLearned(readable, result.value?.facts ?? [], all.map((x) => x.text), redact)) {
       const made = await db

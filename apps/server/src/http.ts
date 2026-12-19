@@ -1,4 +1,4 @@
-import type { Provider } from '@ai-assist/router';
+import type { Provider, Vendor } from '@ai-assist/router';
 import type { FastifyRequest } from 'fastify';
 import type { Db, Sql } from './db/index.ts';
 import type { actions, messages, users } from './db/schema.ts';
@@ -169,6 +169,8 @@ export interface Ctx {
   env: Env;
   /** Null when no model is configured (no API key and not in mock mode). */
   provider: Provider | null;
+  /** The vendors whose models can be chosen: the ones this server has a key for. */
+  vendors: Vendor[];
   /** Null when search by meaning is not set up (no OPENAI_API_KEY). Recall is then by keyword alone. */
   embedder: Embedder | null;
   /** Null when voice is not set up. */

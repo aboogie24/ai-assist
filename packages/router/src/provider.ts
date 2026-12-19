@@ -112,6 +112,8 @@ export interface StreamResult {
   text: string;
   /** The model that actually answered (can differ from the request if the provider fell back). */
   model: string;
+  /** The vendor that answered, when the provider is several vendors behind one door. */
+  provider?: string;
   usage: Usage;
   /** True when the provider declined to answer. */
   refused: boolean;
@@ -137,10 +139,25 @@ export interface JsonRequest<T> {
 export interface JsonResult<T> {
   value: T | null;
   model: string;
+  provider?: string;
   usage: Usage;
 }
 
-/** One model vendor. Claude today; OpenAI, Gemini and a local model plug in here later. */
+/**
+ * A failure whose message is already safe to show the owner: it names the vendor and what to check, and never
+ * repeats what the vendor's server said.
+ */
+export class ProviderError extends Error {
+  constructor(
+    message: string,
+    readonly status = 0,
+  ) {
+    super(message);
+    this.name = 'ProviderError';
+  }
+}
+
+/** One model vendor: Claude, OpenAI or Gemini. A local model plugs in here later. */
 export interface Provider {
   name: string;
   stream(req: StreamRequest): Promise<StreamResult>;

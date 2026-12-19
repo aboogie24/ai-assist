@@ -24,7 +24,9 @@ tolerations: []
 #   POSTGRES_PASSWORD      letters and digits only; it is placed inside a connection address
 #   ANTHROPIC_API_KEY      without it she can store what you type but cannot reply
 #   ELEVENLABS_API_KEY     voice
-#   OPENAI_API_KEY         search by meaning (embeddings of normal memories and items only)
+#   OPENAI_API_KEY         search by meaning (embeddings of normal memories and items only), and OpenAI's
+#                          models for replies when one is chosen under Me
+#   GEMINI_API_KEY         Google's Gemini models for replies when one is chosen under Me
 #   GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET
 #   SECRETS_KEY            passphrase that encrypts memories, private items and connector tokens in the database.
 #                          Keep a copy apart from the backups; never change it once set (the server refuses to start)
