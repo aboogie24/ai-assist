@@ -1,4 +1,4 @@
-import { Alert, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Alert, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SymbolView, type SFSymbol } from 'expo-symbols';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { COLUMN, useEdges } from './layout';
@@ -25,12 +25,13 @@ const STRIP_TOP = 150;
 export function TabBar({ tab, onTab, side, hide = [] }: { tab: Tab; onTab: (tab: Tab) => void; /** Stand in the strip down the right side instead of along the bottom. */ side: boolean; /** Tabs left out, because what they open is already on screen. */ hide?: Tab[] }) {
   const insets = useSafeAreaInsets();
   return (
-    <View style={side ? [s.strip, { width: insets.right, top: Math.max(insets.top, STRIP_TOP) }] : [s.bar, { paddingBottom: Math.max(insets.bottom - 8, 6), paddingLeft: insets.left, paddingRight: insets.right }]} accessibilityRole="tablist">
+    <View style={side ? [s.strip, { width: insets.right, top: Math.max(insets.top, STRIP_TOP) }] : [s.bar, { paddingBottom: Platform.OS === 'ios' ? Math.max(insets.bottom - 8, 6) : insets.bottom + 6, paddingLeft: insets.left, paddingRight: insets.right }]} accessibilityRole="tablist">
       {TABS.filter((t) => !hide.includes(t.id)).map((t) => {
         const on = t.id === tab;
         return (
           <Pressable key={t.id} style={side ? s.stripItem : s.item} onPress={() => onTab(t.id)} accessibilityRole="tab" accessibilityState={{ selected: on }} accessibilityLabel={t.label} accessibilityHint={t.hint}>
-            <View style={[s.mark, on && s.markOn]}>
+            {/* Keyed, so the tint is drawn fresh: Android kept the corners square when it was added to a view already there. */}
+            <View key={on ? 'on' : 'off'} style={[s.mark, on && s.markOn]}>
               <SymbolView
                 name={{ ios: on ? t.icon.iosOn : t.icon.ios, android: t.icon.android }}
                 size={22}
