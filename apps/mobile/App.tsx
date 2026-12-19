@@ -6,7 +6,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, KeyboardAvoidingView, Linking, Platform, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { Atlas } from './src/atlas';
-import { COLUMN, GUTTER, MAX_WIDTH, Pane, useEdges, useSideStrip, useWide } from './src/layout';
+import { COLUMN, Divider, MAX_WIDTH, Pane, clampSplit, useEdges, useSideStrip, useSplit, useWide } from './src/layout';
 import { Menu, TabBar, type MenuScreen, type Tab } from './src/tabs';
 import { Presence, Stream, useDraft } from './src/screens';
 import { Skills } from './src/skills';
@@ -192,9 +192,9 @@ function Root() {
   );
 }
 
-/** Each pane keeps the window's inset on its outer side, and a little room on the side where the two meet at the fold. */
-const FIRST = { right: GUTTER };
-const SECOND = { left: GUTTER };
+/** Each pane keeps the window's inset on its outer side, and none where the two meet: the line between them takes that room. */
+const FIRST = { right: 0 };
+const SECOND = { left: 0 };
 
 function Home({ api, getToken, user, onSignOut }: { api: Client; getToken: () => string | null; user: User; onSignOut: () => void }) {
   const talk = useTalk(api);
@@ -288,6 +288,10 @@ function Home({ api, getToken, user, onSignOut }: { api: Client; getToken: () =>
         }}
       />
     );
+  // Where the line between the two panes stands. The window may have narrowed since it was last dragged.
+  const split = useSplit();
+  const [row, setRow] = useState(0);
+  const share = clampSplit(split.share, row);
   // Under a bar along the bottom, a screen keeps only a little room: the bar itself clears the home indicator.
   const first = useMemo(() => ({ ...(wide ? FIRST : null), ...(strip ? null : { bottom: 8 }) }), [wide, strip]);
   const second = useMemo(() => ({ ...(wide ? SECOND : null), ...(strip ? null : { bottom: 8 }) }), [wide, strip]);
@@ -296,14 +300,15 @@ function Home({ api, getToken, user, onSignOut }: { api: Client; getToken: () =>
   return (
     <View style={s.root}>
       <StatusBar style="light" />
-      <View style={s.split}>
+      <View style={s.split} onLayout={(e) => setRow(e.nativeEvent.layout.width)}>
         {wide || lens === 'presence' ? (
-          <View key="presence" style={s.pane}>
+          <View key="presence" style={[s.pane, wide && { flex: share }]}>
             <Pane edges={first}>{presence}</Pane>
           </View>
         ) : null}
+        {wide ? <Divider key="divider" share={share} rowWidth={row} onMove={split.move} onRest={split.rest} line={c.line} grip={c.muted} active={c.gold} /> : null}
         {wide || lens !== 'presence' ? (
-          <View key="other" style={[s.pane, wide && s.paneSecond]}>
+          <View key="other" style={[s.pane, wide && { flex: 1 - share }]}>
             <Pane edges={second}>{other}</Pane>
           </View>
         ) : null}
@@ -316,10 +321,9 @@ function Home({ api, getToken, user, onSignOut }: { api: Client; getToken: () =>
 
 const s = StyleSheet.create({
   root: { flex: 1, backgroundColor: c.bg },
-  // Two panes share the whole window evenly, whatever is inset at its sides, so the line between them is where a folding phone folds.
+  // Two panes share the whole window, whatever is inset at its sides: evenly until the line between them is dragged, so it starts where a folding phone folds.
   split: { flex: 1, flexDirection: 'row', width: '100%', maxWidth: MAX_WIDTH, alignSelf: 'center', backgroundColor: c.bg },
-  pane: { flex: 1 },
-  paneSecond: { borderLeftColor: c.line, borderLeftWidth: StyleSheet.hairlineWidth },
+  pane: { flex: 1, minWidth: 0 },
   shell: { flex: 1, backgroundColor: c.bg, alignItems: 'center', justifyContent: 'center', padding: 24, gap: 18 },
   orb: { width: 120, height: 120, borderRadius: 60, backgroundColor: c.gold, shadowColor: c.gold, shadowOpacity: 0.6, shadowRadius: 30, elevation: 12 },
   mark: { color: c.gold, letterSpacing: 3, fontSize: 13 },
