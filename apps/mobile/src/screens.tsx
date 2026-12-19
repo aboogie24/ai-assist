@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { Animated, Easing, FlatList, KeyboardAvoidingView, Linking, PanResponder, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View, type NativeScrollEvent, type NativeSyntheticEvent } from 'react-native';
+import { Animated, Easing, FlatList, KeyboardAvoidingView, Linking, Modal, PanResponder, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View, type NativeScrollEvent, type NativeSyntheticEvent } from 'react-native';
 import { classLabel, STEP_UP_TEXT, routineKind, routineWhen, type Errand, type Routine, type RoutineCadence } from '@ai-assist/core';
 import { Formatted } from './formatted';
 import { useEdges } from './layout';
@@ -705,8 +705,10 @@ export function Presence({ talk, draft, beside = false, dayOpen = false, voice, 
 }
 
 /** Stream: the day as a timeline, with the composer talking into now. */
-export function Stream({ talk, draft, beside = false, onOpenPresence, onOpenSkills, onOpenRoutines, onSignOut }: { talk: Talk; draft: Draft; /** Presence is open in a pane beside this one: the way back to it and the composer are there. */ beside?: boolean; onOpenPresence: () => void; onOpenSkills: () => void; onOpenRoutines: () => void; onSignOut: () => void }) {
+export function Stream({ talk, draft, beside = false, onOpenPresence, onOpenSkills, onOpenRoutines, onOpenModels, onSignOut }: { talk: Talk; draft: Draft; /** Presence is open in a pane beside this one: the way back to it and the composer are there. */ beside?: boolean; onOpenPresence: () => void; onOpenSkills: () => void; onOpenRoutines: () => void; onOpenModels: () => void; onSignOut: () => void }) {
   const list = useRef<FlatList<Row>>(null);
+  // The header keeps two screens in reach and the rest under More, so the title always has room.
+  const [more, setMore] = useState(false);
   const edges = useEdges();
   // The list follows what is newest only while the reader is at the end of it. Someone reading further back stays
   // where they were, also when the window changes width (the phone opened or closed) and every row changes height.
@@ -742,10 +744,36 @@ export function Stream({ talk, draft, beside = false, onOpenPresence, onOpenSkil
         <Pressable onPress={onOpenSkills} style={s.ghost} accessibilityRole="button" accessibilityHint="Your skills: switch them on and off, export and import">
           <Text style={s.ghostText}>Skills</Text>
         </Pressable>
-        <Pressable onPress={onSignOut} style={s.ghost} accessibilityRole="button">
-          <Text style={s.ghostText}>Sign out</Text>
+        <Pressable onPress={() => setMore(true)} style={s.ghost} accessibilityRole="button" accessibilityLabel="More" accessibilityHint="Models and signing out" accessibilityState={{ expanded: more }}>
+          <Text style={s.ghostText}>More ▾</Text>
         </Pressable>
       </View>
+      <Modal visible={more} transparent animationType="fade" onRequestClose={() => setMore(false)} supportedOrientations={['portrait', 'landscape']}>
+        <Pressable style={s.moreAway} onPress={() => setMore(false)} accessibilityRole="button" accessibilityLabel="Close the menu" />
+        <View style={[s.moreMenu, { top: edges.top + 46, right: edges.right + 14 }]} accessibilityViewIsModal>
+          <Pressable
+            style={s.moreItem}
+            onPress={() => {
+              setMore(false);
+              onOpenModels();
+            }}
+            accessibilityRole="button"
+            accessibilityHint="Which model answers each kind of message"
+          >
+            <Text style={s.moreText}>Models</Text>
+          </Pressable>
+          <Pressable
+            style={[s.moreItem, s.moreLine]}
+            onPress={() => {
+              setMore(false);
+              onSignOut();
+            }}
+            accessibilityRole="button"
+          >
+            <Text style={s.moreText}>Sign out</Text>
+          </Pressable>
+        </View>
+      </Modal>
       <FlatList
         ref={list}
         data={talk.rows}
@@ -904,6 +932,11 @@ const s = StyleSheet.create({
   barTitle: { color: c.text, fontFamily: serif, fontSize: 20, flex: 1 },
   ghost: { borderColor: c.line, borderWidth: 1, borderRadius: 999, paddingVertical: 6, paddingHorizontal: 12 },
   ghostText: { color: c.muted, fontSize: 13 },
+  moreAway: { ...StyleSheet.absoluteFill },
+  moreMenu: { position: 'absolute', minWidth: 170, backgroundColor: c.panel2, borderColor: c.line, borderWidth: 1, borderRadius: 14, overflow: 'hidden' },
+  moreItem: { paddingVertical: 14, paddingHorizontal: 16 },
+  moreLine: { borderTopColor: c.line, borderTopWidth: StyleSheet.hairlineWidth },
+  moreText: { color: c.text, fontSize: 15 },
   ghostOn: { backgroundColor: c.text, borderColor: c.text },
   clock: { backgroundColor: c.panel2, borderColor: c.line, borderWidth: 1, borderRadius: 10, paddingVertical: 6, paddingHorizontal: 10, color: c.text, fontSize: 15, minWidth: 68, textAlign: 'center' },
   ghostOnText: { color: '#111', fontWeight: '600' },

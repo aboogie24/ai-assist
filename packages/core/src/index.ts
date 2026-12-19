@@ -473,6 +473,26 @@ export const ModelSettings = z.object({
 });
 export type ModelSettings = z.infer<typeof ModelSettings>;
 
+/** "claude-opus-5-5" as "Opus 5.5", a local model as "name (local)". A name in another shape is shown as it is. */
+export function modelLabel(id: string): string {
+  if (id.startsWith('ollama/')) return `${id.slice(7)} (local)`;
+  const m = /^claude-([a-z]+)-(\d+(?:-\d+)*)$/.exec(id);
+  return m ? `${m[1]!.charAt(0).toUpperCase()}${m[1]!.slice(1)} ${m[2]!.replace(/-/g, '.')}` : id;
+}
+/** Whose model it is, in words, for grouping a list of models. */
+export function modelVendor(id: string): string {
+  if (id.startsWith('ollama/')) return 'On your server';
+  if (id.startsWith('claude-')) return 'Anthropic';
+  if (/^(gpt-|chatgpt-|o\d)/.test(id)) return 'OpenAI';
+  if (id.startsWith('gemini-')) return 'Google';
+  return 'Other';
+}
+/** What a model costs per million tokens, in a few words. */
+export function modelPrice(m: { input: number; output: number; local?: boolean }): string {
+  const usd = (n: number) => `$${n < 1 ? n.toFixed(2) : String(n)}`;
+  return m.local ? 'on your own server, no charge' : m.input || m.output ? `${usd(m.input)} in, ${usd(m.output)} out` : 'price not known';
+}
+
 export const WebSettings = z.object({
   enabled: z.boolean(),
   /** False when no model is connected, so there is nothing to search with. */

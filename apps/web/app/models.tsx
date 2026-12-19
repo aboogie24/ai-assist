@@ -1,6 +1,6 @@
 'use client';
 
-import { MODEL_KINDS, type ModelChoices, type ModelKind, type ModelSettings, type TaskClass } from '@ai-assist/core';
+import { MODEL_KINDS, modelLabel, modelPrice, type ModelChoices, type ModelKind, type ModelSettings, type TaskClass } from '@ai-assist/core';
 import { useEffect, useState } from 'react';
 import { api, errorText } from './api';
 
@@ -17,13 +17,7 @@ const KIND_HINT: Record<ModelKind, string> = {
   writing: 'drafting or polishing something you will send or publish',
 };
 
-/** "claude-opus-5-5" as "Opus 5.5". A name in another shape is shown as it is. */
-export const modelName = (id: string) => {
-  const m = /^claude-([a-z]+)-(\d+(?:-\d+)*)$/.exec(id);
-  if (id.startsWith('ollama/')) return `${id.slice(7)} (local)`;
-  return m ? `${m[1]!.charAt(0).toUpperCase()}${m[1]!.slice(1)} ${m[2]!.replace(/-/g, '.')}` : id;
-};
-const price = (n: number) => `$${n < 1 ? n.toFixed(2) : String(n)}`;
+export const modelName = modelLabel;
 
 /** Me → Models: the usual model for each class of message, and the exceptions the owner made for a kind of work. */
 export function Models({ active }: { active: boolean }) {
@@ -49,7 +43,7 @@ export function Models({ active }: { active: boolean }) {
       .then(setSettings, (err) => setError(errorText(err)))
       .finally(() => setWorking(false));
   };
-  const option = (m: { id: string; input: number; output: number; local?: boolean }) => `${modelName(m.id)} · ${m.local ? 'on your own server, no charge' : m.input || m.output ? `${price(m.input)} in, ${price(m.output)} out` : 'price not known'}`;
+  const option = (m: { id: string; input: number; output: number; local?: boolean }) => `${modelName(m.id)} · ${modelPrice(m)}`;
 
   /** The usual model for a class. Choosing the one the server already gives takes the choice away again. */
   const setUsual = (taskClass: TaskClass, model: string) => {
