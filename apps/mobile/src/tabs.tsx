@@ -1,4 +1,5 @@
-import { Alert, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Alert, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { SymbolView, type SFSymbol } from 'expo-symbols';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { COLUMN, useEdges } from './layout';
 import { c, serif } from './screens';
@@ -9,11 +10,13 @@ import { c, serif } from './screens';
 
 export type Tab = 'home' | 'day' | 'atlas' | 'menu';
 
-const TABS: { id: Tab; label: string; mark: string; hint: string }[] = [
-  { id: 'home', label: 'Home', mark: '◉', hint: 'Ask or tell me something' },
-  { id: 'day', label: 'Day', mark: '▤', hint: 'Your day: what was said and done' },
-  { id: 'atlas', label: 'Atlas', mark: '◎', hint: 'The people, projects and topics I know' },
-  { id: 'menu', label: 'Menu', mark: '☰', hint: 'Your board, tasks, routines, skills, models and alerts' },
+type Icon = { /** Apple's symbol, and its filled form for the tab that is open. */ ios: SFSymbol; iosOn: SFSymbol; /** The Material symbol Android shows in its place. */ android: 'home' | 'calendar_today' | 'map' | 'menu'; /** Shown if the phone has neither. */ mark: string };
+
+const TABS: { id: Tab; label: string; icon: Icon; hint: string }[] = [
+  { id: 'home', label: 'Home', icon: { ios: 'house', iosOn: 'house.fill', android: 'home', mark: '◉' }, hint: 'Ask or tell me something' },
+  { id: 'day', label: 'Day', icon: { ios: 'calendar', iosOn: 'calendar', android: 'calendar_today', mark: '▤' }, hint: 'Your day: what was said and done' },
+  { id: 'atlas', label: 'Atlas', icon: { ios: 'map', iosOn: 'map.fill', android: 'map', mark: '◎' }, hint: 'The people, projects and topics I know' },
+  { id: 'menu', label: 'Menu', icon: { ios: 'line.3.horizontal', iosOn: 'line.3.horizontal', android: 'menu', mark: '☰' }, hint: 'Your board, tasks, routines, skills, models and alerts' },
 ];
 
 /** Below the clock and status icons at the top of the side strip. */
@@ -22,13 +25,20 @@ const STRIP_TOP = 150;
 export function TabBar({ tab, onTab, side, hide = [] }: { tab: Tab; onTab: (tab: Tab) => void; /** Stand in the strip down the right side instead of along the bottom. */ side: boolean; /** Tabs left out, because what they open is already on screen. */ hide?: Tab[] }) {
   const insets = useSafeAreaInsets();
   return (
-    <View style={side ? [s.strip, { width: insets.right, top: Math.max(insets.top, STRIP_TOP) }] : [s.bar, { paddingBottom: Math.max(insets.bottom - 8, 6), paddingLeft: insets.left, paddingRight: insets.right }]} accessibilityRole="tablist">
+    <View style={side ? [s.strip, { width: insets.right, top: Math.max(insets.top, STRIP_TOP) }] : [s.bar, { paddingBottom: Platform.OS === 'ios' ? Math.max(insets.bottom - 8, 6) : insets.bottom + 6, paddingLeft: insets.left, paddingRight: insets.right }]} accessibilityRole="tablist">
       {TABS.filter((t) => !hide.includes(t.id)).map((t) => {
         const on = t.id === tab;
         return (
           <Pressable key={t.id} style={side ? s.stripItem : s.item} onPress={() => onTab(t.id)} accessibilityRole="tab" accessibilityState={{ selected: on }} accessibilityLabel={t.label} accessibilityHint={t.hint}>
-            <View style={[s.mark, on && s.markOn]}>
-              <Text style={[s.markText, on && s.on]}>{t.mark}</Text>
+            {/* Keyed, so the tint is drawn fresh: Android kept the corners square when it was added to a view already there. */}
+            <View key={on ? 'on' : 'off'} style={[s.mark, on && s.markOn]}>
+              <SymbolView
+                name={{ ios: on ? t.icon.iosOn : t.icon.ios, android: t.icon.android }}
+                size={22}
+                weight={on ? 'semibold' : 'regular'}
+                tintColor={on ? c.gold : c.muted}
+                fallback={<Text style={[s.markText, on && s.on]}>{t.icon.mark}</Text>}
+              />
             </View>
             <Text style={[s.label, on && s.on]} numberOfLines={1}>
               {t.label}
