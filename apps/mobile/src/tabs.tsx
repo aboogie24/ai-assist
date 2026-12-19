@@ -1,4 +1,5 @@
 import { Alert, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { SymbolView, type SFSymbol } from 'expo-symbols';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { COLUMN, useEdges } from './layout';
 import { c, serif } from './screens';
@@ -9,11 +10,13 @@ import { c, serif } from './screens';
 
 export type Tab = 'home' | 'day' | 'atlas' | 'menu';
 
-const TABS: { id: Tab; label: string; mark: string; hint: string }[] = [
-  { id: 'home', label: 'Home', mark: '◉', hint: 'Ask or tell me something' },
-  { id: 'day', label: 'Day', mark: '▤', hint: 'Your day: what was said and done' },
-  { id: 'atlas', label: 'Atlas', mark: '◎', hint: 'The people, projects and topics I know' },
-  { id: 'menu', label: 'Menu', mark: '☰', hint: 'Your board, tasks, routines, skills, models and alerts' },
+type Icon = { /** Apple's symbol, and its filled form for the tab that is open. */ ios: SFSymbol; iosOn: SFSymbol; /** The Material symbol Android shows in its place. */ android: 'home' | 'calendar_today' | 'map' | 'menu'; /** Shown if the phone has neither. */ mark: string };
+
+const TABS: { id: Tab; label: string; icon: Icon; hint: string }[] = [
+  { id: 'home', label: 'Home', icon: { ios: 'house', iosOn: 'house.fill', android: 'home', mark: '◉' }, hint: 'Ask or tell me something' },
+  { id: 'day', label: 'Day', icon: { ios: 'calendar', iosOn: 'calendar', android: 'calendar_today', mark: '▤' }, hint: 'Your day: what was said and done' },
+  { id: 'atlas', label: 'Atlas', icon: { ios: 'map', iosOn: 'map.fill', android: 'map', mark: '◎' }, hint: 'The people, projects and topics I know' },
+  { id: 'menu', label: 'Menu', icon: { ios: 'line.3.horizontal', iosOn: 'line.3.horizontal', android: 'menu', mark: '☰' }, hint: 'Your board, tasks, routines, skills, models and alerts' },
 ];
 
 /** Below the clock and status icons at the top of the side strip. */
@@ -28,7 +31,13 @@ export function TabBar({ tab, onTab, side, hide = [] }: { tab: Tab; onTab: (tab:
         return (
           <Pressable key={t.id} style={side ? s.stripItem : s.item} onPress={() => onTab(t.id)} accessibilityRole="tab" accessibilityState={{ selected: on }} accessibilityLabel={t.label} accessibilityHint={t.hint}>
             <View style={[s.mark, on && s.markOn]}>
-              <Text style={[s.markText, on && s.on]}>{t.mark}</Text>
+              <SymbolView
+                name={{ ios: on ? t.icon.iosOn : t.icon.ios, android: t.icon.android }}
+                size={22}
+                weight={on ? 'semibold' : 'regular'}
+                tintColor={on ? c.gold : c.muted}
+                fallback={<Text style={[s.markText, on && s.on]}>{t.icon.mark}</Text>}
+              />
             </View>
             <Text style={[s.label, on && s.on]} numberOfLines={1}>
               {t.label}
