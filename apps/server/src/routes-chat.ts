@@ -1,5 +1,5 @@
 import { ALLOWANCE_LIMITS, ChatInput, STEP_UP_TEXT, type ChatEvent } from '@ai-assist/core';
-import { decide, describeProviderError, homeModel, inForce, pickKind, settle, stepUp, vendorOf, type ChatTurn, type ImagePart, type StreamResult, type TaskClass, type TaskKind, type ToolAnswer } from '@ai-assist/router';
+import { decide, describeProviderError, inForce, pickKind, readerFor, settle, stepUp, type ChatTurn, type ImagePart, type StreamResult, type TaskClass, type TaskKind, type ToolAnswer } from '@ai-assist/router';
 import { and, asc, desc, eq, gt, inArray, isNull, sql as dsql } from 'drizzle-orm';
 import { errandBlock, OFFER_TEXT, stepText } from './errands.ts';
 import { OFFER_TEXT as ROUTINE_OFFER, type RoutineAsk } from './routines.ts';
@@ -714,8 +714,8 @@ export function chatRoutes(app: FastifyInstance, ctx: Ctx) {
       const overBudget = env.monthlyBudgetUsd > 0 && spent >= env.monthlyBudgetUsd * 1.05;
       if (!isRetry && !result.refused && !overBudget) {
         try {
-          // What was said in a reply that carried private things is read by Claude, like the reply itself.
-          const quick = kind === 'private' && (vendorOf(inUse.models.quick.model) ?? 'anthropic') !== 'anthropic' ? homeModel(env.models, 'quick') : inUse.models.quick;
+          // What a local model answered is read by a local model; what carried private things, by Claude at the least.
+          const quick = readerFor(inUse, env.models, kind, result.model);
           // The extractor is a cloud model too, so it only ever sees normal facts.
           const visible = all.filter((f) => f.sensitivity === 'normal').slice(0, 300);
           // A reply that used a server the owner marked private holds what it returned (bank figures, say). The

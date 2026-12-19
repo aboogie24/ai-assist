@@ -42,6 +42,8 @@ server:
   # A contact the browser push relays may use about this server's notifications. The protocol requires one.
   pushSubject: mailto:admin@example.com
   # Extra environment variables, for example MODEL_DEEP or ELEVENLABS_VOICE_ID.
+  # Plain settings, e.g. a local model server:
+  #   - { name: OLLAMA_URL, value: "http://ollama.ollama.svc:11434" }
   extraEnv: []
   # Uploaded files, plus the keys the server makes for itself (connector encryption, browser notifications).
   # Losing this volume means reconnecting Trello and Google and turning browser notifications on again.
