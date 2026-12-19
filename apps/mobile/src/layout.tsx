@@ -1,10 +1,11 @@
-import { createContext, useContext, useEffect, useMemo, useRef, type ReactNode } from 'react';
-import { Animated, BackHandler, Platform, StyleSheet } from 'react-native';
+import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { Animated, BackHandler, Platform, StyleSheet, View, type AccessibilityActionEvent, type GestureResponderEvent } from 'react-native';
+import * as SecureStore from 'expo-secure-store';
 import { useSafeAreaFrame, useSafeAreaInsets } from 'react-native-safe-area-context';
 
 // How the app uses the window it is given. A phone, or the outer screen of a folding one, gets one screen at a time.
 // A window wide enough for two (a folding phone opened, a tablet) gets two panes side by side, split down the middle
-// so the fold falls in the gap between them. The window can change size while the app runs: the phone is opened or
+// so the fold falls in the gap between them, until the line between them is dragged to give one side more room. The window can change size while the app runs: the phone is opened or
 // closed, or the app is put beside another one.
 
 /** The narrowest window that gets two panes, and the shortest: below that height a pane has no room once the keyboard is up. */
@@ -92,3 +93,123 @@ export function Over({ visible, onClose, children }: { visible: boolean; onClose
     </Animated.View>
   );
 }
+
+// The line between two panes can be dragged. It starts in the middle, where a folding phone folds.
+
+const SPLIT_MIDDLE = 0.5;
+/** Neither pane is dragged narrower than this share of the window, or than this many points. */
+const SPLIT_LEAST = 0.32;
+const PANE_LEAST = 280;
+/** Left this close to the middle, the line settles on it, so it is easy to put back on the fold. */
+const SPLIT_SNAP = 0.02;
+/** One step for a screen reader's adjust gesture. */
+const SPLIT_STEP = 0.05;
+const SPLIT_KEY = 'nefertiti.split';
+const DOUBLE_TAP_MS = 300;
+
+/** The first pane's share, kept within what both panes need in a row this wide. */
+export function clampSplit(share: number, rowWidth = 0): number {
+  if (!Number.isFinite(share)) return SPLIT_MIDDLE;
+  const least = Math.min(SPLIT_MIDDLE, Math.max(SPLIT_LEAST, rowWidth > 0 ? PANE_LEAST / rowWidth : 0));
+  return Math.min(1 - least, Math.max(least, share));
+}
+
+/**
+ * The first pane's share of the row, as the person last left it, and how to move it. It is remembered on this phone.
+ * The position is not a secret: the secure store is simply the one place the app already keeps things.
+ */
+export function useSplit(): { share: number; move: (share: number) => void; rest: (share: number) => void } {
+  const [share, setShare] = useState(SPLIT_MIDDLE);
+  const touched = useRef(false);
+  useEffect(() => {
+    SecureStore.getItemAsync(SPLIT_KEY)
+      .then((saved) => {
+        if (saved != null && !touched.current) setShare(clampSplit(Number(saved)));
+      })
+      .catch(() => {});
+  }, []);
+  return useMemo(
+    () => ({
+      share,
+      move: (next: number) => {
+        touched.current = true;
+        setShare(next);
+      },
+      rest: (next: number) => {
+        touched.current = true;
+        const settled = Math.abs(next - SPLIT_MIDDLE) <= SPLIT_SNAP ? SPLIT_MIDDLE : next;
+        setShare(settled);
+        // Not being able to remember it is not worth interrupting anyone for.
+        SecureStore.setItemAsync(SPLIT_KEY, String(settled)).catch(() => {});
+      },
+    }),
+    [share],
+  );
+}
+
+/**
+ * The line between the two panes, with a grip to drag it by. It takes the room the panes used to keep clear on the
+ * side where they meet. Two taps put it back in the middle.
+ */
+export function Divider({ share, rowWidth, onMove, onRest, line, grip, active }: { share: number; /** The width the two panes and this line share. */ rowWidth: number; onMove: (share: number) => void; onRest: (share: number) => void; line: string; grip: string; active: string }) {
+  const [dragging, setDragging] = useState(false);
+  const start = useRef({ share, x: 0 });
+  const tapped = useRef(0);
+  const at = (e: GestureResponderEvent) => clampSplit(start.current.share + (rowWidth > 0 ? (e.nativeEvent.pageX - start.current.x) / rowWidth : 0), rowWidth);
+  const percent = Math.round(share * 100);
+  return (
+    <View
+      style={sd.handle}
+      // A little past its own width on each side, so a finger lands on it.
+      hitSlop={{ left: 8, right: 8 }}
+      onStartShouldSetResponder={() => true}
+      onMoveShouldSetResponder={() => true}
+      // Keep the drag even when the finger strays over a pane that scrolls.
+      onResponderTerminationRequest={() => false}
+      onResponderGrant={(e) => {
+        start.current = { share, x: e.nativeEvent.pageX };
+        setDragging(true);
+      }}
+      onResponderMove={(e) => onMove(at(e))}
+      onResponderRelease={(e) => {
+        setDragging(false);
+        if (Math.abs(e.nativeEvent.pageX - start.current.x) > 4) {
+          onRest(at(e));
+          return;
+        }
+        const now = Date.now();
+        if (now - tapped.current < DOUBLE_TAP_MS) {
+          tapped.current = 0;
+          onRest(SPLIT_MIDDLE);
+        } else tapped.current = now;
+      }}
+      onResponderTerminate={() => {
+        setDragging(false);
+        onRest(clampSplit(share, rowWidth));
+      }}
+      accessible
+      accessibilityRole="adjustable"
+      accessibilityLabel="Line between the two panes"
+      accessibilityHint="Drag left or right to give one side more room. Double tap to put it back in the middle."
+      accessibilityValue={{ text: `Left side ${percent} percent` }}
+      accessibilityActions={[{ name: 'increment' }, { name: 'decrement' }, { name: 'activate' }]}
+      onAccessibilityAction={(e: AccessibilityActionEvent) => {
+        const name = e.nativeEvent.actionName;
+        if (name === 'increment') onRest(clampSplit(share + SPLIT_STEP, rowWidth));
+        if (name === 'decrement') onRest(clampSplit(share - SPLIT_STEP, rowWidth));
+        if (name === 'activate') onRest(SPLIT_MIDDLE);
+      }}
+    >
+      <View style={[sd.line, { backgroundColor: dragging ? active : line }, dragging && sd.lineOn]} />
+      <View style={[sd.grip, { backgroundColor: dragging ? active : grip }, dragging && sd.gripOn]} />
+    </View>
+  );
+}
+
+const sd = StyleSheet.create({
+  handle: { width: 2 * GUTTER, alignItems: 'center', justifyContent: 'center' },
+  line: { position: 'absolute', top: 0, bottom: 0, width: StyleSheet.hairlineWidth },
+  lineOn: { width: 2 },
+  grip: { width: 5, height: 44, borderRadius: 3 },
+  gripOn: { height: 64 },
+});
