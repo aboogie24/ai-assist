@@ -187,7 +187,8 @@ export const connectors = pgTable('connectors', {
   userId: uuid('user_id')
     .notNull()
     .references(() => users.id, { onDelete: 'cascade' }),
-  kind: text('kind', { enum: ['obsidian', 'trello', 'gcal', 'gmail'] }).notNull(),
+  // 'board' is her own board in this app: made for the owner when the first board is, never synced, and not shown under Connections.
+  kind: text('kind', { enum: ['obsidian', 'trello', 'gcal', 'gmail', 'board'] }).notNull(),
   name: text('name').notNull(),
   // `write` is true once the owner has granted this connection permission to change things, not only read.
   config: jsonb('config').$type<{ boards?: { id: string; name: string }[]; write?: boolean; /** The owner let her read new items from here each night for things worth remembering. */ learn?: boolean; /** Gmail: the wider permission to file mail was granted too. */ modify?: boolean }>().notNull().default({}),
@@ -591,4 +592,71 @@ export const embeddings = pgTable(
     embeddedAt: timestamp('embedded_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [primaryKey({ columns: [t.targetKind, t.targetId] }), index('embeddings_user_idx').on(t.userId, t.targetKind)],
+);
+
+// The owner's own boards: lists of cards kept in this app. Each open card is also written to `items`, so she finds
+// it, mentions it when it is due and links it in the Atlas the same way as a card from a connected source.
+export const boards = pgTable(
+  'boards',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    name: text('name').notNull(),
+    position: integer('position').notNull().default(0),
+    createdAt: createdAt(),
+  },
+  (t) => [index('boards_user_idx').on(t.userId, t.position)],
+);
+
+export const boardLists = pgTable(
+  'board_lists',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    boardId: uuid('board_id')
+      .notNull()
+      .references(() => boards.id, { onDelete: 'cascade' }),
+    name: text('name').notNull(),
+    position: integer('position').notNull().default(0),
+    // Cards on this list count as finished: they are not raised when due and are left out of what is open.
+    done: boolean('done').notNull().default(false),
+    createdAt: createdAt(),
+  },
+  (t) => [index('board_lists_board_idx').on(t.boardId, t.position)],
+);
+
+export const boardCards = pgTable(
+  'board_cards',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    listId: uuid('list_id')
+      .notNull()
+      .references(() => boardLists.id, { onDelete: 'cascade' }),
+    // Stored encrypted (see atrest.ts); read back as plain text.
+    title: sealedText('title').notNull(),
+    notes: sealedText('notes').notNull(),
+    // The checklist as JSON, `[{ "text": "…", "done": false }]`, encrypted like the rest.
+    checklist: sealedText('checklist').notNull(),
+    sensitivity: text('sensitivity', { enum: ['normal', 'private'] }).notNull().default('normal'),
+    dueAt: timestamp('due_at', { withTimezone: true }),
+    // Due on a day rather than at a time: dueAt is then that day's midnight where the owner was.
+    allDay: boolean('all_day').notNull().default(false),
+    position: integer('position').notNull().default(0),
+    // Who made it: the owner by hand, or she did in a conversation.
+    source: text('source', { enum: ['hand', 'chat'] }).notNull().default('hand'),
+    // The message it was added from, so a private card stays visible to her in that conversation.
+    sourceMessageId: uuid('source_message_id').references(() => messages.id, { onDelete: 'set null' }),
+    // Set when the card is put away. It stays until the owner deletes it, and can be brought back.
+    archivedAt: timestamp('archived_at', { withTimezone: true }),
+    createdAt: createdAt(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index('board_cards_list_idx').on(t.listId, t.position), index('board_cards_user_idx').on(t.userId)],
 );

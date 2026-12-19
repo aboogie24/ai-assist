@@ -449,9 +449,13 @@ export function chatRoutes(app: FastifyInstance, ctx: Ctx) {
     const taskSet = ctx.tasks
       ? await ctx.tasks.forReply(user.id, { zone, canChange: !scheduled && !web.on && !unattended, privateOk: once, inHistory: new Set(recent.map((m) => m.id)), messageId: lastUser?.id ?? null, remindersOn: user.proactive, kind: input.brief ? 'brief' : input.review ? 'review' : undefined, onStep: (tool) => send({ type: 'tool', server: 'tasks', tool, asks: false }) })
       : null;
-    const ownTools = [...(outside?.tools ?? []), ...(skillSet?.tools ?? []), ...(taskSet?.tools ?? [])];
+    // Their own board, on the same terms as the task list.
+    const boardSet = ctx.board
+      ? await ctx.board.forReply(user.id, { zone, canChange: !scheduled && !web.on && !unattended, privateOk: once, inHistory: new Set(recent.map((m) => m.id)), messageId: lastUser?.id ?? null, onStep: (tool) => send({ type: 'tool', server: 'board', tool, asks: false }) })
+      : null;
+    const ownTools = [...(outside?.tools ?? []), ...(skillSet?.tools ?? []), ...(taskSet?.tools ?? []), ...(boardSet?.tools ?? [])];
     const onOwnTool = async (call: { name: string; input: unknown }) =>
-      (await taskSet?.onTool(call)) ?? (await skillSet?.onTool(call)) ?? (outside ? outside.onTool(call) : { text: 'There is no such tool.', isError: true });
+      (await taskSet?.onTool(call)) ?? (await boardSet?.onTool(call)) ?? (await skillSet?.onTool(call)) ?? (outside ? outside.onTool(call) : { text: 'There is no such tool.', isError: true });
 
     const system = [
       persona({ mission: user.mission, about: user.aboutOwner, style: user.workStyle }),
@@ -468,6 +472,7 @@ export function chatRoutes(app: FastifyInstance, ctx: Ctx) {
       outside?.prompt ?? '',
       skillSet?.prompt ?? '',
       taskSet?.prompt ?? '',
+      boardSet?.prompt ?? '',
       skillSet?.forced ? forcedSkillBlock(skillSet.forced.skill) : '',
       run ? errandBlock({ web: web.on, maxMinutes: env.errandMaxMinutes }) : '',
     ]
@@ -692,7 +697,7 @@ export function chatRoutes(app: FastifyInstance, ctx: Ctx) {
         const row = made.find((m) => m.createdAt.getTime() === stamp + i);
         if (row && ctx.doer) await ctx.doer.run(user, row, { allowanceId });
       }
-      const toolLog = [...(outside?.log() ?? []), ...(skillSet?.used() ?? []).map((name) => ({ server: 'skill', tool: name, ran: true })), ...(taskSet?.used() ?? []).map((name) => ({ server: 'tasks', tool: name, ran: true }))];
+      const toolLog = [...(outside?.log() ?? []), ...(skillSet?.used() ?? []).map((name) => ({ server: 'skill', tool: name, ran: true })), ...(taskSet?.used() ?? []).map((name) => ({ server: 'tasks', tool: name, ran: true })), ...(boardSet?.used() ?? []).map((name) => ({ server: 'board', tool: name, ran: true }))];
       const cost = await logCall(db, {
         userId: user.id,
         purpose: 'chat',

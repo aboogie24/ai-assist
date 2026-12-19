@@ -14,10 +14,13 @@ import { finalSensitivity, redact } from './memory.ts';
 type ConnectorRow = typeof connectors.$inferSelect;
 const isUuid = (s: string) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(s);
 const SYNC_EVERY_MS = 15 * 60_000;
+// Her own board keeps its cards as items too, under a source of its own. It is not a connection: never listed, synced, changed or removed here.
+type OutsideRow = ConnectorRow & { kind: Exclude<ConnectorRow['kind'], 'board'> };
+const outside = (row: ConnectorRow): row is OutsideRow => row.kind !== 'board';
 const NAMES = { obsidian: 'Obsidian vault', trello: 'Trello', gcal: 'Google Calendar', gmail: 'Gmail' } as const;
 const STATE_MS = 10 * 60_000;
 
-async function toInfo(db: Db, row: ConnectorRow): Promise<ConnectorInfo> {
+async function toInfo(db: Db, row: OutsideRow): Promise<ConnectorInfo> {
   const [count] = await db
     .select({ total: dsql<number>`count(*)`, priv: dsql<number>`count(*) filter (where ${items.sensitivity} = 'private')` })
     .from(items)
@@ -75,7 +78,7 @@ export async function connectorRoutes(app: FastifyInstance, ctx: Ctx) {
 
   /** Pulls everything from the source, runs the filter layer, and replaces what is stored. */
   async function sync(row: ConnectorRow): Promise<void> {
-    if (syncing.has(row.id)) return;
+    if (!outside(row) || syncing.has(row.id)) return;
     syncing.add(row.id);
     try {
       let raw: RawItem[];
@@ -158,13 +161,13 @@ export async function connectorRoutes(app: FastifyInstance, ctx: Ctx) {
     }
   }
 
-  async function find(userId: string, id: string): Promise<ConnectorRow> {
+  async function find(userId: string, id: string): Promise<OutsideRow> {
     if (!isUuid(id)) throw new HttpError(404, 'not_found', 'No such connection.');
     const [row] = await db.select().from(connectors).where(and(eq(connectors.id, id), eq(connectors.userId, userId))).limit(1);
-    if (!row) throw new HttpError(404, 'not_found', 'No such connection.');
+    if (!row || !outside(row)) throw new HttpError(404, 'not_found', 'No such connection.');
     return row;
   }
-  const fresh = async (id: string) => toInfo(db, (await db.select().from(connectors).where(eq(connectors.id, id)).limit(1))[0]!);
+  const fresh = async (id: string) => toInfo(db, (await db.select().from(connectors).where(eq(connectors.id, id)).limit(1))[0] as OutsideRow);
 
   app.get('/connectors', async (req): Promise<ConnectorsPage> => {
     const user = await ctx.requireUser(req);
@@ -173,7 +176,7 @@ export async function connectorRoutes(app: FastifyInstance, ctx: Ctx) {
     return {
       trelloEnv: { used: Boolean(envTrello.creds), problem: envTrello.problem },
       vaultAvailable: await vaultAvailable(env.vaultDir),
-      connectors: await Promise.all(rows.map((r) => toInfo(db, r))),
+      connectors: await Promise.all(rows.filter(outside).map((r) => toInfo(db, r))),
       google: { configured: Boolean(ctx.google), redirectUri: env.googleRedirectUrl },
     };
   });

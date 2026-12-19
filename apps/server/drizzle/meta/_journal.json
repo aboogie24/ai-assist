@@ -260,6 +260,13 @@
       "when": 1797573646225,
       "tag": "0036_naive_thunderbolt",
       "breakpoints": true
+    },
+    {
+      "idx": 37,
+      "version": "7",
+      "when": 1797694758231,
+      "tag": "0037_board",
+      "breakpoints": true
     }
   ]
 }
