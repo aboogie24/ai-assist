@@ -95,7 +95,7 @@ export function Routines({ api, onBack }: { api: Client; onBack: () => void }) {
   return (
     <KeyboardAvoidingView style={[s.screen, { paddingTop: edges.top, paddingLeft: edges.left, paddingRight: edges.right }]} behavior="padding">
       <View style={s.bar}>
-        <Pressable onPress={onBack} style={s.chip} accessibilityRole="button" accessibilityLabel="Back to your day">
+        <Pressable onPress={onBack} style={s.chip} accessibilityRole="button" accessibilityLabel="Back to the menu">
           <Text style={s.chipText}>‹ Back</Text>
         </Pressable>
         <Text style={s.title}>Routines</Text>
