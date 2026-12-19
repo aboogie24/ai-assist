@@ -2,7 +2,7 @@ import { randomBytes, timingSafeEqual } from 'node:crypto';
 import cookie from '@fastify/cookie';
 import multipart from '@fastify/multipart';
 import { LoginInput, SESSION_COOKIE, SetupInput, type Health, type Session, type User } from '@ai-assist/core';
-import { createAnthropicProvider, createGeminiProvider, createMockProvider, createOpenAiProvider, createVendors, type Provider, type Vendor } from '@ai-assist/router';
+import { createAnthropicProvider, createGeminiProvider, createMockProvider, createOllamaProvider, createOpenAiProvider, createVendors, listOllamaModels, LOCAL_PREFIX, type Provider, type Vendor } from '@ai-assist/router';
 import { and, eq, gt } from 'drizzle-orm';
 import Fastify, { type FastifyReply, type FastifyRequest } from 'fastify';
 import { ZodError } from 'zod';
@@ -51,13 +51,29 @@ function pickProvider(env: Env): Provider | null {
     ...(env.hasAnthropicKey ? { anthropic: createAnthropicProvider() } : {}),
     ...(env.openAiKey && env.openAiChat ? { openai: createOpenAiProvider({ apiKey: env.openAiKey, baseUrl: env.openAiBaseUrl }) } : {}),
     ...(env.geminiKey ? { google: createGeminiProvider({ apiKey: env.geminiKey }) } : {}),
+    ...(env.ollamaUrl ? { local: createOllamaProvider({ baseUrl: env.ollamaUrl, context: env.ollamaContext }) } : {}),
   });
+}
+
+/**
+ * The local models on offer, asked of the Ollama server at most once a minute. With OLLAMA_MODELS set it is that
+ * list as given; the mock offers the list without a server.
+ */
+export function localModelsOf(env: Env): () => Promise<string[]> {
+  const listed = env.ollamaModels.map((m) => (m.startsWith(LOCAL_PREFIX) ? m : `${LOCAL_PREFIX}${m}`));
+  let kept: { at: number; models: string[] } | null = null;
+  return async () => {
+    if (listed.length || env.modelProvider === 'mock') return listed;
+    if (!env.ollamaUrl) return [];
+    if (!kept || Date.now() - kept.at > 60_000) kept = { at: Date.now(), models: await listOllamaModels(env.ollamaUrl) };
+    return kept.models;
+  };
 }
 
 /** The vendors this server can reach. The mock stands in for all of them. */
 export function vendorsOf(env: Env): Vendor[] {
-  if (env.modelProvider === 'mock') return ['anthropic', 'openai', 'google'];
-  return [...(env.hasAnthropicKey ? (['anthropic'] as const) : []), ...(env.openAiKey && env.openAiChat ? (['openai'] as const) : []), ...(env.geminiKey ? (['google'] as const) : [])];
+  if (env.modelProvider === 'mock') return ['anthropic', 'openai', 'google', 'local'];
+  return [...(env.ollamaUrl ? (['local'] as const) : []), ...(env.hasAnthropicKey ? (['anthropic'] as const) : []), ...(env.openAiKey && env.openAiChat ? (['openai'] as const) : []), ...(env.geminiKey ? (['google'] as const) : [])];
 }
 
 function pickSpeech(env: Env): SpeechProvider | null {
@@ -274,6 +290,7 @@ export async function buildApp({ db, sql, env }: { db: Db; sql: Sql; env: Env })
     env,
     provider: pickProvider(env),
     vendors: vendorsOf(env),
+    localModels: localModelsOf(env),
     speech: pickSpeech(env),
     embedder: pickEmbedder(env),
     aloud: null,

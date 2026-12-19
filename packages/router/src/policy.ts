@@ -163,14 +163,16 @@ export interface ModelChoices {
   kinds?: RouteTable;
 }
 
-export type Vendor = 'anthropic' | 'openai' | 'google';
-export const VENDOR_NAMES: Record<Vendor, string> = { anthropic: 'Anthropic', openai: 'OpenAI', google: 'Google' };
+/** "local" is a model on the owner's own hardware (an Ollama server): nothing sent to it leaves for a cloud service. */
+export type Vendor = 'anthropic' | 'openai' | 'google' | 'local';
+export const VENDOR_NAMES: Record<Vendor, string> = { anthropic: 'Anthropic', openai: 'OpenAI', google: 'Google', local: 'local model' };
 
 /** Whose model this is, from its name. A name in no known shape is null and is sent to Anthropic, as before. */
 export function vendorOf(model: string): Vendor | null {
   if (/^claude-/.test(model)) return 'anthropic';
   if (/^(gpt-|chatgpt-|o\d)/.test(model)) return 'openai';
   if (/^gemini-/.test(model)) return 'google';
+  if (/^ollama\//.test(model)) return 'local';
   return null;
 }
 
@@ -192,12 +194,14 @@ export function homeModel(server: Record<TaskClass, ModelChoice>, taskClass: Tas
  * - a reply that reads the web is run by Claude, because the searches and page reads are Anthropic's and listed as such;
  * - a reply that carries private things goes to another vendor only when a model was named for private things at
  *   that class. Choosing another vendor's model as the usual one does not by itself send private things there.
+ * A local model is the owner's own machine, so private things may go to it freely; it cannot read the web.
  */
 export function settle(inUse: { models: Record<TaskClass, ModelChoice>; routes: RouteTable }, server: Record<TaskClass, ModelChoice>, kind: TaskKind, taskClass: TaskClass, opts: { web?: boolean } = {}): ModelChoice {
   const picked = route(inUse.models, inUse.routes, kind, taskClass);
   const vendor = vendorOf(picked.model);
   if (vendor === null || vendor === 'anthropic') return picked;
   if (opts.web) return homeModel(server, taskClass);
+  if (vendor === 'local') return picked;
   if (kind === 'private' && !inUse.routes.private?.[taskClass]) return homeModel(server, taskClass);
   return picked;
 }
@@ -244,4 +248,20 @@ export function readChoices(input: unknown, allowed: readonly string[]): ModelCh
     }
   }
   return { classes: top, kinds };
+}
+
+/**
+ * The model that reads a finished reply to learn from it. What a local model answered stays on the owner's
+ * machine: the same local model reads it (or the one named for private things at quick), never a cloud one.
+ * Otherwise it is the quick model, except that after a reply that carried private things it is Claude's.
+ */
+export function readerFor(inUse: { models: Record<TaskClass, ModelChoice>; routes: RouteTable }, server: Record<TaskClass, ModelChoice>, kind: TaskKind, answered: string): ModelChoice {
+  const quick = inUse.models.quick;
+  if (vendorOf(answered) === 'local') {
+    const named = inUse.routes.private?.quick;
+    if (named && vendorOf(named.model) === 'local') return named;
+    return vendorOf(quick.model) === 'local' ? quick : { model: answered, effort: 'low' };
+  }
+  const vendor = vendorOf(quick.model) ?? 'anthropic';
+  return kind === 'private' && vendor !== 'anthropic' && vendor !== 'local' ? homeModel(server, 'quick') : quick;
 }

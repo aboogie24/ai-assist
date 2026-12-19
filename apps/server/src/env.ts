@@ -35,6 +35,12 @@ export const env = {
   // a MODEL_* setting. OpenAI shares OPENAI_API_KEY with search by meaning; OPENAI_CHAT=off keeps it to that alone.
   openAiChat: (process.env.OPENAI_CHAT || 'on') !== 'off',
   geminiKey: process.env.GEMINI_API_KEY || '',
+  // A local model server (Ollama), e.g. http://localhost:11434. Its models are offered under Me as "ollama/<name>".
+  // OLLAMA_MODELS limits the offer to a list (comma-separated); left out, every model the server has is offered.
+  ollamaUrl: (process.env.OLLAMA_URL || '').trim(),
+  ollamaModels: (process.env.OLLAMA_MODELS || '').split(',').map((m) => m.trim()).filter(Boolean),
+  // Tokens of conversation a local model is given room for. More needs more memory on that machine.
+  ollamaContext: Number(process.env.OLLAMA_CONTEXT ?? 16384),
   models,
   /** Models for particular kinds of work (MODEL_CODE_DEEP and the like). Empty unless set: every kind then uses `models`. */
   routes: routeTable(process.env, models),

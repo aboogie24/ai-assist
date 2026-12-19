@@ -5,3 +5,4 @@ export { createMockProvider } from './mock.ts';
 export { createVendors } from './vendors.ts';
 export { createOpenAiProvider } from './openai.ts';
 export { createGeminiProvider } from './gemini.ts';
+export { createOllamaProvider, listOllamaModels, LOCAL_PREFIX } from './ollama.ts';

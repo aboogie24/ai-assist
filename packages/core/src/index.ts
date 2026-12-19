@@ -465,7 +465,7 @@ export const ModelChoices = z.object({
 export type ModelChoices = z.infer<typeof ModelChoices>;
 export const ModelSettings = z.object({
   /** The models that can be chosen, with the price per million tokens the ledger uses. */
-  available: z.array(z.object({ id: z.string(), input: z.number(), output: z.number() })),
+  available: z.array(z.object({ id: z.string(), input: z.number(), output: z.number(), /** Runs on the owner's own hardware: nothing leaves and nothing is charged. */ local: z.boolean().optional() })),
   /** What the server's own settings give, before any choice made here. */
   server: z.object({ classes: z.object({ deep: ModelChoice, general: ModelChoice, quick: ModelChoice }), kinds: ModelChoices.shape.kinds }),
   /** What the owner chose here. A cell left out follows the server's settings. */
