@@ -776,3 +776,76 @@ dialog.modal::backdrop { background: rgba(6, 4, 10, 0.66); }
   .auth-form { padding: 32px 20px; }
 }
 @media (prefers-reduced-motion: reduce) { .side, .side.open { transition: none; } }
+
+/* Segmented choice between two views of one thing */
+.seg { display: inline-flex; border: 1px solid var(--line2); border-radius: 8px; overflow: hidden; }
+.seg button { border: 0; background: none; color: var(--muted); padding: 5px 12px; font-size: 12.5px; cursor: pointer; }
+.seg button.on { background: var(--text); color: #15101c; font-weight: 600; }
+.seg button:focus-visible { outline: 2px solid var(--gold); outline-offset: -2px; }
+
+/* Schedule: a header bar, and one week as seven columns */
+.sched-tools, .board-tools { padding: 12px 24px; border-bottom: 1px solid var(--line); }
+.sched-weeknav { display: inline-flex; align-items: center; gap: 8px; }
+.sched-week { flex: 1; min-width: 0; overflow: auto; display: grid; grid-template-columns: repeat(7, minmax(120px, 1fr)); align-content: start; padding: 20px 24px 28px; }
+.sched-day { display: flex; flex-direction: column; gap: 8px; padding: 12px 8px 16px; min-height: 240px; border: 1px solid var(--line); border-left-width: 0; }
+.sched-day:first-child { border-left-width: 1px; border-radius: 12px 0 0 12px; }
+.sched-day:last-child { border-radius: 0 12px 12px 0; }
+.sched-day.today { background: var(--panel); }
+.sched-day h3 { margin: 0 2px; font: 600 13px var(--sans); color: var(--text); }
+.sched-day.today h3 { color: var(--gold); }
+.sched-day.past h3 { color: var(--muted); }
+.sched-day .hint { margin: 0 2px; }
+.sched-item { display: flex; flex-direction: column; gap: 2px; width: 100%; text-align: left; background: var(--panel2); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; color: var(--text); font-size: 13px; cursor: pointer; overflow-wrap: anywhere; }
+.sched-item:hover { border-color: var(--line2); }
+.sched-item.on { border-color: var(--gold); }
+.sched-item.done { color: var(--muted); text-decoration: line-through; }
+.sched-item .tm { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); text-decoration: none; }
+.sched-item .tm i { width: 8px; height: 8px; border-radius: 50%; flex: none; }
+.sched-item:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
+@media (max-width: 899px) {
+  .sched-tools, .board-tools { padding: 8px 12px; }
+  .sched-week { grid-template-columns: minmax(0, 1fr); padding: 12px; }
+  .sched-day, .sched-day:first-child, .sched-day:last-child { min-height: 0; border-width: 0 0 1px; border-radius: 0; padding: 12px 4px; }
+}
+
+/* Memory as rows under column headings */
+.facts-head, .frow { display: grid; grid-template-columns: minmax(0, 1fr) 150px 130px 150px; gap: 14px; align-items: baseline; }
+.facts-head { padding: 10px 14px; border: 1px solid var(--line); border-bottom: 0; border-radius: 12px 12px 0 0; font: 500 11px var(--sans); letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); }
+.facts-head + .facts { border: 1px solid var(--line); border-radius: 0 0 12px 12px; background: var(--panel); }
+.facts-head + .facts .fact { padding: 0; }
+.facts-head + .facts .fact:last-child { border-bottom: 0; }
+.frow { padding: 11px 14px; }
+.frow:hover { color: var(--text); background: var(--panel2); }
+.fact.open .frow { background: var(--panel2); }
+.f-text { overflow-wrap: anywhere; }
+.f-about, .f-src, .f-when { font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.f-src, .f-when { color: var(--muted); }
+.fact .editor { padding: 10px 14px 12px; }
+.frow:focus-visible { outline: 2px solid var(--gold); outline-offset: -2px; }
+@media (max-width: 760px) {
+  .facts-head { display: none; }
+  .facts-head + .facts { border-radius: 12px; }
+  .frow { grid-template-columns: minmax(0, 1fr) auto; gap: 2px 10px; }
+  .f-text { grid-column: 1 / -1; }
+  .f-src { display: none; }
+}
+
+/* Atlas: a header bar like the other lenses */
+.atlas { padding: 0 0 40px; }
+.atlas-head { padding: 12px 24px; border-bottom: 1px solid var(--line); align-items: center; }
+.atlas-head h1 { margin: 0; font-size: 18px; }
+.atlas-head .chips { margin: 0; }
+.atlas-about { font-size: 12.5px; color: var(--muted); max-width: 520px; }
+.atlas-about summary { cursor: pointer; }
+.atlas-about .hint { margin: 6px 0 0; }
+.atlas > :not(.atlas-head) { margin-left: 24px; margin-right: 24px; }
+.atlas-map { border-radius: 12px; background: var(--side); }
+.atlas-side, .atlas-list { border-radius: 12px; background: var(--side); }
+@media (max-width: 899px) {
+  .atlas-head { padding: 10px 12px; }
+  .atlas > :not(.atlas-head) { margin-left: 12px; margin-right: 12px; }
+}
+
+/* Board: quieter lists, cards that read as cards */
+.board-list { background: var(--side); border-radius: 12px; }
+.board-drawer { background: var(--side); }

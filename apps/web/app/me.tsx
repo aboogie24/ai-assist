@@ -396,18 +396,28 @@ export function Me({ user, version, active, onChanged }: { user: User; version: 
       )}
 
       {shown.length === 0 && <p className="hint pad">{facts.length === 0 ? 'Nothing yet. Tell me things in Talk, or add one above.' : 'Nothing matches.'}</p>}
+      {shown.length > 0 && (
+        <div className="facts-head" aria-hidden>
+          <span>Memory</span>
+          <span>About</span>
+          <span>Source</span>
+          <span>Added</span>
+        </div>
+      )}
       <ul className="facts">
         {shown.map((fact) => {
           const open = openId === fact.id;
           const other: Sensitivity = fact.sensitivity === 'private' ? 'normal' : 'private';
           return (
-            <li key={fact.id} className="fact">
+            <li key={fact.id} className={`fact${open ? ' open' : ''}`}>
               <button className="frow" onClick={() => setOpenId(open ? null : fact.id)} aria-expanded={open}>
-                <span className="hint">{fact.subject} · </span>
-                {fact.text} <span className={`tag ${fact.sensitivity}`}>{fact.sensitivity}</span>
-                <div className="src">
-                  {SOURCE[fact.source] ?? fact.source} · {when(fact.createdAt)}
-                </div>
+                <span className="f-text">
+                  {fact.text}
+                  {fact.sensitivity === 'private' && <span className="tag private">private</span>}
+                </span>
+                <span className="f-about">{fact.subject}</span>
+                <span className="f-src">{SOURCE[fact.source] ?? fact.source}</span>
+                <span className="f-when">{when(fact.createdAt)}</span>
               </button>
               {open && (
                 <form className="editor" onSubmit={(e) => save(e, fact)}>
