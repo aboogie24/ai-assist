@@ -3,7 +3,7 @@ import { fetch as expoFetch } from 'expo/fetch';
 import * as SecureStore from 'expo-secure-store';
 import { StatusBar } from 'expo-status-bar';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, KeyboardAvoidingView, Linking, Platform, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, BackHandler, KeyboardAvoidingView, Linking, Platform, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { Atlas } from './src/atlas';
 import { COLUMN, Divider, MAX_WIDTH, Pane, clampSplit, useEdges, useSideStrip, useSplit, useWide } from './src/layout';
@@ -247,6 +247,18 @@ function Home({ api, getToken, user, onSignOut }: { api: Client; getToken: () =>
   const tab: Tab = lens === 'presence' ? (wide ? 'day' : 'home') : lens === 'stream' ? 'day' : lens === 'atlas' ? 'atlas' : 'menu';
   const toTab = (next: Tab) => setLens(next === 'home' ? 'presence' : next === 'day' ? 'stream' : next);
   const toMenu = () => setLens('menu');
+  // Android's back button goes one step up: from a screen opened from the menu to the menu, and from a tab to Home.
+  // On Home (or, with two panes, on a tab) there is nowhere further up, so the phone does what it does: leave the app.
+  // A sheet or card that is open closes first; it listens after this, and the latest listener is asked first.
+  useEffect(() => {
+    const up = lens === 'presence' ? null : lens === 'stream' || lens === 'atlas' || lens === 'menu' ? (wide ? null : 'presence') : 'menu';
+    if (!up) return;
+    const back = BackHandler.addEventListener('hardwareBackPress', () => {
+      setLens(up);
+      return true;
+    });
+    return () => back.remove();
+  }, [lens, wide]);
   const presence = (
     <Presence talk={talk} draft={draft} beside={wide} voice={voice} nudges={nudges} userName={user.name} tasksLine={tasks.open ? tasksSummary(tasks.open) : null} onOpenStream={() => setLens('stream')} onOpenAtlas={() => setLens('atlas')} onOpenTasks={() => setLens('tasks')} />
   );
