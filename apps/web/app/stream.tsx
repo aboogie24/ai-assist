@@ -11,6 +11,7 @@ import { api, errorText } from './api';
 import { Presence } from './presence';
 import { shortUrl, Sources } from './webaccess';
 import { useVoice } from './voice';
+import { Icon } from './icons';
 
 /** A message on the timeline, either loaded from the server or being written right now. */
 export interface MessageRow {
@@ -729,6 +730,24 @@ export function Stream({
           <span className="hint">{chat.id ? 'Only this conversation. I still know everything in your memory.' : 'A fresh conversation. I still know everything in your memory.'}</span>
         </header>
       )}
+      {!chat && (
+        <header className="chat-head today">
+          <div>
+            <h1>Today</h1>
+            <span className="hint">Your day as it happens, in order.</span>
+          </div>
+          <div className="chat-head-actions">
+            {rows.some((r) => r.kind === 'message') && !freshNote && (
+              <button type="button" className="btn ghost sm" onClick={startFresh} disabled={busy} title="Your next message starts a new thread; I still remember what I know.">
+                New thread
+              </button>
+            )}
+            <button type="button" className="btn ghost sm" onClick={() => say('Give me my brief.', { brief: true })} disabled={busy} title="What is due soon and what changed lately in your connected sources">
+              Brief me
+            </button>
+          </div>
+        </header>
+      )}
       {!chat && <Nudges active={active} onFresh={() => void load()} onRead={(n) => n.messageId && void reveal(n.messageId)} onAsk={(n) => void say(n.kind === 'notice' ? `You noticed: “${n.title}”. Tell me more and what you would do.` : `What should I know about “${n.title.replace(/^(?:Overdue|Due soon): /, '').replace(/ starts at .*$/, '')}”?`)} busy={busy} />}
       <div
         className="thread"
@@ -972,31 +991,23 @@ export function Stream({
             {freshNote && <span className="hint">Your next message starts a new thread; I still remember what I know.</span>}
           </div>
         )}
+        <div className="composer-box">
         <textarea
           ref={inputRef}
           value={draft}
           onChange={(e) => setDraft(e.target.value)}
           onKeyDown={onKey}
-          placeholder={about ? 'Say something about that moment…' : scope ? `Ask about ${scope.name}…` : chat ? (chat.id ? 'Carry on this conversation…' : 'Start a new conversation…') : 'Talk into now…'}
+          placeholder={about ? 'Say something about that moment…' : scope ? `Ask about ${scope.name}…` : chat ? (chat.id ? 'Carry on this conversation…' : 'Start a new conversation…') : 'Tell me something, ask, or drop a file…'}
           rows={2}
           aria-label="Message"
           autoFocus
         />
         <div className="composer-row">
           <input ref={pickerRef} type="file" multiple hidden onChange={(e) => { if (e.target.files) void upload(e.target.files); e.target.value = ''; }} />
-          <button type="button" className="btn ghost sm" onClick={() => pickerRef.current?.click()} disabled={uploading > 0}>
-            Add file
+          <button type="button" className="icon-btn" onClick={() => pickerRef.current?.click()} disabled={uploading > 0} aria-label="Add a file" title="Add a file">
+            <Icon name="attach" />
           </button>
-          <button
-            type="button"
-            className={`chip${background ? ' on' : ''}`}
-            aria-pressed={background}
-            onClick={() => setBackground((on) => !on)}
-            title={'I work on it for a few minutes and notify you when it is done. Good for research, and for going through a lot of your own things.'}
-          >
-            In the background
-          </button>
-          <label className="inline">
+          <label className="pick">
             Model
             <select value={taskClass} onChange={(e) => setTaskClass(e.target.value as typeof taskClass)}>
               {CLASSES.map((c) => (
@@ -1007,7 +1018,7 @@ export function Stream({
             </select>
           </label>
           {webOn && (
-            <label className="inline" title="Auto: I use the web when the question needs it. A reply that uses the web never sees private memories and cannot propose actions.">
+            <label className="pick" title="Auto: I use the web when the question needs it. A reply that uses the web never sees private memories and cannot propose actions.">
               Web
               <select value={webChoice} onChange={(e) => setWebChoice(e.target.value as typeof webChoice)}>
                 <option value="auto">Auto</option>
@@ -1016,30 +1027,30 @@ export function Stream({
               </select>
             </label>
           )}
+          <button
+            type="button"
+            className={`pick toggle${background ? ' on' : ''}`}
+            aria-pressed={background}
+            onClick={() => setBackground((on) => !on)}
+            title={'I work on it for a few minutes and notify you when it is done. Good for research, and for going through a lot of your own things.'}
+          >
+            In the background
+          </button>
           {voice.available && voice.hasVoice && (
-            <label className="inline" title="I read each reply aloud while I write it. Each spoken reply is sent to the speech service and costs a little.">
+            <label className="pick check" title="I read each reply aloud while I write it. Each spoken reply is sent to the speech service and costs a little.">
               <input type="checkbox" checked={speakOn} onChange={(e) => chooseSpeak(e.target.checked)} />
               Speak replies
             </label>
           )}
           {voice.speaking && !presenceOpen && (
-            <button type="button" className="btn ghost sm" onClick={() => { aloud.current = null; voice.stopPlaying(); }}>
+            <button type="button" className="pick toggle" onClick={() => { aloud.current = null; voice.stopPlaying(); }}>
               Stop speaking
             </button>
           )}
-          {!chat && rows.some((r) => r.kind === 'message') && !freshNote && (
-            <button type="button" className="btn ghost sm" onClick={startFresh} disabled={busy}>
-              New thread
-            </button>
-          )}
-          {!chat && (
-            <button type="button" className="btn ghost sm" onClick={() => say('Give me my brief.', { brief: true })} disabled={busy} title="What is due soon and what changed lately in your connected sources">
-              Brief me
-            </button>
-          )}
-          <button className="btn" disabled={busy || uploading > 0 || !draft.trim()}>
-            {busy ? 'Thinking…' : 'Send'}
+          <button className="btn send" disabled={busy || uploading > 0 || !draft.trim()} aria-label={busy ? 'Thinking' : 'Send'} title={busy ? 'Thinking…' : 'Send'}>
+            {busy ? <span className="typing">…</span> : <Icon name="send" />}
           </button>
+        </div>
         </div>
       </form>
 

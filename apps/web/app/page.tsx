@@ -67,9 +67,23 @@ export default function Page() {
   if (view.kind === 'home') return <Home user={view.user} onSignOut={() => void signOut()} />;
 
   return (
-    <main className="shell">
-      <div className="orb" aria-hidden />
-      <div className="mark">Nefertiti</div>
+    <main className="auth">
+      <section className="auth-brand" aria-label="Nefertiti">
+        <div className="side-brand">
+          <span className="orb small" aria-hidden />
+          <span className="mark">Nefertiti</span>
+        </div>
+        <div className="auth-pitch">
+          <div className="orb" aria-hidden />
+          <p className="auth-line">Your own assistant, on your own server.</p>
+          <p className="lede">Your profile, memory, files and history live in your database. Nothing is stored with a third party.</p>
+        </div>
+        <p className="hint">
+          <span className={`dot ${view.kind === 'unreachable' ? 'bad' : view.kind === 'loading' ? '' : 'ok'}`} />
+          {view.kind === 'unreachable' ? 'Server not reachable' : view.kind === 'loading' ? 'Looking for the server…' : 'Server reachable'}
+        </p>
+      </section>
+      <section className="auth-form">
 
       {view.kind === 'loading' && <p className="lede">One moment…</p>}
 
@@ -128,10 +142,12 @@ export default function Page() {
             <button className="btn" disabled={busy}>
               {busy ? 'Signing in…' : 'Sign in'}
             </button>
+            <p className="hint">Forgot it? Set a new one with the server&apos;s set-password command. There is no email recovery, by design.</p>
           </form>
         </>
       )}
 
+      </section>
     </main>
   );
 }

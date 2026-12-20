@@ -1,6 +1,7 @@
 'use client';
 
 import type { Conversation } from '@ai-assist/core';
+import { Icon } from './icons';
 
 /** What the main pane is showing: the whole day, one conversation, or a new one not yet started. */
 export type Chat = { kind: 'today' } | { kind: 'chat'; key: string; id: string | null; title: string };
@@ -17,24 +18,20 @@ function bucket(updatedAt: string, now: Date): string {
   return 'Older';
 }
 
-/** The conversations down the side: start a new one, go back to an old one, or return to the day as a whole. */
+/** The conversations in the side menu: start a new one, go back to an old one, or return to the day as a whole. */
 export function Chats({
   list,
   current,
-  open,
   locked,
-  onToggle,
   onToday,
   onNew,
   onPick,
 }: {
   list: Conversation[];
-  current: Chat;
-  /** False when folded down to a narrow strip. */
-  open: boolean;
+  /** What the Stream is showing, or null while another lens is open. */
+  current: Chat | null;
   /** True while a reply is being written: switching away would cut it off. */
   locked: boolean;
-  onToggle: () => void;
   onToday: () => void;
   onNew: () => void;
   onPick: (c: Conversation) => void;
@@ -47,43 +44,27 @@ export function Chats({
     if (last?.title === title) last.items.push(c);
     else groups.push({ title, items: [c] });
   }
-  const currentId = current.kind === 'chat' ? current.id : null;
-
-  if (!open) {
-    return (
-      <aside className="chats folded" aria-label="Conversations">
-        <button className="chats-icon" onClick={onToggle} aria-label="Show conversations" title="Show conversations">
-          ☰
-        </button>
-        <button className="chats-icon gold" onClick={onNew} disabled={locked} aria-label="New chat" title="New chat">
-          ＋
-        </button>
-      </aside>
-    );
-  }
+  const currentId = current?.kind === 'chat' ? current.id : null;
 
   return (
-    <aside className="chats" aria-label="Conversations">
+    <section className="chats" aria-label="Conversations">
       <div className="chats-top">
-        <button className="chip gold" onClick={onNew} disabled={locked} title={locked ? 'Wait for the reply to finish' : 'Start a new conversation'}>
-          ＋ New chat
-        </button>
-        <button className="chats-icon" onClick={onToggle} aria-label="Hide conversations" title="Hide conversations">
-          ⟨
+        <h2>Conversations</h2>
+        <button className="icon-btn" onClick={onNew} disabled={locked} aria-label="New conversation" title={locked ? 'Wait for the reply to finish' : 'Start a new conversation'}>
+          <Icon name="plus" />
         </button>
       </div>
-      <button className={`chats-row today${current.kind === 'today' ? ' on' : ''}`} onClick={onToday} disabled={locked} aria-current={current.kind === 'today' ? 'page' : undefined}>
+      <button className={`chats-row today${current?.kind === 'today' ? ' on' : ''}`} onClick={onToday} disabled={locked} aria-current={current?.kind === 'today' ? 'page' : undefined}>
         <b>Today</b>
         <span>Everything, in order</span>
       </button>
       <div className="chats-list">
-        {current.kind === 'chat' && current.id === null && (
+        {current?.kind === 'chat' && current.id === null && (
           <div className="chats-row on" aria-current="page">
-            <b>New chat</b>
-            <span>Not started yet</span>
+            New chat
           </div>
         )}
-        {list.length === 0 && <p className="hint pad">No conversations yet. Start one with New chat, or just talk into Today.</p>}
+        {list.length === 0 && <p className="hint pad">No conversations yet. Start one with +, or just talk into Today.</p>}
         {groups.map((g) => (
           <div key={g.title}>
             <h3>{g.title}</h3>
@@ -95,6 +76,6 @@ export function Chats({
           </div>
         ))}
       </div>
-    </aside>
+    </section>
   );
 }
