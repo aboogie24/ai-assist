@@ -3,7 +3,7 @@ import type React from 'react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Animated, Keyboard, Linking, PanResponder, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useEdges } from './layout';
-import { c, serif } from './screens';
+import { c } from './screens';
 
 // The map is laid out on a fixed canvas, taller than wide for a phone, then moved and scaled with the fingers.
 const W = 560;
@@ -123,6 +123,8 @@ export function Atlas({
   // "Now" is taken when the map arrives, so the picture does not change under the finger.
   const now = useMemo(() => new Date(), [data]);
   const visible = useMemo(() => new Set((map?.nodes ?? []).filter((n) => n.me || n.id === picked || (show.has(n.kind) && atlasWithin(n, since, now))).map((n) => n.id)), [map, show, picked, since, now]);
+  /** What came up most recently, to open without finding it on the map. */
+  const lately = useMemo(() => sortAtlas((data?.nodes ?? []).filter((n) => !n.me && show.has(n.kind) && !atlasQuiet(n, now)), 'recent').slice(0, 6), [data, show, now]);
   const listed = useMemo(() => sortAtlas((data?.nodes ?? []).filter((n) => show.has(n.kind) && atlasWithin(n, since, now)), order), [data, show, since, now, order]);
   const near = useMemo(() => {
     const out = new Set<string>();
@@ -450,6 +452,20 @@ export function Atlas({
         <Text style={s.error} accessibilityRole="alert">
           {error}
         </Text>
+      ) : null}
+
+      {lately.length > 0 && picked === null && !query.trim() && !listing && !showDupes ? (
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} style={s.kinds} contentContainerStyle={s.latelyBody} keyboardShouldPersistTaps="handled" accessibilityLabel="Came up lately">
+          <Text style={s.latelyTitle}>Lately</Text>
+          {lately.map((n) => (
+            <Pressable key={n.id} style={s.latelyChip} onPress={() => open(n.id)} accessibilityRole="button" accessibilityLabel={`${n.name}, ${LABEL[n.kind]}`}>
+              <View style={[s.foundDot, { backgroundColor: TONE[n.kind] }]} />
+              <Text style={s.chipText} numberOfLines={1}>
+                {n.name}
+              </Text>
+            </Pressable>
+          ))}
+        </ScrollView>
       ) : null}
 
       <View ref={frame} style={s.frame} onLayout={onFrame} {...pan.panHandlers}>
@@ -826,8 +842,11 @@ const s = StyleSheet.create({
   screen: { flex: 1, backgroundColor: c.bg },
   dim: { opacity: 0.5 },
   bar: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 14, paddingBottom: 10, borderBottomColor: c.line, borderBottomWidth: 1 },
-  barTitle: { color: c.text, fontFamily: serif, fontSize: 20, flex: 1 },
+  barTitle: { color: c.text, fontSize: 20, fontWeight: '600', flex: 1 },
   kinds: { flexGrow: 0 },
+  latelyBody: { gap: 8, paddingHorizontal: 14, paddingBottom: 10, alignItems: 'center' },
+  latelyTitle: { color: c.muted, fontSize: 11, fontWeight: '600', letterSpacing: 0.9, textTransform: 'uppercase' },
+  latelyChip: { flexDirection: 'row', alignItems: 'center', gap: 8, maxWidth: 200, minHeight: 40, backgroundColor: c.panel, borderColor: c.line, borderWidth: 1, borderRadius: 10, paddingHorizontal: 12 },
   kindsBody: { gap: 8, paddingHorizontal: 14, paddingVertical: 10 },
   chip: { borderColor: c.line, borderWidth: 1, borderRadius: 999, paddingVertical: 7, paddingHorizontal: 13 },
   chipText: { color: c.text, fontSize: 13 },
@@ -851,7 +870,7 @@ const s = StyleSheet.create({
   sheet: { position: 'absolute', left: 0, right: 0, bottom: 0, maxHeight: '48%', backgroundColor: c.panel, borderTopColor: c.line, borderTopWidth: 1, borderTopLeftRadius: 18, borderTopRightRadius: 18 },
   sheetBody: { padding: 16, paddingBottom: 34, gap: 9 },
   sheetHead: { flexDirection: 'row', alignItems: 'center', gap: 10 },
-  name: { flex: 1, color: c.text, fontFamily: serif, fontSize: 22, paddingVertical: 2 },
+  name: { flex: 1, color: c.text, fontSize: 20, fontWeight: '600', paddingVertical: 2 },
   close: { borderColor: c.line, borderWidth: 1, borderRadius: 999, width: 34, height: 34, alignItems: 'center', justifyContent: 'center' },
   row: { flexDirection: 'row', flexWrap: 'wrap', gap: 7 },
   h2: { color: c.muted, fontSize: 11, letterSpacing: 1, textTransform: 'uppercase', marginTop: 8 },

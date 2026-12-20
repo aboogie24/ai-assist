@@ -226,9 +226,9 @@ struct NefDay {
 }
 
 extension Color {
-  static let nefBg = Color(red: 0.047, green: 0.035, blue: 0.075)
+  static let nefBg = Color(red: 0.055, green: 0.043, blue: 0.078)
   static let nefGold = Color(red: 0.859, green: 0.663, blue: 0.290)
-  static let nefClay = Color(red: 0.824, green: 0.392, blue: 0.290)
-  static let nefMuted = Color(red: 0.627, green: 0.576, blue: 0.678)
+  static let nefClay = Color(red: 0.878, green: 0.478, blue: 0.373)
+  static let nefMuted = Color(red: 0.655, green: 0.608, blue: 0.702)
   static let nefText = Color(red: 0.945, green: 0.914, blue: 0.867)
 }

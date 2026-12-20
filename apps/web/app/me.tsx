@@ -24,16 +24,17 @@ const VOICE_LABELS = ['gender', 'age', 'accent', 'descriptive', 'use_case'];
 
 /** The page is split into sections, one shown at a time, so each stays short. */
 const TABS = [
-  { id: 'memory', label: 'Memory' },
-  { id: 'her', label: 'Nefertiti' },
-  { id: 'skills', label: 'Skills' },
-  { id: 'models', label: 'Models' },
-  { id: 'connections', label: 'Connections' },
-  { id: 'voice', label: 'Voice' },
-  { id: 'proactive', label: 'On her own' },
-  { id: 'activity', label: 'Activity' },
-  { id: 'data', label: 'Backups & data' },
+  { id: 'memory', label: 'Memory', group: 'You' },
+  { id: 'activity', label: 'Activity', group: 'You' },
+  { id: 'data', label: 'Backups & data', group: 'You' },
+  { id: 'her', label: 'Persona', group: 'Nefertiti' },
+  { id: 'voice', label: 'Voice', group: 'Nefertiti' },
+  { id: 'proactive', label: 'On her own', group: 'Nefertiti' },
+  { id: 'skills', label: 'Skills', group: 'Nefertiti' },
+  { id: 'models', label: 'Models', group: 'Setup' },
+  { id: 'connections', label: 'Connections', group: 'Setup' },
 ] as const;
+const GROUPS = ['You', 'Nefertiti', 'Setup'] as const;
 type Tab = (typeof TABS)[number]['id'];
 const TAB_KEY = 'nef_me_tab';
 /** How many ledger rows are shown before "Show all". */
@@ -202,17 +203,25 @@ export function Me({ user, version, active, onChanged }: { user: User; version: 
 
   return (
     <section className="me">
-      <header className="me-head">
-        <h1>Me</h1>
-        <p className="hint">Everything I know about you, {user.name}, and how I am set up.</p>
-      </header>
       <nav className="subtabs" aria-label="Sections of Me">
-        {TABS.map((t) => (
-          <button key={t.id} className={tab === t.id ? 'on' : ''} aria-current={tab === t.id ? 'page' : undefined} onClick={() => choose(t.id)}>
-            {t.label}
-          </button>
+        {GROUPS.map((g) => (
+          <div key={g} className="subtabs-group" role="group" aria-label={g}>
+            <span className="subtabs-title" aria-hidden>
+              {g}
+            </span>
+            {TABS.filter((t) => t.group === g).map((t) => (
+              <button key={t.id} className={tab === t.id ? 'on' : ''} aria-current={tab === t.id ? 'page' : undefined} onClick={() => choose(t.id)}>
+                {t.label}
+              </button>
+            ))}
+          </div>
         ))}
       </nav>
+      <div className="me-body">
+      <header className="me-head">
+        <h1>{TABS.find((t) => t.id === tab)?.label ?? 'Me'}</h1>
+        <p className="hint">Everything I know about you, {user.name}, and how I am set up.</p>
+      </header>
 
       {usage && usage.provider === null && (
         <p className="banner">No model is connected yet. Add ANTHROPIC_API_KEY to .env and restart the server; until then I can keep memories you type here but cannot reply.</p>
@@ -387,18 +396,28 @@ export function Me({ user, version, active, onChanged }: { user: User; version: 
       )}
 
       {shown.length === 0 && <p className="hint pad">{facts.length === 0 ? 'Nothing yet. Tell me things in Talk, or add one above.' : 'Nothing matches.'}</p>}
+      {shown.length > 0 && (
+        <div className="facts-head" aria-hidden>
+          <span>Memory</span>
+          <span>About</span>
+          <span>Source</span>
+          <span>Added</span>
+        </div>
+      )}
       <ul className="facts">
         {shown.map((fact) => {
           const open = openId === fact.id;
           const other: Sensitivity = fact.sensitivity === 'private' ? 'normal' : 'private';
           return (
-            <li key={fact.id} className="fact">
+            <li key={fact.id} className={`fact${open ? ' open' : ''}`}>
               <button className="frow" onClick={() => setOpenId(open ? null : fact.id)} aria-expanded={open}>
-                <span className="hint">{fact.subject} · </span>
-                {fact.text} <span className={`tag ${fact.sensitivity}`}>{fact.sensitivity}</span>
-                <div className="src">
-                  {SOURCE[fact.source] ?? fact.source} · {when(fact.createdAt)}
-                </div>
+                <span className="f-text">
+                  {fact.text}
+                  {fact.sensitivity === 'private' && <span className="tag private">private</span>}
+                </span>
+                <span className="f-about">{fact.subject}</span>
+                <span className="f-src">{SOURCE[fact.source] ?? fact.source}</span>
+                <span className="f-when">{when(fact.createdAt)}</span>
               </button>
               {open && (
                 <form className="editor" onSubmit={(e) => save(e, fact)}>
@@ -521,6 +540,7 @@ export function Me({ user, version, active, onChanged }: { user: User; version: 
       </div>
         </>
       )}
+      </div>
     </section>
   );
 }

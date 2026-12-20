@@ -335,9 +335,12 @@ export function Atlas({ active, onTalk, onAsk, onReview }: { active: boolean; on
       <div className="atlas-head">
         <div>
           <h1>Atlas</h1>
-          <p className="hint">
-            The people, projects and topics in what you have told me and what I can read. The map is drawn on your server; private notes and mail are linked here without being sent anywhere. Drag a circle to move it; it stays where you put it. What has not come up in three months is drawn faded.
-          </p>
+<details className="atlas-about">
+            <summary>About this map</summary>
+            <p className="hint">
+              The people, projects and topics in what you have told me and what I can read. The map is drawn on your server; private notes and mail are linked here without being sent anywhere. Drag a circle to move it; it stays where you put it. What has not come up in three months is drawn faded.
+            </p>
+          </details>
         </div>
         <div className="chips">
           <div className="atlas-search">

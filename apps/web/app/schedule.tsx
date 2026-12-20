@@ -21,6 +21,10 @@ const NARROW = 640;
 
 /** What is on the string: the owner's connected items, and the dated tasks from her own list. */
 type Kind = ScheduleItem['kind'] | 'task';
+/** Where the chosen view is remembered. */
+const VIEW_KEY = 'nef_sched_view';
+/** How many weeks ahead the columns can go: as far as the items that are loaded. */
+const WEEKS = 6;
 type Entry = { id: string; t: number; end: number | null; timed: boolean; kind: Kind; title: string; source: string; place: string; note: string; done: boolean; url: string | null; hidden: boolean };
 type Cal = { midnight: Date; nowD: number; wd0: number };
 type View = { w: number; h: number; head: number; sel: string | null; list: Entry[]; cal: Cal };
@@ -221,6 +225,25 @@ export function Schedule({ active, onAsk }: { active: boolean; /** Put words in 
   const [panel, setPanel] = useState(false);
   const [editing, setEditing] = useState<Task | 'new' | null>(null);
   const [head, setHead] = useState(0);
+  // The same items two ways: the string of days, or one week as seven columns.
+  const [mode, setMode] = useState<'string' | 'week'>('string');
+  // Which week the columns show, counted from this one.
+  const [week, setWeek] = useState(0);
+  useEffect(() => {
+    try {
+      if (window.localStorage.getItem(VIEW_KEY) === 'week') setMode('week');
+    } catch {
+      // No storage: the string, as before.
+    }
+  }, []);
+  const chooseMode = (next: 'string' | 'week') => {
+    setMode(next);
+    try {
+      window.localStorage.setItem(VIEW_KEY, next);
+    } catch {
+      // Not remembered, and that is all.
+    }
+  };
   const [size, setSize] = useState({ w: 0, h: 0 });
   const svgRef = useRef<SVGSVGElement>(null);
   const target = useRef(0);
@@ -383,12 +406,38 @@ export function Schedule({ active, onAsk }: { active: boolean; /** Put words in 
         <button type="button" className={`chip${panel ? ' lit' : ''}`} aria-pressed={panel} onClick={() => setPanel((v) => !v)}>
           Tasks{tasks?.length ? ` ${tasks.length}` : ''}
         </button>
-        {cal && (
+        <span className="seg" role="group" aria-label="How the schedule is drawn">
+          <button type="button" className={mode === 'string' ? 'on' : ''} aria-pressed={mode === 'string'} onClick={() => chooseMode('string')}>
+            String
+          </button>
+          <button type="button" className={mode === 'week' ? 'on' : ''} aria-pressed={mode === 'week'} onClick={() => chooseMode('week')}>
+            Week
+          </button>
+        </span>
+        {cal && mode === 'week' && (
+          <span className="sched-readout sched-weeknav">
+            <button type="button" className="chip" disabled={week <= 0} onClick={() => setWeek((w) => w - 1)} aria-label="Previous week">
+              ‹
+            </button>
+            <b>
+              {dayDate(cal, week * 7 - cal.wd0).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })} – {dayDate(cal, week * 7 - cal.wd0 + 6).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}
+            </b>
+            <button type="button" className="chip" disabled={week >= WEEKS - 1} onClick={() => setWeek((w) => w + 1)} aria-label="Next week">
+              ›
+            </button>
+            {week !== 0 && (
+              <button type="button" className="chip gold" onClick={() => setWeek(0)}>
+                This week
+              </button>
+            )}
+          </span>
+        )}
+        {cal && mode === 'string' && (
           <span className="sched-readout">
             Looking at <b>{fmtDay(cal, head)}</b> · {away ? rel(cal, head) : 'now'}
           </span>
         )}
-        {cal && away && (
+        {cal && away && mode === 'string' && (
           <button type="button" className="chip gold" onClick={() => go(cal.nowD)}>
             Back to now
           </button>
@@ -396,7 +445,33 @@ export function Schedule({ active, onAsk }: { active: boolean; /** Put words in 
       </div>
       <div className="sched-stage">
        <div className="sched-draw">
-        <svg ref={svgRef} className="sched-svg" role="img" aria-label="Your schedule, drawn as a string of days. The same items are listed after it." onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={() => (drag.current = null)} />
+        {cal && mode === 'week' && (
+          <div className="sched-week">
+            {Array.from({ length: 7 }, (_, i) => week * 7 - cal.wd0 + i).map((k) => {
+              const today = k === 0;
+              const items = list.filter((e) => Math.floor(e.t) === k);
+              return (
+                <section key={k} className={`sched-day${today ? ' today' : ''}${k < 0 ? ' past' : ''}`}>
+                  <h3>
+                    {dayDate(cal, k).toLocaleDateString(undefined, { weekday: 'short', day: 'numeric' })}
+                    {today && ' · Today'}
+                  </h3>
+                  {items.length === 0 && <p className="hint">Nothing planned</p>}
+                  {items.map((e) => (
+                    <button key={e.id} type="button" className={`sched-item${sel === e.id ? ' on' : ''}${e.done ? ' done' : ''}`} aria-pressed={sel === e.id} onClick={() => setSel(sel === e.id ? null : e.id)}>
+                      <span className="tm">
+                        <i style={{ background: kindOf(e.kind)[1] }} />
+                        {fmtTime(cal, e)}
+                      </span>
+                      <span>{e.title}</span>
+                    </button>
+                  ))}
+                </section>
+              );
+            })}
+          </div>
+        )}
+        <svg style={mode !== 'string' ? { display: 'none' } : undefined} ref={svgRef} className="sched-svg" role="img" aria-label="Your schedule, drawn as a string of days. The same items are listed after it." onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={() => (drag.current = null)} />
         {error && (
           <div className="sched-note">
             <p className="error" role="alert">{error}</p>
@@ -408,7 +483,7 @@ export function Schedule({ active, onAsk }: { active: boolean; /** Put words in 
         {!error && raw === null && <p className="sched-note hint">Reading your calendar and cards…</p>}
         {!error && raw !== null && all.length === 0 && <p className="sched-note hint">Nothing with a date in the next six weeks. Add a task with a day, or connect a calendar or Trello under Me → Connections, and it will appear here.</p>}
         {/* The same items as plain buttons, for a screen reader or the Tab key. */}
-        {cal && (
+        {cal && mode === 'string' && (
           <ol className="sched-list">
             {list.filter((e) => e.t >= head - 0.5 && e.t < head + 14).map((e) => (
               <li key={e.id}>

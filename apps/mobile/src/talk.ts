@@ -101,6 +101,7 @@ const errorText = (err: unknown) => (err instanceof Error ? err.message : 'Somet
 /** The timeline and the conversation, shared by the Presence and Stream screens. */
 export function useTalk(api: Client) {
   const [rows, setRows] = useState<Row[]>([]);
+  const freshRef = useRef(false);
   const [hasMore, setHasMore] = useState(false);
   const [loaded, setLoaded] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -118,7 +119,8 @@ export function useTalk(api: Client) {
       setRows(next);
       setHasMore(page.hasMore);
       const last = [...next].reverse().find((r): r is MessageRow => r.kind === 'message');
-      conv.current = last && Date.now() - new Date(last.at).getTime() < CONTINUE_WITHIN_MS ? last.conversationId : null;
+      // A new thread that was asked for and not yet started stays new when the day is read again.
+      if (!freshRef.current) conv.current = last && Date.now() - new Date(last.at).getTime() < CONTINUE_WITHIN_MS ? last.conversationId : null;
       setError(null);
     } catch (err) {
       setError(errorText(err));
@@ -174,17 +176,27 @@ export function useTalk(api: Client) {
 
   /** Says something into now. Returns the key of the reply row, or null if nothing was sent. */
   const say = useCallback(
-    (raw: string, options: { review?: boolean; speak?: boolean; web?: boolean; entity?: { id: string; name: string } } = {}): string | null => {
+    (raw: string, options: { review?: boolean; brief?: boolean; speak?: boolean; web?: boolean; entity?: { id: string; name: string } } = {}): string | null => {
       const text = raw.trim();
       if (!text || busy) return null;
       const mine = blank('user', text);
       const reply = blank('assistant');
       setRows((all) => [...all, mine, reply]);
-      void run({ conversationId: conv.current ?? undefined, text, timezone: deviceZone(), review: options.review || undefined, speak: options.speak || undefined, web: options.web || undefined, entityId: options.review ? undefined : (options.entity ?? scope)?.id }, reply.key, mine.key);
+      void run({ conversationId: conv.current ?? undefined, text, timezone: deviceZone(), review: options.review || undefined, brief: options.brief || undefined, speak: options.speak || undefined, web: options.brief ? undefined : options.web || undefined, entityId: options.review || options.brief ? undefined : (options.entity ?? scope)?.id }, reply.key, mine.key);
+      freshRef.current = false;
+      setFresh(false);
       return reply.key;
     },
     [busy, run, scope],
   );
+
+  /** The next thing said starts a conversation of its own instead of carrying on the last one. */
+  const [fresh, setFresh] = useState(false);
+  const newThread = useCallback(() => {
+    conv.current = null;
+    freshRef.current = true;
+    setFresh(true);
+  }, []);
 
   /** Regenerates a reply with the private memories it held back. Returns the new reply's key. */
   const allowPrivate = useCallback(
@@ -360,6 +372,6 @@ export function useTalk(api: Client) {
     [busy, run],
   );
 
-  return { rows, hasMore, loaded, busy, error, webOk, scope, setScope, say, sendOff, errandAct, answerNow, searchWeb, saveRoutine, repeatErrand, allowPrivate, allowTopic, decide, askAgain, loadEarlier, reload: load };
+  return { rows, hasMore, loaded, busy, error, webOk, scope, setScope, say, fresh, newThread, sendOff, errandAct, answerNow, searchWeb, saveRoutine, repeatErrand, allowPrivate, allowTopic, decide, askAgain, loadEarlier, reload: load };
 }
 export type Talk = ReturnType<typeof useTalk>;

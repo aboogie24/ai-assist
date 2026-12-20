@@ -2,7 +2,7 @@ import { ApiError, ROUTINE_LIMITS, routineKind, routineWhen, type Allowance, typ
 import { useEffect, useState } from 'react';
 import { Alert, KeyboardAvoidingView, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useEdges } from './layout';
-import { c, serif, WhenPicker, type When } from './screens';
+import { c, WhenPicker, type When } from './screens';
 
 // Routines on the phone: see them, pause them, run one now, change when it runs, delete it, and add a new one.
 // She can also be asked for one in the conversation, and a finished errand can be repeated from its card.
@@ -188,9 +188,9 @@ const text = (err: unknown) => (err instanceof ApiError ? err.message : err inst
 const s = StyleSheet.create({
   screen: { flex: 1, backgroundColor: c.bg },
   bar: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 16, paddingBottom: 10, borderBottomColor: c.line, borderBottomWidth: StyleSheet.hairlineWidth },
-  title: { color: c.text, fontSize: 20, fontFamily: serif },
+  title: { color: c.text, fontSize: 20, fontWeight: '600' },
   body: { padding: 16, gap: 12, paddingBottom: 48 },
-  head: { color: c.text, fontSize: 17, fontFamily: serif, marginTop: 6 },
+  head: { color: c.text, fontSize: 16, fontWeight: '600', marginTop: 6 },
   hint: { color: c.muted, fontSize: 13, lineHeight: 19 },
   error: { color: c.clay, fontSize: 13, lineHeight: 19 },
   card: { backgroundColor: c.panel, borderColor: c.line, borderWidth: 1, borderRadius: 14, padding: 12, gap: 8 },

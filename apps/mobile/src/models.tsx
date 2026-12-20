@@ -2,7 +2,7 @@ import { ApiError, MODEL_KINDS, modelLabel, modelPrice, modelVendor, type Client
 import { useEffect, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { COLUMN, Over, useEdges } from './layout';
-import { c, serif } from './screens';
+import { c } from './screens';
 
 // Models on the phone: the usual model for each class of message and the exceptions for a kind of work, the same
 // choices as Me → Models on the web. A model is picked from a sheet that slides up, grouped by whose model it is.
@@ -214,9 +214,9 @@ const text = (err: unknown) => (err instanceof ApiError ? err.message : err inst
 const s = StyleSheet.create({
   screen: { flex: 1, backgroundColor: c.bg },
   bar: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 16, paddingBottom: 10, borderBottomColor: c.line, borderBottomWidth: StyleSheet.hairlineWidth },
-  title: { color: c.text, fontSize: 20, fontFamily: serif },
+  title: { color: c.text, fontSize: 20, fontWeight: '600' },
   body: { padding: 16, gap: 12, width: '100%', maxWidth: COLUMN, alignSelf: 'center' },
-  head: { color: c.text, fontSize: 17, fontFamily: serif, flexShrink: 1 },
+  head: { color: c.text, fontSize: 16, fontWeight: '600', flexShrink: 1 },
   hint: { color: c.muted, fontSize: 13, lineHeight: 19 },
   label: { color: c.muted, fontSize: 12 },
   error: { color: c.clay, fontSize: 13, lineHeight: 19 },

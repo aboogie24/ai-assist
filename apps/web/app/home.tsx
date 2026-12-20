@@ -6,16 +6,35 @@ import { api } from './api';
 import { Atlas } from './atlas';
 import { BoardLens } from './board';
 import { Chats, type Chat } from './chats';
+import { Icon, type IconName } from './icons';
 import { Me } from './me';
 import { Schedule } from './schedule';
 import { Stream } from './stream';
+import { TodayRail } from './today-rail';
+
+type Lens = 'stream' | 'atlas' | 'schedule' | 'board' | 'me';
+const LENSES: { id: Lens; label: string; icon: IconName }[] = [
+  { id: 'stream', label: 'Stream', icon: 'stream' },
+  { id: 'atlas', label: 'Atlas', icon: 'atlas' },
+  { id: 'schedule', label: 'Schedule', icon: 'schedule' },
+  { id: 'board', label: 'Board', icon: 'board' },
+  { id: 'me', label: 'Me', icon: 'me' },
+];
+/** Below this width the side menu is a drawer and the lenses sit in a bar along the bottom. */
+const NARROW = '(max-width: 899px)';
 
 export function Home({ user, onSignOut }: { user: User; onSignOut: () => void }) {
-  const [lens, setLens] = useState<'stream' | 'atlas' | 'schedule' | 'board' | 'me'>('stream');
+  const [lens, setLens] = useState<Lens>('stream');
   // The conversations down the side of the Stream, and which one the main pane is showing.
   const [chats, setChats] = useState<Conversation[]>([]);
   const [chat, setChat] = useState<Chat>({ kind: 'today' });
-  const [chatsOpen, setChatsOpen] = useState(true);
+  // The side menu as a drawer, on a narrow screen.
+  const [menuOpen, setMenuOpen] = useState(false);
+  // This month's spend against the cap, shown at the foot of the side menu.
+  const [spend, setSpend] = useState<{ spent: number; budget: number } | null>(null);
+  const loadSpend = useCallback(() => {
+    api.usage().then((u) => setSpend(u.budgetUsd > 0 ? { spent: u.monthSpendUsd, budget: u.budgetUsd } : null), () => {});
+  }, []);
   const [replying, setReplying] = useState(false);
   const newChats = useRef(0);
   // Goes up when something is said in one conversation, so the whole-day view catches up when you return to it.
@@ -25,13 +44,32 @@ export function Home({ user, onSignOut }: { user: User; onSignOut: () => void })
   }, []);
   useEffect(() => {
     loadChats();
-    // On a narrow screen the list starts folded away, so the conversation has the room.
-    if (window.matchMedia('(max-width: 760px)').matches) setChatsOpen(false);
-  }, [loadChats]);
-  /** On a narrow screen the list lies over the conversation, so choosing something puts it away. */
-  const tuckAway = () => {
-    if (window.matchMedia('(max-width: 760px)').matches) setChatsOpen(false);
+    loadSpend();
+  }, [loadChats, loadSpend]);
+  /** On a narrow screen the menu lies over the page, so choosing something puts it away. */
+  const tuckAway = () => setMenuOpen(false);
+  const go = (to: Lens) => {
+    setLens(to);
+    tuckAway();
   };
+  // Escape closes the drawer.
+  useEffect(() => {
+    if (!menuOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setMenuOpen(false);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [menuOpen]);
+  // Widening the window past the drawer's width leaves no drawer to be open.
+  useEffect(() => {
+    const mq = window.matchMedia(NARROW);
+    const onChange = () => {
+      if (!mq.matches) setMenuOpen(false);
+    };
+    mq.addEventListener('change', onChange);
+    return () => mq.removeEventListener('change', onChange);
+  }, []);
   const toToday = useCallback(() => setChat({ kind: 'today' }), []);
   // What the Stream's next messages are about, chosen on the Atlas.
   const [scope, setScope] = useState<{ id: string; name: string } | null>(null);
@@ -92,57 +130,95 @@ export function Home({ user, onSignOut }: { user: User; onSignOut: () => void })
     return () => window.removeEventListener('keydown', onKey);
   }, []);
 
+  const pct = spend ? Math.min(100, (spend.spent / spend.budget) * 100) : 0;
+  const here = LENSES.find((l) => l.id === lens)!;
+
   return (
     <div className="app">
-      <header className="bar">
-        <button className="orb small orb-btn" onClick={() => setPresence(true)} aria-label="Ask Nefertiti" title="Ask Nefertiti (⌘K)" />
-        <span className="mark">Nefertiti</span>
-        <button className="kbd" onClick={() => setPresence(true)}>
-          Ask <kbd>⌘K</kbd>
+      <aside className={`side${menuOpen ? ' open' : ''}`} aria-label="Menu">
+        <div className="side-brand">
+          <span className="orb small" aria-hidden />
+          <span className="mark">Nefertiti</span>
+          <button className="icon-btn side-close" onClick={tuckAway} aria-label="Close menu">
+            <Icon name="close" />
+          </button>
+        </div>
+        <button
+          className="side-ask"
+          onClick={() => {
+            setPresence(true);
+            tuckAway();
+          }}
+        >
+          <span>Ask Nefertiti</span>
+          <kbd>⌘K</kbd>
         </button>
-        <nav className="tabs" aria-label="Lenses">
-          <button className={lens === 'stream' ? 'on' : ''} onClick={() => setLens('stream')}>
-            Stream
-          </button>
-          <button className={lens === 'atlas' ? 'on' : ''} onClick={() => setLens('atlas')}>
-            Atlas
-          </button>
-          <button className={lens === 'schedule' ? 'on' : ''} onClick={() => setLens('schedule')}>
-            Schedule
-          </button>
-          <button className={lens === 'board' ? 'on' : ''} onClick={() => setLens('board')}>
-            Board
-          </button>
-          <button className={lens === 'me' ? 'on' : ''} onClick={() => setLens('me')}>
-            Me
-          </button>
+        <nav className="side-nav" aria-label="Lenses">
+          {LENSES.filter((l) => l.id !== 'me').map((l) => (
+            <button key={l.id} className={`side-link${lens === l.id ? ' on' : ''}`} aria-current={lens === l.id ? 'page' : undefined} onClick={() => go(l.id)}>
+              <Icon name={l.icon} />
+              {l.label}
+            </button>
+          ))}
         </nav>
-        <button className="btn ghost sm" onClick={onSignOut}>
-          Sign out
-        </button>
-      </header>
-      {/* Both stay mounted so a reply keeps streaming while you look at Me. */}
-      <div className="pane with-chats" hidden={lens !== 'stream'}>
         <Chats
           list={chats}
-          current={chat}
-          open={chatsOpen}
+          current={lens === 'stream' ? chat : null}
           locked={replying}
-          onToggle={() => setChatsOpen((o) => !o)}
           onToday={() => {
             toToday();
-            tuckAway();
+            go('stream');
           }}
           onNew={() => {
             newChats.current += 1;
             setChat({ kind: 'chat', key: `new-${newChats.current}`, id: null, title: '' });
-            tuckAway();
+            go('stream');
           }}
           onPick={(c) => {
             setChat({ kind: 'chat', key: c.id, id: c.id, title: c.title });
-            tuckAway();
+            go('stream');
           }}
         />
+        <div className="side-foot">
+          {spend && (
+            <div className="side-spend" title="Model spend this month against your cap">
+              <div>
+                <span>Budget this month</span>
+                <span>
+                  ${spend.spent.toFixed(spend.spent < 10 ? 2 : 0)} of ${spend.budget.toFixed(0)}
+                </span>
+              </div>
+              <div className="meter" role="img" aria-label={`${Math.round(pct)}% of this month's budget spent`}>
+                <i style={{ width: `${pct}%` }} />
+              </div>
+            </div>
+          )}
+          <button className={`side-link${lens === 'me' ? ' on' : ''}`} aria-current={lens === 'me' ? 'page' : undefined} onClick={() => go('me')}>
+            <span className="avatar" aria-hidden>
+              {user.name.trim().charAt(0).toUpperCase() || '·'}
+            </span>
+            Me and settings
+          </button>
+          <button className="side-link quiet" onClick={onSignOut}>
+            <Icon name="out" />
+            Sign out
+          </button>
+        </div>
+      </aside>
+      {menuOpen && <button className="side-scrim" aria-label="Close menu" onClick={tuckAway} />}
+      <div className="main">
+        {/* On a narrow screen: the way into the menu, where you are, and the quick-ask bar. */}
+        <header className="topbar">
+          <button className="icon-btn" onClick={() => setMenuOpen(true)} aria-label="Open menu" aria-expanded={menuOpen}>
+            <Icon name="menu" />
+          </button>
+          <span className="topbar-title">{lens === 'stream' && chat.kind === 'chat' ? chat.title || 'New chat' : here.label}</span>
+          <button className="icon-btn" onClick={() => setPresence(true)} aria-label="Ask Nefertiti">
+            <Icon name="search" />
+          </button>
+        </header>
+      {/* Both stay mounted so a reply keeps streaming while you look at Me. */}
+      <div className="pane with-rail" hidden={lens !== 'stream'}>
         {/* The whole-day view stays mounted, so it keeps its place and its drafts while you look at one conversation. */}
         <div className="pane" hidden={chat.kind !== 'today'}>
           <Stream
@@ -159,7 +235,10 @@ export function Home({ user, onSignOut }: { user: User; onSignOut: () => void })
             compose={compose}
             show={show}
             refresh={saidElsewhere}
-            onActivity={loadChats}
+            onActivity={() => {
+              loadChats();
+              loadSpend();
+            }}
             onBusy={setReplying}
           />
         </div>
@@ -182,12 +261,14 @@ export function Home({ user, onSignOut }: { user: User; onSignOut: () => void })
               onChatStarted={(id) => setChat((now) => (now.kind === 'chat' && now.id === null ? { ...now, id } : now))}
               onActivity={() => {
                 loadChats();
+                loadSpend();
                 setSaidElsewhere((n) => n + 1);
               }}
               onBusy={setReplying}
             />
           </div>
         )}
+        {chat.kind === 'today' && <TodayRail active={lens === 'stream'} refresh={saidElsewhere + memoryVersion} onOpenSchedule={() => go('schedule')} />}
       </div>
       <div className="pane" hidden={lens !== 'atlas'}>
         <Atlas
@@ -225,6 +306,15 @@ export function Home({ user, onSignOut }: { user: User; onSignOut: () => void })
       </div>
       <div className="pane" hidden={lens !== 'me'}>
         <Me user={user} version={memoryVersion} active={lens === 'me'} onChanged={bump} />
+      </div>
+        <nav className="tabbar" aria-label="Lenses">
+          {LENSES.map((l) => (
+            <button key={l.id} className={lens === l.id ? 'on' : ''} aria-current={lens === l.id ? 'page' : undefined} onClick={() => go(l.id)}>
+              <Icon name={l.icon} />
+              {l.label}
+            </button>
+          ))}
+        </nav>
       </div>
     </div>
   );
