@@ -760,7 +760,14 @@ export function Stream({ talk, draft, beside = false }: { talk: Talk; draft: Dra
         <Text style={s.barTitle} numberOfLines={1}>
           Your day
         </Text>
+        <Pressable style={[s.barChip, talk.busy && s.dim]} disabled={talk.busy} onPress={() => void talk.say('Give me my brief.', { brief: true })} accessibilityRole="button" accessibilityHint="What is due soon and what changed lately in your connected sources">
+          <Text style={s.barChipText}>Brief me</Text>
+        </Pressable>
+        <Pressable style={[s.barChip, talk.fresh && s.ghostOn, talk.busy && s.dim]} disabled={talk.busy || talk.fresh} onPress={talk.newThread} accessibilityRole="button" accessibilityState={{ selected: talk.fresh }} accessibilityHint="The next thing you say starts a conversation of its own">
+          <Text style={[s.barChipText, talk.fresh && s.ghostOnText]}>New thread</Text>
+        </Pressable>
       </View>
+      {talk.fresh ? <Text style={s.fresh}>The next thing you say starts a new thread.</Text> : null}
       <FlatList
         ref={list}
         data={talk.rows}
@@ -924,6 +931,9 @@ const s = StyleSheet.create({
   bar: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 14, paddingBottom: 10, borderBottomColor: c.line, borderBottomWidth: 1 },
   barTitle: { color: c.text, fontSize: 20, fontWeight: '600', flex: 1 },
   ghost: { borderColor: c.line, borderWidth: 1, borderRadius: 999, paddingVertical: 6, paddingHorizontal: 12 },
+  barChip: { borderColor: c.line, borderWidth: 1, borderRadius: 10, minHeight: 40, paddingHorizontal: 12, alignItems: 'center', justifyContent: 'center' },
+  barChipText: { color: c.text, fontSize: 13 },
+  fresh: { color: c.muted, fontSize: 13, paddingHorizontal: 14, paddingTop: 8 },
   ghostText: { color: c.muted, fontSize: 13 },
   ghostOn: { backgroundColor: c.text, borderColor: c.text },
   clock: { backgroundColor: c.panel2, borderColor: c.line, borderWidth: 1, borderRadius: 10, paddingVertical: 6, paddingHorizontal: 10, color: c.text, fontSize: 15, minWidth: 68, textAlign: 'center' },

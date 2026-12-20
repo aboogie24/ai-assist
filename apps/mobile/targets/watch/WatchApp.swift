@@ -119,7 +119,7 @@ struct TaskRow: View {
       Task { await store.finish(task) }
     } label: {
       HStack(alignment: .top, spacing: 8) {
-        Circle().strokeBorder(late ? Color.nefClay : Color.nefGold, lineWidth: 1.5).frame(width: 18, height: 18).padding(.top, 1)
+        Circle().strokeBorder(late ? Color.nefClay : Color.nefMuted, lineWidth: 1.5).frame(width: 18, height: 18).padding(.top, 1)
         VStack(alignment: .leading, spacing: 1) {
           Text(task.text).font(.body).foregroundStyle(Color.nefText).lineLimit(3)
           let due = NefDay.dueText(task)
@@ -182,6 +182,8 @@ final class Asker: ObservableObject {
 /// The dictation button. The system takes the words (voice, scribble or keys) and hands them back.
 struct AskButton: View {
   let title: String
+  /// Drawn on gold, as the main thing to do on the screen.
+  var filled = false
   let send: (String) -> Void
   var body: some View {
     TextFieldLink(prompt: Text("Ask her")) {
@@ -189,7 +191,7 @@ struct AskButton: View {
     } onSubmit: { text in
       send(text)
     }
-    .foregroundStyle(Color.nefGold)
+    .foregroundStyle(filled ? Color.black : Color.nefGold)
   }
 }
 
@@ -215,10 +217,13 @@ struct AskView: View {
           }
         }
         if let answer = asker.answer {
-          Text(formatted(answer)).font(.body).foregroundStyle(Color.nefText)
+          Text(formatted(answer)).font(.system(.body, design: .serif)).foregroundStyle(Color.nefText)
         }
         if asker.waiting {
           Text("She proposed something. Confirm it on your iPhone.").font(.footnote).foregroundStyle(Color.nefGold)
+            .padding(8)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Color.nefGold.opacity(0.15), in: RoundedRectangle(cornerRadius: 10))
         }
         if let problem = asker.problem {
           Text(problem).font(.footnote).foregroundStyle(Color.nefClay)
@@ -266,11 +271,12 @@ struct TodayList: View {
         } else if let tasks = store.tasks {
           let day = NefDay(tasks)
           List {
-            AskButton(title: "Ask") { text in
+            AskButton(title: "Ask her", filled: true) { text in
               asker.startOver()
               asking = true
               Task { await asker.ask(text, store) }
             }
+            .listRowBackground(RoundedRectangle(cornerRadius: 12).fill(Color.nefGold))
             if let problem = store.problem {
               Text(problem).font(.footnote).foregroundStyle(Color.nefClay)
             }

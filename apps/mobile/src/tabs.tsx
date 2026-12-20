@@ -4,6 +4,7 @@ import { Alert, Platform, Pressable, ScrollView, StyleSheet, Text, View } from '
 import { SymbolView, type SFSymbol } from 'expo-symbols';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { COLUMN, useEdges } from './layout';
+import { notificationState } from './notify';
 import { c } from './screens';
 
 // The app's four places as tabs. On a phone they are a bar along the bottom. An opened folding phone keeps a strip
@@ -88,6 +89,17 @@ export function Menu({ api, userName, lateTasks, onOpen, onSignOut }: { api: Cli
       on = false;
     };
   }, [api]);
+  const [alerts, setAlerts] = useState<boolean | null>(null);
+  useEffect(() => {
+    let on = true;
+    notificationState().then(
+      (n) => on && setAlerts(n.allowed && n.registered),
+      () => {},
+    );
+    return () => {
+      on = false;
+    };
+  }, []);
   const share = spend && spend.budget > 0 ? Math.min(1, spend.spent / spend.budget) : 0;
   return (
     <View style={[s.screen, { paddingTop: edges.top, paddingLeft: edges.left, paddingRight: edges.right }]}>
@@ -115,6 +127,7 @@ export function Menu({ api, userName, lateTasks, onOpen, onSignOut }: { api: Cli
                       <Text style={s.rowHint}>{r.hint}</Text>
                     </View>
                     {late ? <Text style={s.late}>{late}</Text> : null}
+                    {r.id === 'alerts' && alerts !== null ? <Text style={alerts ? s.fine : s.late}>{alerts ? 'On' : 'Off'}</Text> : null}
                     <Text style={s.go}>›</Text>
                   </Pressable>
                 );
@@ -172,6 +185,7 @@ const s = StyleSheet.create({
   rowName: { color: c.text, fontSize: 15 },
   rowHint: { color: c.muted, fontSize: 13, marginTop: 1 },
   late: { color: c.clay, fontSize: 13 },
+  fine: { color: c.ok, fontSize: 13 },
   go: { color: c.muted, fontSize: 22 },
   spend: { paddingVertical: 12, paddingHorizontal: 14, gap: 8 },
   spendTop: { flexDirection: 'row', alignItems: 'center' },
