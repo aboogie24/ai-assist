@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { Animated, Easing, FlatList, KeyboardAvoidingView, Linking, PanResponder, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View, type NativeScrollEvent, type NativeSyntheticEvent } from 'react-native';
+import { Animated, Easing, FlatList, Keyboard, KeyboardAvoidingView, Linking, PanResponder, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View, type NativeScrollEvent, type NativeSyntheticEvent } from 'react-native';
 import { classLabel, STEP_UP_TEXT, routineKind, routineWhen, type Errand, type Routine, type RoutineCadence } from '@ai-assist/core';
 import { Formatted } from './formatted';
 import { useEdges } from './layout';
@@ -7,7 +7,8 @@ import type { NudgeControls } from './nudges';
 import type { MessageRow, Row, Talk } from './talk';
 import type { VoiceControls } from './voice';
 
-export const c = { bg: '#0c0913', panel: '#17111f', panel2: '#201829', line: '#32273f', text: '#f1e9dd', muted: '#a093ad', gold: '#dba94a', lapis: '#6f8cff', clay: '#d2644a', ok: '#6fcf97' };
+// The same colours as the web app, so the two read as one product.
+export const c = { bg: '#0e0b14', panel: '#17121e', panel2: '#1f1929', line: '#2c2438', text: '#f1e9dd', muted: '#a79bb3', gold: '#dba94a', lapis: '#8fa5ff', clay: '#e07a5f', ok: '#7fd6a4' };
 export const serif = Platform.select({ ios: 'Palatino', default: 'serif' });
 
 const shortModel = (model: string) => model.replace(/^claude-/, '').replace(/-\d.*$/, '');
@@ -502,6 +503,20 @@ function ReplyExtras({ row, busy, canRetry, errands, onAskAgain, onAllowPrivate,
 /** Presence: where the phone opens. One question, one answer; swipe up for the day. */
 export function Presence({ talk, draft, beside = false, voice, nudges, userName, tasksLine, onOpenStream, onOpenAtlas, onOpenTasks }: { talk: Talk; draft: Draft; /** Another screen is open in a pane beside this one, so this composer is the only one. */ beside?: boolean; voice: VoiceControls; nudges: NudgeControls; userName: string; /** Her task list in one line. Null until it has been read. */ tasksLine: { title: string; detail: string; late: boolean } | null; onOpenStream: () => void; onOpenAtlas: () => void; onOpenTasks: () => void }) {
   const edges = useEdges();
+  // The large orb gives way to the keyboard: with it up there is only room for the words.
+  const [typing, setTyping] = useState(false);
+  useEffect(() => {
+    const up = Keyboard.addListener('keyboardDidShow', () => setTyping(true));
+    const down = Keyboard.addListener('keyboardDidHide', () => setTyping(false));
+    return () => {
+      up.remove();
+      down.remove();
+    };
+  }, []);
+  /** What she proposed and nobody has answered yet. Confirmed or cancelled in the day, where the whole proposal shows. */
+  const waiting = useMemo(() => talk.rows.flatMap((r) => (r.kind === 'message' ? r.actions.filter((a) => a.status === 'proposed') : [])), [talk.rows]);
+  const hour = new Date().getHours();
+  const hello = hour < 12 ? 'Good morning' : hour < 18 ? 'Good afternoon' : 'Good evening';
   const [asked, setAsked] = useState<string | null>(null);
   const [replyKey, setReplyKey] = useState<string | null>(null);
   const reply = talk.rows.find((r): r is MessageRow => r.kind === 'message' && r.key === replyKey) ?? null;
@@ -570,7 +585,10 @@ export function Presence({ talk, draft, beside = false, voice, nudges, userName,
   return (
     <KeyboardAvoidingView style={[s.screen, { paddingTop: edges.top, paddingLeft: edges.left, paddingRight: edges.right }]} behavior="padding">
       <View style={s.presenceTop} {...swipe.panHandlers}>
-        <Text style={s.mark}>NEFERTITI</Text>
+        <View style={s.brand}>
+          <View style={s.brandDot} />
+          <Text style={s.brandName}>Nefertiti</Text>
+        </View>
         {reply ? <Text style={s.asked}>{voice.recording ? 'I’m listening…' : voice.transcribing ? 'Hearing you…' : asked}</Text> : null}
       </View>
       {reply ? (
@@ -618,44 +636,68 @@ export function Presence({ talk, draft, beside = false, voice, nudges, userName,
         </ScrollView>
       ) : (
         <View style={[s.grow, s.greeting]} {...swipe.panHandlers}>
-          <Text style={s.h1}>{voice.recording ? 'I’m listening…' : voice.transcribing ? 'Hearing you…' : `Go ahead, ${userName}.`}</Text>
+          {voice.available && !typing ? (
+            <Pressable style={s.bigOrb} disabled={voice.transcribing || (talk.busy && !voice.recording)} onPressIn={() => void voice.start()} onPressOut={() => void voice.stop(heard)} accessibilityRole="button" accessibilityLabel="Hold to talk">
+              <Orb size={voice.recording ? 124 : 112} thinking={talk.busy || voice.transcribing} listening={voice.recording} />
+            </Pressable>
+          ) : null}
+          <Text style={s.h1}>{voice.recording ? 'I’m listening…' : voice.transcribing ? 'Hearing you…' : `${hello}, ${userName}.`}</Text>
           {voice.available && !voice.recording && !voice.transcribing ? <Text style={s.meta}>Hold the orb to talk, or type</Text> : null}
         </View>
       )}
       {talk.error ? <Text style={[s.error, s.center]}>{talk.error}</Text> : null}
       {voice.error ? <Text style={[s.error, s.center]}>{voice.error}</Text> : null}
-      {nudges.list.slice(0, 2).map((n) => (
-        <View key={n.id} style={[s.nudge, n.kind === 'due' && { borderLeftColor: c.clay }, n.kind === 'event' && { borderLeftColor: c.lapis }]}>
-          <Pressable style={s.nudgeBody} disabled={!n.messageId && !n.url} onPress={() => (n.messageId ? onOpenStream() : n.url ? void Linking.openURL(n.url) : undefined)} accessibilityRole="button" accessibilityLabel={`${n.title}. ${n.text}`} accessibilityHint={n.messageId ? 'Opens your day to read it' : n.url ? 'Opens it in its own app' : undefined}>
-            <Text style={s.nudgeTitle} numberOfLines={1}>
-              {n.title}
-            </Text>
-            <Text style={s.nudgeText} numberOfLines={2}>
-              {n.text}
-            </Text>
-          </Pressable>
-          <Pressable style={s.nudgeClose} onPress={() => nudges.dismiss(n.id)} accessibilityRole="button" accessibilityLabel={`Dismiss: ${n.title}`} hitSlop={8}>
-            <Text style={s.ghostText}>✕</Text>
-          </Pressable>
+      {waiting.length > 0 || nudges.list.length > 0 || tasksLine ? (
+        <View style={s.homeCard}>
+          {waiting.length > 0 ? (
+            <Pressable style={s.homeRow} onPress={onOpenStream} accessibilityRole="button" accessibilityLabel={`Needs you: ${waiting.length === 1 ? ACTION_TITLE[waiting[0]!.kind] : `${waiting.length} things`}`} accessibilityHint="Opens your day, where you confirm or cancel">
+              <View style={s.nudgeBody}>
+                <Text style={s.needs}>NEEDS YOU · {waiting.length}</Text>
+                <Text style={s.nudgeTitle} numberOfLines={1}>
+                  {waiting.length === 1 ? ACTION_TITLE[waiting[0]!.kind] : `${ACTION_TITLE[waiting[0]!.kind]}, and ${waiting.length - 1} more`}
+                </Text>
+                <Text style={s.nudgeText} numberOfLines={1}>
+                  Nothing happens until you confirm
+                </Text>
+              </View>
+              <Text style={s.tasksGo}>›</Text>
+            </Pressable>
+          ) : null}
+          {nudges.list.slice(0, 2).map((n, i) => (
+            <View key={n.id} style={[s.homeRow, (i > 0 || waiting.length > 0) && s.homeRowNext]}>
+              <View style={[s.homeDot, n.kind === 'due' && { backgroundColor: c.clay }, n.kind === 'event' && { backgroundColor: c.lapis }]} />
+              <Pressable style={s.nudgeBody} disabled={!n.messageId && !n.url} onPress={() => (n.messageId ? onOpenStream() : n.url ? void Linking.openURL(n.url) : undefined)} accessibilityRole="button" accessibilityLabel={`${n.title}. ${n.text}`} accessibilityHint={n.messageId ? 'Opens your day to read it' : n.url ? 'Opens it in its own app' : undefined}>
+                <Text style={s.nudgeTitle} numberOfLines={1}>
+                  {n.title}
+                </Text>
+                <Text style={s.nudgeText} numberOfLines={2}>
+                  {n.text}
+                </Text>
+              </Pressable>
+              <Pressable style={s.nudgeClose} onPress={() => nudges.dismiss(n.id)} accessibilityRole="button" accessibilityLabel={`Dismiss: ${n.title}`} hitSlop={8}>
+                <Text style={s.ghostText}>✕</Text>
+              </Pressable>
+            </View>
+          ))}
+          {nudges.list.length > 2 ? (
+            <Pressable style={[s.homeRow, s.homeRowNext, s.homeClear]} onPress={() => nudges.dismiss('all')} accessibilityRole="button">
+              <Text style={s.dayLinkText}>Clear all {nudges.list.length}</Text>
+            </Pressable>
+          ) : null}
+          {tasksLine ? (
+            <Pressable style={[s.homeRow, (waiting.length > 0 || nudges.list.length > 0) && s.homeRowNext]} onPress={onOpenTasks} accessibilityRole="button" accessibilityLabel={`${tasksLine.title}. ${tasksLine.detail}`} accessibilityHint="Opens your tasks">
+              <View style={s.nudgeBody}>
+                <Text style={s.tasksTitle} numberOfLines={1}>
+                  {tasksLine.title}
+                </Text>
+                <Text style={[s.nudgeText, tasksLine.late && { color: c.clay }]} numberOfLines={1}>
+                  {tasksLine.detail}
+                </Text>
+              </View>
+              <Text style={s.tasksGo}>›</Text>
+            </Pressable>
+          ) : null}
         </View>
-      ))}
-      {nudges.list.length > 2 ? (
-        <Pressable style={s.dayLink} onPress={() => nudges.dismiss('all')} accessibilityRole="button">
-          <Text style={s.dayLinkText}>Clear all {nudges.list.length}</Text>
-        </Pressable>
-      ) : null}
-      {tasksLine ? (
-        <Pressable style={s.tasksLine} onPress={onOpenTasks} accessibilityRole="button" accessibilityLabel={`${tasksLine.title}. ${tasksLine.detail}`} accessibilityHint="Opens your tasks">
-          <View style={s.nudgeBody}>
-            <Text style={s.tasksTitle} numberOfLines={1}>
-              {tasksLine.title}
-            </Text>
-            <Text style={[s.nudgeText, tasksLine.late && { color: c.clay }]} numberOfLines={1}>
-              {tasksLine.detail}
-            </Text>
-          </View>
-          <Text style={s.tasksGo}>›</Text>
-        </Pressable>
       ) : null}
       <ScopeChip talk={talk} />
       <Composer
@@ -823,7 +865,17 @@ const s = StyleSheet.create({
   grow: { flex: 1 },
   dim: { opacity: 0.5 },
   center: { textAlign: 'center', paddingHorizontal: 16 },
-  mark: { color: c.gold, letterSpacing: 3, fontSize: 12 },
+  brand: { flexDirection: 'row', alignItems: 'center', gap: 8, alignSelf: 'flex-start', paddingHorizontal: 16 },
+  brandDot: { width: 18, height: 18, borderRadius: 9, backgroundColor: c.gold },
+  brandName: { color: c.text, fontFamily: serif, fontSize: 18 },
+  // Room around the orb for its glow.
+  bigOrb: { width: 148, height: 148, alignItems: 'center', justifyContent: 'center' },
+  homeCard: { marginHorizontal: 14, marginBottom: 8, backgroundColor: c.panel, borderColor: c.line, borderWidth: 1, borderRadius: 14, overflow: 'hidden' },
+  homeRow: { flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: 56, paddingVertical: 9, paddingHorizontal: 14 },
+  homeRowNext: { borderTopColor: c.line, borderTopWidth: StyleSheet.hairlineWidth },
+  homeClear: { justifyContent: 'center', minHeight: 44 },
+  homeDot: { width: 8, height: 8, borderRadius: 4, backgroundColor: c.gold },
+  needs: { color: c.gold, fontSize: 11, fontWeight: '600', letterSpacing: 0.9 },
   h1: { color: c.text, fontSize: 26, fontFamily: serif, textAlign: 'center' },
   asked: { color: c.muted, fontSize: 15, textAlign: 'center', paddingHorizontal: 24 },
   empty: { marginTop: 80 },
@@ -855,24 +907,22 @@ const s = StyleSheet.create({
   memchip: { borderColor: c.line, borderWidth: 1, borderLeftWidth: 2, borderLeftColor: c.gold, borderRadius: 10, padding: 8, backgroundColor: c.panel, alignSelf: 'stretch' },
   memText: { color: c.text, fontSize: 13 },
   memVerb: { color: c.gold },
-  nudge: { flexDirection: 'row', alignItems: 'center', gap: 8, marginHorizontal: 14, marginBottom: 6, backgroundColor: c.panel, borderColor: c.line, borderWidth: 1, borderLeftWidth: 3, borderLeftColor: c.gold, borderRadius: 10, paddingVertical: 8, paddingHorizontal: 10 },
   nudgeBody: { flex: 1, gap: 2 },
-  nudgeTitle: { color: c.text, fontSize: 14, fontWeight: '600' },
-  nudgeText: { color: c.muted, fontSize: 12.5 },
-  nudgeClose: { padding: 4 },
-  tasksLine: { flexDirection: 'row', alignItems: 'center', gap: 8, marginHorizontal: 14, marginBottom: 2, backgroundColor: c.panel, borderColor: c.line, borderWidth: 1, borderRadius: 12, paddingVertical: 9, paddingHorizontal: 12 },
-  tasksTitle: { color: c.text, fontSize: 14 },
-  tasksGo: { color: c.gold, fontSize: 20 },
+  nudgeTitle: { color: c.text, fontSize: 15, fontWeight: '600' },
+  nudgeText: { color: c.muted, fontSize: 13 },
+  nudgeClose: { width: 44, height: 44, marginRight: -10, alignItems: 'center', justifyContent: 'center' },
+  tasksTitle: { color: c.text, fontSize: 15 },
+  tasksGo: { color: c.muted, fontSize: 22 },
   scope: { alignSelf: 'flex-start', marginLeft: 14, marginBottom: 6, backgroundColor: c.panel2, borderColor: c.gold, borderWidth: 1, borderRadius: 999, paddingVertical: 5, paddingHorizontal: 12 },
   scopeText: { color: c.gold, fontSize: 12.5 },
   dayLink: { alignSelf: 'center', paddingVertical: 8, paddingHorizontal: 16 },
   dayLinkText: { color: c.muted, fontSize: 13 },
   composer: { flexDirection: 'row', alignItems: 'flex-end', gap: 8, paddingHorizontal: 14, paddingTop: 10, borderTopColor: c.line, borderTopWidth: 1 },
-  input: { flex: 1, backgroundColor: c.panel2, borderColor: c.line, borderWidth: 1, borderRadius: 20, paddingHorizontal: 14, paddingTop: 10, paddingBottom: 10, color: c.text, fontSize: 16, maxHeight: 120 },
-  send: { backgroundColor: c.gold, borderRadius: 999, paddingVertical: 11, paddingHorizontal: 16 },
+  input: { flex: 1, backgroundColor: c.panel2, borderColor: c.line, borderWidth: 1, borderRadius: 14, paddingHorizontal: 14, paddingTop: 11, paddingBottom: 11, color: c.text, fontSize: 16, maxHeight: 120 },
+  send: { backgroundColor: c.gold, borderRadius: 10, paddingVertical: 12, paddingHorizontal: 16 },
   sendText: { color: '#1b1206', fontWeight: '600' },
   bar: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 14, paddingBottom: 10, borderBottomColor: c.line, borderBottomWidth: 1 },
-  barTitle: { color: c.text, fontFamily: serif, fontSize: 20, flex: 1 },
+  barTitle: { color: c.text, fontSize: 20, fontWeight: '600', flex: 1 },
   ghost: { borderColor: c.line, borderWidth: 1, borderRadius: 999, paddingVertical: 6, paddingHorizontal: 12 },
   ghostText: { color: c.muted, fontSize: 13 },
   ghostOn: { backgroundColor: c.text, borderColor: c.text },
@@ -881,13 +931,13 @@ const s = StyleSheet.create({
   sendOff: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 14, paddingTop: 8, borderTopColor: c.line, borderTopWidth: 1 },
   earlier: { alignSelf: 'center', borderColor: c.line, borderWidth: 1, borderRadius: 999, paddingVertical: 6, paddingHorizontal: 14, marginBottom: 6 },
   listBody: { paddingHorizontal: 12, paddingTop: 8, paddingBottom: 16 },
-  day: { color: c.text, fontFamily: serif, fontSize: 21, marginTop: 14, marginBottom: 8 },
+  day: { color: c.text, fontSize: 18, fontWeight: '600', marginTop: 14, marginBottom: 8 },
   moment: { flexDirection: 'row', gap: 6 },
   time: { width: 54, textAlign: 'right', color: c.muted, fontSize: 11, paddingTop: 3 },
   rail: { width: 12, alignItems: 'center', borderLeftColor: c.line },
   dot: { width: 8, height: 8, borderRadius: 4, marginTop: 6 },
   body: { flex: 1, paddingBottom: 14, gap: 5, alignItems: 'flex-start' },
   who: { fontSize: 10, letterSpacing: 1.2 },
-  bubble: { backgroundColor: c.panel2, borderColor: c.line, borderWidth: 1, borderRadius: 12, paddingVertical: 8, paddingHorizontal: 12 },
+  bubble: { backgroundColor: c.panel2, borderRadius: 14, borderBottomRightRadius: 4, paddingVertical: 8, paddingHorizontal: 12 },
   mine: { color: c.text, fontSize: 15 },
 });

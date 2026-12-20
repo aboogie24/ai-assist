@@ -3,7 +3,7 @@ import type React from 'react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Animated, Keyboard, Linking, PanResponder, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useEdges } from './layout';
-import { c, serif } from './screens';
+import { c } from './screens';
 
 // The map is laid out on a fixed canvas, taller than wide for a phone, then moved and scaled with the fingers.
 const W = 560;
@@ -826,7 +826,7 @@ const s = StyleSheet.create({
   screen: { flex: 1, backgroundColor: c.bg },
   dim: { opacity: 0.5 },
   bar: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 14, paddingBottom: 10, borderBottomColor: c.line, borderBottomWidth: 1 },
-  barTitle: { color: c.text, fontFamily: serif, fontSize: 20, flex: 1 },
+  barTitle: { color: c.text, fontSize: 20, fontWeight: '600', flex: 1 },
   kinds: { flexGrow: 0 },
   kindsBody: { gap: 8, paddingHorizontal: 14, paddingVertical: 10 },
   chip: { borderColor: c.line, borderWidth: 1, borderRadius: 999, paddingVertical: 7, paddingHorizontal: 13 },
@@ -851,7 +851,7 @@ const s = StyleSheet.create({
   sheet: { position: 'absolute', left: 0, right: 0, bottom: 0, maxHeight: '48%', backgroundColor: c.panel, borderTopColor: c.line, borderTopWidth: 1, borderTopLeftRadius: 18, borderTopRightRadius: 18 },
   sheetBody: { padding: 16, paddingBottom: 34, gap: 9 },
   sheetHead: { flexDirection: 'row', alignItems: 'center', gap: 10 },
-  name: { flex: 1, color: c.text, fontFamily: serif, fontSize: 22, paddingVertical: 2 },
+  name: { flex: 1, color: c.text, fontSize: 20, fontWeight: '600', paddingVertical: 2 },
   close: { borderColor: c.line, borderWidth: 1, borderRadius: 999, width: 34, height: 34, alignItems: 'center', justifyContent: 'center' },
   row: { flexDirection: 'row', flexWrap: 'wrap', gap: 7 },
   h2: { color: c.muted, fontSize: 11, letterSpacing: 1, textTransform: 'uppercase', marginTop: 8 },

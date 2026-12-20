@@ -17,7 +17,7 @@ import { useNudges } from './src/nudges';
 import { forgetSession, refreshWidgets, shareSession } from './src/share';
 import { Alerts } from './src/alerts';
 import { KEEP, onNotificationTap, startNotifications, stopNotifications, TOKEN_KEY, URL_KEY } from './src/notify';
-import { Tasks, tasksSummary, useTasks } from './src/tasks';
+import { Tasks, lateCount, tasksSummary, useTasks } from './src/tasks';
 import { useTalk } from './src/talk';
 import { useVoice } from './src/voice';
 
@@ -266,7 +266,7 @@ function Home({ api, getToken, user, onSignOut }: { api: Client; getToken: () =>
     side === 'stream' ? (
       <Stream key="stream" talk={talk} draft={draft} beside={wide} />
     ) : side === 'menu' ? (
-      <Menu key="menu" onOpen={setLens} onSignOut={onSignOut} />
+      <Menu key="menu" api={api} userName={user.name} lateTasks={tasks.open ? lateCount(tasks.open) : 0} onOpen={setLens} onSignOut={onSignOut} />
     ) : side === 'skills' ? (
       <Skills key="skills" api={api} onBack={toMenu} />
     ) : side === 'models' ? (

@@ -3,7 +3,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { AppState, Linking, Pressable, ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
 import { useEdges } from './layout';
 import { notificationState, startNotifications } from './notify';
-import { c, serif } from './screens';
+import { c } from './screens';
 
 // Notifications on the phone: every link a notification has to pass, each shown as working or not, so a silent
 // day has a visible cause. Also where she is switched on to speak first, and to raise new mail.
@@ -133,7 +133,7 @@ function Row({ label, ok, bad, action }: { label: string; ok: boolean | null; ba
 const s = StyleSheet.create({
   screen: { flex: 1, backgroundColor: c.bg },
   bar: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 16, paddingBottom: 10, borderBottomColor: c.line, borderBottomWidth: StyleSheet.hairlineWidth },
-  title: { color: c.text, fontSize: 20, fontFamily: serif },
+  title: { color: c.text, fontSize: 20, fontWeight: '600' },
   body: { padding: 16, gap: 12 },
   card: { backgroundColor: c.panel, borderColor: c.line, borderWidth: 1, borderRadius: 14, paddingHorizontal: 14 },
   row: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 13, borderBottomColor: c.line, borderBottomWidth: StyleSheet.hairlineWidth },

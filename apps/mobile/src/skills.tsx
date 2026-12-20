@@ -189,9 +189,9 @@ const text = (err: unknown) => (err instanceof ApiError ? err.message : err inst
 const s = StyleSheet.create({
   screen: { flex: 1, backgroundColor: c.bg },
   bar: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 16, paddingBottom: 10, borderBottomColor: c.line, borderBottomWidth: StyleSheet.hairlineWidth },
-  title: { color: c.text, fontSize: 20, fontFamily: serif },
+  title: { color: c.text, fontSize: 20, fontWeight: '600' },
   body: { padding: 16, gap: 12, paddingBottom: 48 },
-  head: { color: c.text, fontSize: 17, fontFamily: serif },
+  head: { color: c.text, fontSize: 16, fontWeight: '600' },
   hint: { color: c.muted, fontSize: 13, lineHeight: 19 },
   text: { color: c.text, fontSize: 13, lineHeight: 19, marginTop: 8 },
   ok: { color: c.ok, fontSize: 13 },

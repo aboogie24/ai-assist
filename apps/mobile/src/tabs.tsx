@@ -1,8 +1,10 @@
+import type { Client } from '@ai-assist/core';
+import { useEffect, useState } from 'react';
 import { Alert, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SymbolView, type SFSymbol } from 'expo-symbols';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { COLUMN, useEdges } from './layout';
-import { c, serif } from './screens';
+import { c } from './screens';
 
 // The app's four places as tabs. On a phone they are a bar along the bottom. An opened folding phone keeps a strip
 // down one side for its clock and status icons, which the app otherwise leaves empty: there the tabs stand in that
@@ -52,35 +54,89 @@ export function TabBar({ tab, onTab, side, hide = [] }: { tab: Tab; onTab: (tab:
 
 export type MenuScreen = 'board' | 'tasks' | 'routines' | 'skills' | 'models' | 'alerts';
 
-const ROWS: { id: MenuScreen; label: string; hint: string }[] = [
-  { id: 'board', label: 'Board', hint: 'Your own lists of cards' },
-  { id: 'tasks', label: 'Tasks', hint: 'What you asked to be reminded of' },
-  { id: 'routines', label: 'Routines', hint: 'What I do again and again at a set time' },
-  { id: 'skills', label: 'Skills', hint: 'Switch them on and off, export and import' },
-  { id: 'models', label: 'Models', hint: 'Which model answers each kind of message' },
-  { id: 'alerts', label: 'Alerts', hint: 'Whether I can notify you on this phone, and what about' },
+const GROUPS: { title: string; rows: { id: MenuScreen; label: string; hint: string }[] }[] = [
+  {
+    title: 'Your things',
+    rows: [
+      { id: 'board', label: 'Board', hint: 'Your own lists of cards' },
+      { id: 'tasks', label: 'Tasks', hint: 'What you asked to be reminded of' },
+      { id: 'routines', label: 'Routines', hint: 'What I do again and again at a set time' },
+    ],
+  },
+  {
+    title: 'Nefertiti',
+    rows: [
+      { id: 'skills', label: 'Skills', hint: 'Switch them on and off, export and import' },
+      { id: 'models', label: 'Models', hint: 'Which model answers each kind of message' },
+    ],
+  },
+  { title: 'This phone', rows: [{ id: 'alerts', label: 'Alerts', hint: 'Whether I can notify you, and what about' }] },
 ];
 
-/** The Menu tab: everything that is not the day or the Atlas, and signing out. */
-export function Menu({ onOpen, onSignOut }: { onOpen: (screen: MenuScreen) => void; onSignOut: () => void }) {
+/** The Menu tab: everything that is not the day or the Atlas, what the month has cost, and signing out. */
+export function Menu({ api, userName, lateTasks, onOpen, onSignOut }: { api: Client; userName: string; /** Open tasks past their time, shown beside Tasks. */ lateTasks: number; onOpen: (screen: MenuScreen) => void; onSignOut: () => void }) {
   const edges = useEdges();
+  // Left out when the server cannot say: the menu is whole without it.
+  const [spend, setSpend] = useState<{ spent: number; budget: number } | null>(null);
+  useEffect(() => {
+    let on = true;
+    api.usage().then(
+      (u) => on && setSpend({ spent: u.monthSpendUsd, budget: u.budgetUsd }),
+      () => {},
+    );
+    return () => {
+      on = false;
+    };
+  }, [api]);
+  const share = spend && spend.budget > 0 ? Math.min(1, spend.spent / spend.budget) : 0;
   return (
     <View style={[s.screen, { paddingTop: edges.top, paddingLeft: edges.left, paddingRight: edges.right }]}>
       <View style={s.head}>
-        <Text style={s.title}>Menu</Text>
+        <View style={s.avatar}>
+          <Text style={s.avatarText}>{userName.trim().charAt(0).toUpperCase() || '·'}</Text>
+        </View>
+        <Text style={s.title} numberOfLines={1} accessibilityRole="header">
+          {userName}
+        </Text>
       </View>
       <ScrollView contentContainerStyle={[s.body, { paddingBottom: 24 + edges.bottom }]}>
-        {ROWS.map((r) => (
-          <Pressable key={r.id} style={s.row} onPress={() => onOpen(r.id)} accessibilityRole="button" accessibilityLabel={r.label} accessibilityHint={r.hint}>
-            <View style={s.grow}>
-              <Text style={s.rowName}>{r.label}</Text>
-              <Text style={s.rowHint}>{r.hint}</Text>
+        {GROUPS.map((g) => (
+          <View key={g.title} style={s.group}>
+            <Text style={s.groupTitle} accessibilityRole="header">
+              {g.title}
+            </Text>
+            <View style={s.card}>
+              {g.rows.map((r, i) => {
+                const late = r.id === 'tasks' && lateTasks > 0 ? `${lateTasks} overdue` : '';
+                return (
+                  <Pressable key={r.id} style={[s.row, i > 0 && s.rowNext]} onPress={() => onOpen(r.id)} accessibilityRole="button" accessibilityLabel={late ? `${r.label}, ${late}` : r.label} accessibilityHint={r.hint}>
+                    <View style={s.grow}>
+                      <Text style={s.rowName}>{r.label}</Text>
+                      <Text style={s.rowHint}>{r.hint}</Text>
+                    </View>
+                    {late ? <Text style={s.late}>{late}</Text> : null}
+                    <Text style={s.go}>›</Text>
+                  </Pressable>
+                );
+              })}
             </View>
-            <Text style={s.go}>›</Text>
-          </Pressable>
+          </View>
         ))}
+        {spend ? (
+          <View style={[s.card, s.spend]} accessible accessibilityLabel={`Budget this month: ${Math.round(spend.spent)} of ${Math.round(spend.budget)} dollars`}>
+            <View style={s.spendTop}>
+              <Text style={[s.rowHint, s.grow]}>Budget this month</Text>
+              <Text style={s.spendText}>
+                ${Math.round(spend.spent)} of ${Math.round(spend.budget)}
+              </Text>
+            </View>
+            <View style={s.meter}>
+              <View style={[s.meterFill, { width: `${Math.round(share * 100)}%` }, share >= 0.9 && { backgroundColor: c.clay }]} />
+            </View>
+          </View>
+        ) : null}
         <Pressable
-          style={[s.row, s.out]}
+          style={[s.card, s.out]}
           onPress={() => Alert.alert('Sign out?', 'You will need your password to come back in.', [{ text: 'Stay', style: 'cancel' }, { text: 'Sign out', style: 'destructive', onPress: onSignOut }])}
           accessibilityRole="button"
         >
@@ -102,14 +158,26 @@ const s = StyleSheet.create({
   label: { color: c.muted, fontSize: 11, fontWeight: '600' },
   on: { color: c.gold },
   screen: { flex: 1, backgroundColor: c.bg },
-  head: { paddingHorizontal: 14, paddingBottom: 10, borderBottomColor: c.line, borderBottomWidth: 1 },
-  title: { color: c.text, fontFamily: serif, fontSize: 20 },
-  body: { padding: 16, gap: 10, width: '100%', maxWidth: COLUMN, alignSelf: 'center' },
-  row: { flexDirection: 'row', alignItems: 'center', gap: 10, backgroundColor: c.panel, borderColor: c.line, borderWidth: 1, borderRadius: 14, paddingVertical: 12, paddingHorizontal: 14 },
+  head: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 16, paddingBottom: 12 },
+  avatar: { width: 40, height: 40, borderRadius: 20, backgroundColor: c.gold, alignItems: 'center', justifyContent: 'center' },
+  avatarText: { color: '#1b1206', fontSize: 16, fontWeight: '600' },
+  title: { flex: 1, color: c.text, fontSize: 20, fontWeight: '600' },
+  body: { paddingHorizontal: 16, paddingTop: 4, gap: 16, width: '100%', maxWidth: COLUMN, alignSelf: 'center' },
+  group: { gap: 8 },
+  groupTitle: { color: c.muted, fontSize: 11, fontWeight: '600', letterSpacing: 0.9, textTransform: 'uppercase' },
+  card: { backgroundColor: c.panel, borderColor: c.line, borderWidth: 1, borderRadius: 14, overflow: 'hidden' },
+  row: { flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: 56, paddingVertical: 9, paddingHorizontal: 14 },
+  rowNext: { borderTopColor: c.line, borderTopWidth: StyleSheet.hairlineWidth },
   grow: { flex: 1 },
   rowName: { color: c.text, fontSize: 15 },
-  rowHint: { color: c.muted, fontSize: 12, marginTop: 2 },
-  go: { color: c.gold, fontSize: 20 },
-  out: { marginTop: 8, justifyContent: 'center' },
+  rowHint: { color: c.muted, fontSize: 13, marginTop: 1 },
+  late: { color: c.clay, fontSize: 13 },
+  go: { color: c.muted, fontSize: 22 },
+  spend: { paddingVertical: 12, paddingHorizontal: 14, gap: 8 },
+  spendTop: { flexDirection: 'row', alignItems: 'center' },
+  spendText: { color: c.text, fontSize: 13 },
+  meter: { height: 4, borderRadius: 2, backgroundColor: c.line, overflow: 'hidden' },
+  meterFill: { height: 4, borderRadius: 2, backgroundColor: c.gold },
+  out: { minHeight: 48, alignItems: 'center', justifyContent: 'center' },
   outText: { color: c.clay, fontSize: 15 },
 });

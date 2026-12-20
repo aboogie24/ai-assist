@@ -2,7 +2,7 @@ import { ApiError, type Board as BoardData, type BoardCard, type BoardCardPatch,
 import { useEffect, useState } from 'react';
 import { Alert, KeyboardAvoidingView, Pressable, RefreshControl, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { COLUMN, Over, useEdges } from './layout';
-import { c, serif } from './screens';
+import { c } from './screens';
 
 // The owner's own board on the phone: one list at a time, chosen with the chips on top. A card opens over the board, in the board's own pane,
 // where it is edited and moved with "Move to". Lists are renamed, reordered and removed on the web.
@@ -385,10 +385,10 @@ const text = (err: unknown) => (err instanceof ApiError ? err.message : err inst
 const s = StyleSheet.create({
   screen: { flex: 1, backgroundColor: c.bg },
   bar: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 16, paddingBottom: 10, borderBottomColor: c.line, borderBottomWidth: StyleSheet.hairlineWidth },
-  title: { color: c.text, fontSize: 20, fontFamily: serif, flex: 1 },
+  title: { color: c.text, fontSize: 20, fontWeight: '600', flex: 1 },
   lists: { paddingHorizontal: 16, paddingVertical: 10, gap: 8 },
   body: { padding: 16, gap: 10, width: '100%', maxWidth: COLUMN, alignSelf: 'center' },
-  head: { color: c.text, fontSize: 17, fontFamily: serif, marginTop: 6 },
+  head: { color: c.text, fontSize: 16, fontWeight: '600', marginTop: 6 },
   hint: { color: c.muted, fontSize: 13, lineHeight: 19 },
   label: { color: c.muted, fontSize: 12 },
   meta: { color: c.muted, fontSize: 12.5, lineHeight: 18 },
