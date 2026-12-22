@@ -8,6 +8,7 @@
     "start": "tsx src/index.ts",
     "restore": "tsx src/restore.ts",
     "set-password": "tsx src/set-password.ts",
+    "access-token": "tsx src/access-token.ts",
     "db:generate": "drizzle-kit generate",
     "typecheck": "tsc -p tsconfig.json",
     "test": "tsx --test src/*.test.ts"

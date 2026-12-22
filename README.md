@@ -170,6 +170,29 @@ Sign-in is a single owner password. It is hashed with scrypt, sessions are store
 
 Forgot the password? There is no reset by email: whoever can run a command on the server is the owner. In a terminal, run `docker compose exec server pnpm --silent --filter @ai-assist/server set-password`. It asks for a new password twice without showing it, changes nothing else, and signs every device out.
 
+### Letting another assistant read
+
+Another assistant you run (Hermes Agent, or anything that speaks MCP) can look things up here. It gets five tools:
+`tasks`, `board`, `card`, `memories` and `routines`. All of them only read; nothing can be changed this way. Anything
+marked private is left out, and is counted rather than shown ("2 more tasks are marked private"). A search of
+memories never touches private ones. Your calendar, mail, files and conversations are not offered.
+
+The other assistant needs an access token. As with the password, whoever can run a command on the server makes one:
+
+```
+docker compose exec server pnpm --silent --filter @ai-assist/server access-token create "Hermes"
+docker compose exec server pnpm --silent --filter @ai-assist/server access-token list
+docker compose exec server pnpm --silent --filter @ai-assist/server access-token revoke "Hermes"
+```
+
+`create` shows the token once; only a hash of it is kept. Give the other assistant the address
+`https://<your host>/api/serve/mcp` (streamable HTTP) and the token as a bearer token. For Hermes Agent that is an
+entry under `mcp_servers` in `~/.hermes/config.yaml`, with the token in an `Authorization: Bearer …` header. Each use
+is written to the server's log with the token's name and the tool, and `list` shows when a token was last used.
+
+A token reads everything those five tools offer for as long as it is live, so make one per assistant and revoke it
+when that assistant no longer needs it.
+
 ### Development without Docker for the apps
 
 ```bash

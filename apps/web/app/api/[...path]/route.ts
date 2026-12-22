@@ -4,7 +4,8 @@ import { NextResponse, type NextRequest } from 'next/server';
 // so the session cookie is first-party and no CORS setup is needed, on localhost or on the LAN.
 export const dynamic = 'force-dynamic';
 
-const FORWARD = ['cookie', 'content-type', 'authorization', 'user-agent', 'range'];
+// `accept` and `mcp-protocol-version` are for another assistant reading over MCP (/api/serve/mcp), which is refused without them.
+const FORWARD = ['cookie', 'content-type', 'authorization', 'user-agent', 'range', 'accept', 'mcp-protocol-version'];
 
 async function handle(req: NextRequest, ctx: { params: Promise<{ path: string[] }> }) {
   const api = process.env.API_INTERNAL_URL ?? 'http://localhost:4000';
