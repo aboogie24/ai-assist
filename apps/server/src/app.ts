@@ -15,6 +15,7 @@ import { actionRoutes } from './routes-actions.ts';
 import { backupRoutes } from './routes-backup.ts';
 import { profileRoutes } from './routes-profile.ts';
 import { mcpRoutes } from './routes-mcp.ts';
+import { mcpServeRoutes } from './routes-mcp-serve.ts';
 import { skillRoutes } from './routes-skills.ts';
 import { giveStarters, giveStartersToAll } from './starters.ts';
 import { boardRoutes } from './routes-board.ts';
@@ -317,6 +318,7 @@ export async function buildApp({ db, sql, env }: { db: Db; sql: Sql; env: Env })
   voiceRoutes(app, ctx);
   await connectorRoutes(app, ctx);
   await mcpRoutes(app, ctx);
+  mcpServeRoutes(app, ctx);
   atlasRoutes(app, ctx);
   // Before the proactive module, which takes a copy of the context and raises reminders from the task list.
   taskRoutes(app, ctx);

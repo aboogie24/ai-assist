@@ -267,6 +267,13 @@
       "when": 1797694758231,
       "tag": "0037_board",
       "breakpoints": true
+    },
+    {
+      "idx": 38,
+      "version": "7",
+      "when": 1797963833525,
+      "tag": "0038_next_gateway",
+      "breakpoints": true
     }
   ]
 }

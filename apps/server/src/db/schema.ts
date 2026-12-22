@@ -59,6 +59,27 @@ export const sessions = pgTable('sessions', {
   expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
 });
 
+// Keys the owner hands to another assistant so it can read here over MCP (see mcp-serve.ts). Each one can only read,
+// and never what is marked private. Made, listed and taken back with the access-token command.
+export const accessTokens = pgTable(
+  'access_tokens',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    // What the owner calls it: the assistant it was made for.
+    name: text('name').notNull(),
+    // Only a hash of the token is stored, as with a session.
+    tokenHash: text('token_hash').notNull().unique(),
+    createdAt: createdAt(),
+    lastUsedAt: timestamp('last_used_at', { withTimezone: true }),
+    // Set when the owner takes it back. Kept, so the list still says it existed.
+    revokedAt: timestamp('revoked_at', { withTimezone: true }),
+  },
+  (t) => [index('access_tokens_user_idx').on(t.userId)],
+);
+
 export const conversations = pgTable('conversations', {
   id: uuid('id').primaryKey().defaultRandom(),
   userId: uuid('user_id')
