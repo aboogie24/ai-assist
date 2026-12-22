@@ -17,6 +17,7 @@ import { useNudges } from './src/nudges';
 import { forgetSession, refreshWidgets, shareSession } from './src/share';
 import { Alerts } from './src/alerts';
 import { KEEP, onNotificationTap, startNotifications, stopNotifications, TOKEN_KEY, URL_KEY } from './src/notify';
+import { Schedule } from './src/schedule';
 import { Tasks, lateCount, tasksSummary, useTasks } from './src/tasks';
 import { useTalk } from './src/talk';
 import { useVoice } from './src/voice';
@@ -277,6 +278,8 @@ function Home({ api, getToken, user, onSignOut }: { api: Client; getToken: () =>
       <Routines key="routines" api={api} onBack={toMenu} />
     ) : side === 'alerts' ? (
       <Alerts key="alerts" api={api} onBack={toMenu} />
+    ) : side === 'schedule' ? (
+      <Schedule key="schedule" api={api} tasks={tasks} onBack={toMenu} onOpenTasks={() => setLens('tasks')} />
     ) : side === 'tasks' ? (
       <Tasks key="tasks" api={api} tasks={tasks} onBack={toMenu} />
     ) : (

@@ -19,7 +19,7 @@ const TABS: { id: Tab; label: string; icon: Icon; hint: string }[] = [
   { id: 'home', label: 'Home', icon: { ios: 'house', iosOn: 'house.fill', android: 'home', mark: '◉' }, hint: 'Ask or tell me something' },
   { id: 'day', label: 'Day', icon: { ios: 'calendar', iosOn: 'calendar', android: 'calendar_today', mark: '▤' }, hint: 'Your day: what was said and done' },
   { id: 'atlas', label: 'Atlas', icon: { ios: 'map', iosOn: 'map.fill', android: 'map', mark: '◎' }, hint: 'The people, projects and topics I know' },
-  { id: 'menu', label: 'Menu', icon: { ios: 'line.3.horizontal', iosOn: 'line.3.horizontal', android: 'menu', mark: '☰' }, hint: 'Your board, tasks, routines, skills, models and alerts' },
+  { id: 'menu', label: 'Menu', icon: { ios: 'line.3.horizontal', iosOn: 'line.3.horizontal', android: 'menu', mark: '☰' }, hint: 'Your schedule, board, tasks, routines, skills, models and alerts' },
 ];
 
 /** Below the clock and status icons at the top of the side strip. */
@@ -53,12 +53,13 @@ export function TabBar({ tab, onTab, side, hide = [] }: { tab: Tab; onTab: (tab:
   );
 }
 
-export type MenuScreen = 'board' | 'tasks' | 'routines' | 'skills' | 'models' | 'alerts';
+export type MenuScreen = 'schedule' | 'board' | 'tasks' | 'routines' | 'skills' | 'models' | 'alerts';
 
 const GROUPS: { title: string; rows: { id: MenuScreen; label: string; hint: string }[] }[] = [
   {
     title: 'Your things',
     rows: [
+      { id: 'schedule', label: 'Schedule', hint: 'Your week: events and what is due' },
       { id: 'board', label: 'Board', hint: 'Your own lists of cards' },
       { id: 'tasks', label: 'Tasks', hint: 'What you asked to be reminded of' },
       { id: 'routines', label: 'Routines', hint: 'What I do again and again at a set time' },
